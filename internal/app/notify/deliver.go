@@ -182,12 +182,10 @@ func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) bool {
 	}
 	if del.Event == ports.ScanLinkedEvent {
 		if !cfg.Enabled || !cfg.OnImport || !queued(cfg) {
-			d.settle(ctx, del, cfg.Type, "", errors.New("library notifications are disabled for this Cinema connection"), true)
-			return
+			return d.settle(ctx, del, cfg.Type, "", errors.New("library notifications are disabled for this Cinema connection"), true)
 		}
 		if err := d.refreshScanDelivery(ctx, &del, &n); err != nil {
-			d.settle(ctx, del, cfg.Type, "", err, errors.Is(err, ports.ErrNotifyPermanent))
-			return
+			return d.settle(ctx, del, cfg.Type, "", err, errors.Is(err, ports.ErrNotifyPermanent))
 		}
 	}
 
@@ -196,8 +194,7 @@ func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) bool {
 		var fresh bool
 		target, fresh = d.refreshFeatures(ctx, cfg, target)
 		if !fresh {
-			d.settle(ctx, del, cfg.Type, "", errors.New("could not confirm Cinema's exact-file probe support"), false)
-			return
+			return d.settle(ctx, del, cfg.Type, "", errors.New("could not confirm Cinema's exact-file probe support"), false)
 		}
 	}
 	if (n.Event == "moved" || n.Event == "offload") && n.Import != nil && del.RemoteRequestID == "" {
