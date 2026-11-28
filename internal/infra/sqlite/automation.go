@@ -416,6 +416,16 @@ type DeliveryTiming struct {
 // just become visible closes its transfer's import_to_cinema_visible timing
 // when no other sub-delivery of the same import is still pending.
 func (d *DB) SettleDelivery(ctx context.Context, del Delivery, timing DeliveryTiming) error {
+	return d.settleDelivery(ctx, nil, del, timing)
+}
+
+var ErrDeliveryChanged = errors.New("delivery changed while the attempt was running")
+
+func (d *DB) SettleDeliveryAttempt(ctx context.Context, starting, settled Delivery, timing DeliveryTiming) error {
+	return d.settleDelivery(ctx, &starting, settled, timing)
+}
+
+func (d *DB) settleDelivery(ctx context.Context, starting *Delivery, del Delivery, timing DeliveryTiming) error {
 	items := "[]"
 	if len(del.ItemIDs) > 0 {
 		raw, err := json.Marshal(del.ItemIDs)
@@ -437,6 +447,18 @@ func (d *DB) SettleDelivery(ctx context.Context, del Delivery, timing DeliveryTi
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if starting != nil {
+		var pending bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notifier_deliveries
+			WHERE id=? AND status='pending' AND attempt=? AND attempts=?)`,
+			del.ID, starting.Attempt, starting.Attempts).Scan(&pending)
+		if err != nil {
+			return err
+		}
+		if !pending {
+			return ErrDeliveryChanged
+		}
+	}
 	now := time.Now().UnixMilli()
 	if err := d.Write.WithTx(tx).SettleDelivery(ctx, sqlitegen.SettleDeliveryParams{
 		Attempts: del.Attempts, LastError: del.LastError, Result: del.Result,

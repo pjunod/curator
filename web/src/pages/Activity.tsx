@@ -149,6 +149,23 @@ export function ActivityPage() {
   })
   const data = query.data
   useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    const stream = new EventSource('/api/v1/events')
+    const refresh = () => void qc.invalidateQueries({ queryKey: ['activity'] })
+    // Re-read the committed view after subscribing, including after a gap.
+    stream.onopen = refresh
+    stream.onmessage = (message) => {
+      try {
+        const { type } = JSON.parse(message.data)
+        if (type === 'activity.changed' || type === 'release.grabbed' ||
+            type === 'import.completed' || type === 'import.failed') refresh()
+      } catch {
+        // Ignore malformed frames. The snapshot remains the source of truth.
+      }
+    }
+    return () => stream.close()
+  }, [qc])
+  useEffect(() => {
     if (linkedJob && search === `#${linkedJob}` && data?.total === 0) {
       const found = VIEWS.find(([key]) => data.counts[key] > 0)
       if (found) setView(found[0])

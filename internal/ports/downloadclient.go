@@ -318,6 +318,12 @@ type Subscriber interface {
 	Subscribe(ctx context.Context) (<-chan ClientEvent, error)
 }
 
+// ConnectionSubscriber reports transport transitions for subscribers that
+// reconnect internally. A nil error means the server accepted the stream.
+type ConnectionSubscriber interface {
+	SubscribeWithConnection(context.Context, func(error)) (<-chan ClientEvent, error)
+}
+
 // Capacity is a download client's own account of whether it can keep
 // working — the queue-hold reasons, in its words.
 //

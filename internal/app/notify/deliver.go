@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pjunod/monarr/internal/app/acquisition"
 	"github.com/pjunod/monarr/internal/app/pipeline"
 	"github.com/pjunod/monarr/internal/app/transfers"
 	"github.com/pjunod/monarr/internal/domain/backoff"
+	"github.com/pjunod/monarr/internal/infra/bus"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
 )
@@ -53,16 +55,17 @@ func queued(cfg ports.NotifierConfig) bool { return ports.QueuedNotifier(cfg) }
 // RunDeliveries drains the delivery queue until ctx ends. Call in a
 // goroutine beside Run.
 //
-// Separate from Run on purpose: Run is driven by the bus and would stall the
-// event loop while a dead server timed out, and the queue has to be worked
-// on a timer anyway — a delivery scheduled two minutes out has no event to
-// wake it.
+// New imports wake the dispatcher after commit. The timer also covers
+// scheduled retries, missed notifications, and outbox rows from a restart.
 func (d *Dispatcher) RunDeliveries(ctx context.Context) {
+	imports, cancel := bus.Subscribe[acquisition.ImportCompleted](d.bus, 32)
+	defer cancel()
 	// One second: fine-grained enough that the 5 s first retry lands when
 	// it should, cheap enough to leave running (one indexed query per tick
 	// against a table that is almost always empty).
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	d.dispatchDue(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -72,7 +75,22 @@ func (d *Dispatcher) RunDeliveries(ctx context.Context) {
 			// Never waits: a lane still busy with a slow server skips its
 			// turn, the other lanes go on.
 			d.dispatchDue(ctx)
+		case _, open := <-imports:
+			if !open {
+				imports = nil
+				continue
+			}
+			d.dispatchDue(ctx)
+		case <-d.deliveryWake:
+			d.dispatchDue(ctx)
 		}
+	}
+}
+
+func (d *Dispatcher) wakeDeliveries() {
+	select {
+	case d.deliveryWake <- struct{}{}:
+	default:
 	}
 }
 
@@ -116,13 +134,17 @@ func (d *Dispatcher) dispatchDue(ctx context.Context) {
 		d.wg.Add(1)
 		go func(del sqlite.Delivery) {
 			defer d.wg.Done()
+			var settled bool
 			defer func() {
 				d.mu.Lock()
 				delete(d.running, del.ID)
 				d.lanes[del.NotifierID]--
 				d.mu.Unlock()
+				if settled {
+					d.wakeDeliveries()
+				}
 			}()
-			d.attempt(ctx, del)
+			settled = d.attempt(ctx, del)
 		}(del)
 	}
 }
@@ -135,14 +157,13 @@ func (d *Dispatcher) deliverDue(ctx context.Context) {
 }
 
 // attempt makes one delivery attempt and records what happened to it.
-func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) {
+func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) bool {
 	cfg, err := d.db.GetNotifier(ctx, del.NotifierID)
 	if err != nil {
 		// The notifier was deleted while this sat in the queue. Nothing to
 		// deliver to and nothing anybody can act on — settle it rather than
 		// retrying into a hole.
-		d.settle(ctx, del, "", "", errors.New("notifier no longer exists"), true)
-		return
+		return d.settle(ctx, del, "", "", errors.New("notifier no longer exists"), true)
 	}
 	// In flight for the duration of the attempt, including a retry that is
 	// still waiting: "imported, but plurx does not know yet" is exactly the
@@ -157,17 +178,14 @@ func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) {
 	defer h.End()
 	var n ports.Notification
 	if err := json.Unmarshal([]byte(del.Payload), &n); err != nil {
-		d.settle(ctx, del, cfg.Type, "", fmt.Errorf("unreadable payload: %w", err), true)
-		return
+		return d.settle(ctx, del, cfg.Type, "", fmt.Errorf("unreadable payload: %w", err), true)
 	}
 	if del.Event == ports.ScanLinkedEvent {
 		if !cfg.Enabled || !cfg.OnImport || !queued(cfg) {
-			d.settle(ctx, del, cfg.Type, "", errors.New("library notifications are disabled for this Cinema connection"), true)
-			return
+			return d.settle(ctx, del, cfg.Type, "", errors.New("library notifications are disabled for this Cinema connection"), true)
 		}
 		if err := d.refreshScanDelivery(ctx, &del, &n); err != nil {
-			d.settle(ctx, del, cfg.Type, "", err, errors.Is(err, ports.ErrNotifyPermanent))
-			return
+			return d.settle(ctx, del, cfg.Type, "", err, errors.Is(err, ports.ErrNotifyPermanent))
 		}
 	}
 
@@ -176,8 +194,7 @@ func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) {
 		var fresh bool
 		target, fresh = d.refreshFeatures(ctx, cfg, target)
 		if !fresh {
-			d.settle(ctx, del, cfg.Type, "", errors.New("could not confirm Cinema's exact-file probe support"), false)
-			return
+			return d.settle(ctx, del, cfg.Type, "", errors.New("could not confirm Cinema's exact-file probe support"), false)
 		}
 	}
 	if (n.Event == "moved" || n.Event == "offload") && n.Import != nil && del.RemoteRequestID == "" {
@@ -186,14 +203,12 @@ func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) {
 		if !fresh && (cfg.HasFeature(ports.FeatureRemovedPaths) || cfg.HasFeature(ports.FeatureOffload)) {
 			// A common-parent request is never sent on a stored feature that
 			// could not be confirmed: a downgraded Cinema would full-scan it.
-			d.settleSub(ctx, del, subAttempt{peer: cfg.Type, notifierID: del.NotifierID}, ports.NotifyResult{},
+			return d.settleSub(ctx, del, subAttempt{peer: cfg.Type, notifierID: del.NotifierID}, ports.NotifyResult{},
 				&ports.NotifyError{Retry: ports.RetrySameAttempt, Msg: "cinema's features could not be re-read before a moved request; trying again"})
-			return
 		}
 	}
 	if scanner, ok := target.(ports.ScanSender); ok && del.IdempotencyKey != "" {
-		d.attemptSub(ctx, del, cfg.Type, n, target, scanner)
-		return
+		return d.attemptSub(ctx, del, cfg.Type, n, target, scanner)
 	}
 	cctx, cancel := context.WithTimeout(ctx, d.sendTimeout)
 	sendErr := target.Send(cctx, n)
@@ -207,13 +222,14 @@ func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) {
 	// failures are not retried: a key without the scope is just as wrong on
 	// the fourth attempt, and the delay only postpones the moment somebody
 	// reads the reason.
-	d.settle(ctx, del, cfg.Type, result, sendErr, !queued(cfg) || errors.Is(sendErr, ports.ErrNotifyPermanent))
+	return d.settle(ctx, del, cfg.Type, result, sendErr, !queued(cfg) || errors.Is(sendErr, ports.ErrNotifyPermanent))
 }
 
 // settle writes a row's outcome when it is not a sub-delivery (a chat
 // notifier's import, a row written before sub-deliveries existed) and
 // schedules the next try, or ends it and says so on the download's trace.
-func (d *Dispatcher) settle(ctx context.Context, del sqlite.Delivery, peer, result string, sendErr error, permanent bool) {
+func (d *Dispatcher) settle(ctx context.Context, del sqlite.Delivery, peer, result string, sendErr error, permanent bool) bool {
+	starting := del
 	del.Attempts++
 	del.Result = result
 	switch {
@@ -226,12 +242,12 @@ func (d *Dispatcher) settle(ctx context.Context, del sqlite.Delivery, peer, resu
 		del.LastError = sendErr.Error()
 		del.NextAt = d.now().Add(backoffAfter(del.Attempts)).UnixMilli()
 	}
-	d.store(ctx, del, peer, sqlite.DeliveryTiming{}, sendErr)
+	return d.store(ctx, starting, del, peer, sqlite.DeliveryTiming{}, sendErr)
 }
 
 // attemptSub makes one attempt of a sub-delivery: post it, or — once Cinema
 // has queued it — read the request back.
-func (d *Dispatcher) attemptSub(ctx context.Context, del sqlite.Delivery, peer string, n ports.Notification, target ports.Notifier, scanner ports.ScanSender) {
+func (d *Dispatcher) attemptSub(ctx context.Context, del sqlite.Delivery, peer string, n ports.Notification, target ports.Notifier, scanner ports.ScanSender) bool {
 	cctx, cancel := context.WithTimeout(ctx, d.sendTimeout)
 	defer cancel()
 	var res ports.NotifyResult
@@ -279,7 +295,7 @@ func (d *Dispatcher) attemptSub(ctx context.Context, del sqlite.Delivery, peer s
 			sub.transfer = pipeline.Key(n.Import.Transfer, del.DownloadID)
 		}
 	}
-	d.settleSub(ctx, del, sub, res, err)
+	return d.settleSub(ctx, del, sub, res, err)
 }
 
 // subAttempt is what settling a sub-delivery attempt needs to know beyond
@@ -434,9 +450,12 @@ const noResults = "queued (cinema does not report results)"
 
 // settleSub classifies one sub-delivery attempt (contract section 4.2) and
 // writes it.
-func (d *Dispatcher) settleSub(ctx context.Context, del sqlite.Delivery, sub subAttempt, res ports.NotifyResult, err error) {
+func (d *Dispatcher) settleSub(ctx context.Context, del sqlite.Delivery, sub subAttempt, res ports.NotifyResult, err error) bool {
+	starting := del
 	now := d.now()
-	del.Attempts++
+	if err != nil || !res.WaitSupported || (res.State != "queued" && res.State != "running") {
+		del.Attempts++
+	}
 	timing := sqlite.DeliveryTiming{Transfer: sub.transfer}
 	var wait time.Duration // what the far side asked for, if more than the schedule
 	pending := func() {
@@ -504,6 +523,11 @@ func (d *Dispatcher) settleSub(ctx context.Context, del sqlite.Delivery, sub sub
 			del.Result += ", waiting on " + res.WaitingOn
 		}
 		pending()
+		if !sub.polled || res.WaitSupported {
+			// The first GET joins the request immediately. Cinema versions
+			// that can wait keep it continuous across successful reads.
+			del.NextAt = now.UnixMilli()
+		}
 	case res.State == "failed":
 		del.LastError = "cinema could not complete the scan"
 		if res.ErrCode != "" {
@@ -588,7 +612,7 @@ func (d *Dispatcher) settleSub(ctx context.Context, del sqlite.Delivery, sub sub
 		del.LastError = fmt.Sprintf("cinema answered with an unknown state %q", res.State)
 		pending()
 	}
-	d.store(ctx, del, sub.peer, timing, errors.New(del.LastError))
+	return d.store(ctx, starting, del, sub.peer, timing, errors.New(del.LastError))
 }
 
 // forgetRemovedPaths drops removed_paths from a notifier's stored features
@@ -675,19 +699,32 @@ func scannedText(ids []int64) string {
 }
 
 // store writes a settled attempt and, once it is over, the download's trace.
-func (d *Dispatcher) store(ctx context.Context, del sqlite.Delivery, peer string, timing sqlite.DeliveryTiming, sendErr error) {
-	if err := d.db.SettleDelivery(ctx, del, timing); err != nil {
-		d.log.Warn("notify: cannot record delivery outcome", "delivery", del.ID, "err", err)
+func (d *Dispatcher) store(ctx context.Context, starting, del sqlite.Delivery, peer string, timing sqlite.DeliveryTiming, sendErr error) bool {
+	if err := d.db.SettleDeliveryAttempt(ctx, starting, del, timing); err != nil {
+		if !errors.Is(err, sqlite.ErrDeliveryChanged) {
+			d.log.Warn("notify: cannot record delivery outcome", "delivery", del.ID, "err", err)
+		}
+		return false
 	}
 	if del.Status == "pending" {
-		d.log.Info("notify: delivery will be retried", "delivery", del.ID, "directory", del.Directory,
-			"attempt", del.Attempt, "tries", del.Attempts, "result", del.Result, "err", del.LastError)
-		return
+		if del.Attempts != starting.Attempts {
+			d.log.Info("notify: delivery will be retried", "delivery", del.ID, "directory", del.Directory,
+				"attempt", del.Attempt, "tries", del.Attempts, "result", del.Result, "err", del.LastError)
+		}
+		if d.bus != nil && del.DownloadID != 0 &&
+			(del.RemoteState != starting.RemoteState || del.WaitingOn != starting.WaitingOn || del.LastError != starting.LastError) {
+			d.bus.Publish(acquisition.ActivityChanged{})
+		}
+		return true
 	}
 	if del.Status == "ok" {
 		sendErr = nil
 	}
 	d.trace(ctx, del, peer, sendErr)
+	if d.bus != nil && del.DownloadID != 0 {
+		d.bus.Publish(acquisition.ActivityChanged{})
+	}
+	return true
 }
 
 // trace writes the terminal outcome onto the download's handoff trace.

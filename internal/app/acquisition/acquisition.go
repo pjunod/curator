@@ -39,8 +39,10 @@ import (
 // Factories let cmd/monarr wire real adapters while tests inject fakes —
 // the app layer depends on ports only.
 type (
-	IndexerFactory func(ports.IndexerConfig) ports.Indexer
-	ClientFactory  func(ports.ClientConfig) ports.DownloadClient
+	// ActivityChanged tells viewers to re-read their Activity snapshot.
+	ActivityChanged struct{}
+	IndexerFactory  func(ports.IndexerConfig) ports.Indexer
+	ClientFactory   func(ports.ClientConfig) ports.DownloadClient
 )
 
 // Errors surfaced to the API layer.
@@ -141,6 +143,8 @@ func (ImportCompleted) EventType() string { return "import.completed" }
 // EventType implements bus.Event.
 func (ImportFailed) EventType() string { return "import.failed" }
 
+func (ActivityChanged) EventType() string { return "activity.changed" }
+
 // Service wires storage, adapters (via factories), and the bus.
 type Service struct {
 	completedMu       sync.Mutex
@@ -190,6 +194,8 @@ type Service struct {
 	// Live state of each push subscription, for the UI.
 	linksMu sync.Mutex
 	links   map[int64]*linkState
+	// Timer and reconnect can both read and advance the same feed cursor.
+	queueRefreshMu sync.Mutex
 
 	// When each client last actually gave us something, and what it said if
 	// it did not. A client can pass its Test while nothing has come through
@@ -1678,6 +1684,15 @@ func (s *Service) grab(ctx context.Context, req GrabRequest, manual bool) (int64
 // Polling an idle client costs two small GETs every 30 s. Being wrong about
 // whether the pipeline is alive costs considerably more.
 func (s *Service) RefreshQueue(ctx context.Context) error {
+	return s.refreshQueue(ctx, 0)
+}
+
+func (s *Service) refreshQueue(ctx context.Context, clientID int64) error {
+	s.queueRefreshMu.Lock()
+	defer s.queueRefreshMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	active, err := s.db.ListActiveDownloads(ctx)
 	if err != nil {
 		return err
@@ -1692,7 +1707,7 @@ func (s *Service) RefreshQueue(ctx context.Context) error {
 		return err
 	}
 	for _, cfg := range clients {
-		if !cfg.Enabled {
+		if !cfg.Enabled || clientID != 0 && cfg.ID != clientID {
 			continue
 		}
 		client := s.newClient(cfg)

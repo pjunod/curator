@@ -880,6 +880,10 @@ func (s *Service) completePublication(ctx context.Context, dl sqlite.Download, c
 	if disposition {
 		return nil
 	}
+	if event != nil {
+		s.publish(*event)
+		s.InvalidateWanted()
+	}
 	if w.State == "imported" {
 		// Only a completed publication decides the row: a salvage imports
 		// under a row that stays failed (contract section 3.1).
@@ -899,10 +903,6 @@ func (s *Service) completePublication(ctx context.Context, dl sqlite.Download, c
 			s.log.Warn("import attempt could not be settled", "download", dl.ID, "err", err)
 		}
 		s.afterPublicationImported(ctx, pub.ID)
-	}
-	if event != nil {
-		s.publish(*event)
-		s.InvalidateWanted()
 	}
 	if w.State == "import_failed" {
 		s.publish(ImportFailed{MediaItemID: dl.MediaItemID, Release: dl.ReleaseTitle, Reason: w.Error})

@@ -442,9 +442,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 		return err
 	}
 	if err := sched.Register(scheduler.Task{
-		Name:     "queue.refresh",
-		Interval: 30 * time.Second,
-		Fn:       acq.RefreshQueue,
+		Name:       "queue.refresh",
+		Interval:   30 * time.Second,
+		RunOnStart: true,
+		Fn:         acq.RefreshQueue,
 	}); err != nil {
 		return err
 	}
