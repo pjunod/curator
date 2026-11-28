@@ -165,6 +165,9 @@ func TestPlurxReadResultReadsTheCreatingKeysRequest(t *testing.T) {
 		path, auth = r.URL.Path, r.Header.Get("Authorization")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "sr-queued"):
+			if r.URL.Query().Get("wait_ms") == "10000" {
+				w.Header().Set("X-Cinema-Scan-Wait", "1")
+			}
 			_, _ = w.Write([]byte(`{"request_id":"sr-queued","status":"queued","waiting_on":"full_scan:3","files":[],"error":null}`))
 		case strings.HasSuffix(r.URL.Path, "sr-failed"):
 			_, _ = w.Write([]byte(`{"request_id":"sr-failed","status":"failed","error":"path_unreadable: ENOTCONN","code":"path_unreadable"}`))
@@ -181,7 +184,7 @@ func TestPlurxReadResultReadsTheCreatingKeysRequest(t *testing.T) {
 	ctx := context.Background()
 
 	res, err := p.ReadResult(ctx, "sr-queued")
-	if err != nil || res.State != "queued" || res.WaitingOn != "full_scan:3" || path != "/api/v1/scan/requests/sr-queued" || auth != "Bearer plx_secret" {
+	if err != nil || res.State != "queued" || res.WaitingOn != "full_scan:3" || !res.WaitSupported || path != "/api/v1/scan/requests/sr-queued" || auth != "Bearer plx_secret" {
 		t.Fatalf("queued = %+v %v (%s %s)", res, err, path, auth)
 	}
 	if res, err = p.ReadResult(ctx, "sr-failed"); err != nil || res.State != "failed" || res.ErrCode != "path_unreadable" || !strings.Contains(res.Err, "ENOTCONN") {

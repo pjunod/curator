@@ -50,6 +50,7 @@ type Dispatcher struct {
 	wg      sync.WaitGroup
 	// featuresRead holds the capabilities this session actually confirmed.
 	featuresRead map[int64]confirmedFeatures
+	deliveryWake chan struct{}
 }
 
 type confirmedFeatures struct {
@@ -70,7 +71,7 @@ func New(db *sqlite.DB, b *bus.Bus, log *slog.Logger, f Factory) *Dispatcher {
 		log = slog.Default()
 	}
 	return &Dispatcher{db: db, bus: b, log: log, new: f, now: time.Now, sendTimeout: sendTimeout,
-		running: map[int64]bool{}, lanes: map[int64]int{}}
+		running: map[int64]bool{}, lanes: map[int64]int{}, deliveryWake: make(chan struct{}, 1)}
 }
 
 // Run subscribes and dispatches until ctx ends. Call in a goroutine.

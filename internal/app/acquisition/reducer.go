@@ -279,8 +279,13 @@ func (s *Service) applyStatus(ctx context.Context, dl sqlite.Download, cfg ports
 			w.Handoff = &sqlite.HandoffEntry{Step: stepDownloading, At: now.UnixMilli(), Detail: traced("Runner released the hold", source)}
 		}
 	}
-	if _, err := s.db.UpdateRunnerStatus(ctx, w); err != nil {
+	updated, err := s.db.UpdateRunnerStatus(ctx, w)
+	if err != nil {
 		return err
+	}
+	if updated && (w.State != dl.State || w.Progress != dl.Progress || w.Error != dl.Error ||
+		w.Stage != "" && w.Stage != dl.RunnerStage || w.Control != "" && w.Control != dl.RunnerControl) {
+		s.publish(ActivityChanged{})
 	}
 	s.watchDownloading(dl, st, st.Stage)
 	return nil
@@ -440,6 +445,7 @@ func (s *Service) recordTerminalWith(ctx context.Context, dl sqlite.Download, cf
 		return false, nil
 	}
 	s.registry.EndClientStages(dl.ID)
+	s.publish(ActivityChanged{})
 	switch t.Outcome {
 	case ports.OutcomeCompleted:
 		s.kickPublicationImports(ctx, dl, cfg)
@@ -814,7 +820,7 @@ func (s *Service) reconcileAfterContinuityLoss(ctx context.Context, cfg ports.Cl
 		if err != nil {
 			return fmt.Errorf("request admission %s: %w", dl.Transfer, err)
 		}
-		if !found {
+		if !found || !matchesRunnerReceipt(dl, adm) {
 			continue
 		}
 		for _, f := range admissionFacts(adm) {
@@ -889,17 +895,21 @@ func (s *Service) resetAbsence(rows []sqlite.Download) {
 	}
 }
 
-// detectGone gives up, provisionally, on a job that is in none of Runner's
-// feeds for goneGrace of successful polls and whose receipt is not found.
+// A missing queue row can already have an authoritative terminal receipt.
+// Only an inference from absence waits for the grace period.
 func (s *Service) detectGone(ctx context.Context, cfg ports.ClientConfig, feeds ports.RequestAdmissionProtocol, rows []sqlite.Download, seen map[int64]bool) {
 	now := time.Now()
 	for _, dl := range rows {
-		if seen[dl.ID] || dl.Transfer == "" || dl.Handle == "" || (dl.State != "downloading" && dl.State != "held") {
+		if seen[dl.ID] || dl.Transfer == "" || dl.Handle == "" || (dl.State != "grabbed" && dl.State != "downloading" && dl.State != "held") {
 			s.absentSince.Delete(dl.ID)
 			continue
 		}
-		first, _ := s.absentSince.LoadOrStore(dl.ID, now)
-		if now.Sub(first.(time.Time)) < goneGrace {
+		// History or deliveries earlier in this pass may already have settled
+		// the row. Recheck before asking Runner for its receipt.
+		fresh, err := s.db.GetDownload(ctx, dl.ID)
+		if err != nil || fresh.GenerationKey != dl.GenerationKey || fresh.Transfer != dl.Transfer ||
+			fresh.ClientID != dl.ClientID || fresh.RunnerOutcome != "" && !fresh.Provisional {
+			s.absentSince.Delete(dl.ID)
 			continue
 		}
 		lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -910,9 +920,20 @@ func (s *Service) detectGone(ctx context.Context, cfg ports.ClientConfig, feeds 
 			continue
 		}
 		if found {
-			for _, f := range admissionFacts(adm) {
-				_ = s.observe(ctx, dl, cfg, f)
+			s.absentSince.Delete(dl.ID)
+			if !matchesRunnerReceipt(fresh, adm) {
+				continue
 			}
+			if terminal, ok := admissionTerminal(adm); ok {
+				fact := ports.RunnerFact{Kind: ports.FactTerminal, Transfer: adm.RequestToken, Handle: ports.Handle(adm.JobID), Terminal: &terminal, Source: "admission"}
+				if err := s.observe(ctx, fresh, cfg, fact); err != nil {
+					s.log.Warn("missing Runner job receipt not applied", "download", dl.ID, "err", err)
+				}
+			}
+			continue
+		}
+		first, _ := s.absentSince.LoadOrStore(dl.ID, now)
+		if now.Sub(first.(time.Time)) < goneGrace {
 			continue
 		}
 		s.absentSince.Delete(dl.ID)
@@ -920,6 +941,12 @@ func (s *Service) detectGone(ctx context.Context, cfg ports.ClientConfig, feeds 
 			s.log.Warn("gone fact not applied", "download", dl.ID, "err", err)
 		}
 	}
+}
+
+func matchesRunnerReceipt(dl sqlite.Download, adm ports.RequestAdmission) bool {
+	return adm.RequestToken == dl.Transfer && (dl.Handle == "" || dl.Handle == adm.JobID) &&
+		(dl.RunnerInstanceID == "" || dl.RunnerInstanceID == adm.RunnerInstanceID) &&
+		(dl.RunnerAdmissionGeneration == "" || dl.RunnerAdmissionGeneration == adm.Generation)
 }
 
 // confirmAdmissions is the submitting half of the old receipt path: "did my

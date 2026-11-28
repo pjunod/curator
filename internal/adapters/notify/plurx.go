@@ -319,13 +319,16 @@ func (p *Plurx) scan(ctx context.Context, dir string, info *ports.ImportInfo, ke
 // ReadResult implements ports.ResultReader: GET /api/v1/scan/requests/{id},
 // which a scan:trigger key may read for the requests it created.
 func (p *Plurx) ReadResult(ctx context.Context, requestID string) (ports.NotifyResult, error) {
-	status, raw, _, err := p.do(ctx, http.MethodGet, "/api/v1/scan/requests/"+url.PathEscape(requestID), nil)
+	path := "/api/v1/scan/requests/" + url.PathEscape(requestID) + "?wait_ms=" + strconv.Itoa(waitMs)
+	status, raw, headers, err := p.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return ports.NotifyResult{}, err
 	}
 	switch status {
 	case http.StatusOK:
-		return parseAnswer(raw)
+		res, err := parseAnswer(raw)
+		res.WaitSupported = headers.Get("X-Cinema-Scan-Wait") == "1"
+		return res, err
 	case http.StatusForbidden:
 		// Either an older Cinema, which lets only status:read keys read
 		// requests (the scan was accepted, its result will never be

@@ -217,6 +217,8 @@ type NotifyResult struct {
 	State     string // queued | running | done | failed
 	RequestID string
 	WaitingOn string
+	// WaitSupported confirms Cinema honored the request to wait for completion.
+	WaitSupported bool
 	// Files is the per-file report; FilesReported is false when the far
 	// side sent no per-file report at all (an older Cinema), which is a
 	// different answer from an empty one.

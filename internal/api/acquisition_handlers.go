@@ -602,6 +602,8 @@ func clientInputToConfig(in apigen.DownloadClientInput) ports.ClientConfig {
 	}
 	if in.Mode != nil {
 		cfg.Mode = string(*in.Mode)
+	} else if cfg.Type == "nzbd" || cfg.Type == "runner-torrent" {
+		cfg.Mode = "push"
 	}
 	if in.PathMappings != nil {
 		for _, m := range *in.PathMappings {
@@ -743,6 +745,9 @@ func (s *Server) UpdateDownloadClient(w http.ResponseWriter, r *http.Request, id
 	}
 	cfg := clientInputToConfig(in)
 	cfg.ID = id
+	if in.Mode == nil {
+		cfg.Mode = existing.Mode
+	}
 	if cfg.Password == "" || cfg.Password == "••••" {
 		cfg.Password = existing.Password
 	}

@@ -425,7 +425,7 @@ export function AcquisitionSettings() {
             >
               <input
                 type="checkbox"
-                checked={cli.mode === 'push'}
+                checked={cli.mode !== 'poll'}
                 onChange={(e) => setCli({ ...cli, mode: e.target.checked ? 'push' : 'poll' })}
               />{' '}
               Live updates
