@@ -222,22 +222,20 @@ func TestPlurxKeepsAMixedBatchRetryable(t *testing.T) {
 // The 422 is the one people will actually hit: two containers, two different
 // mounts. plurx answers with the roots it does know, and that answer has to
 // survive the trip into Monarr's log — "422" on its own helps nobody.
-func TestPlurxCarriesThePathMappingErrorThrough(t *testing.T) {
+func TestPlurxCarriesThePathMappingDetailThrough(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = w.Write([]byte(`{"error":"path is not under any library root","roots":["/media/movies"]}`))
 	}))
 	defer srv.Close()
 
-	err := plurxNotifier(srv.URL).Send(context.Background(), movieImport("/data/media/movies/Heat (1995)"))
-	if err == nil {
-		t.Fatal("expected an error")
+	p := scanner(t, srv.URL)
+	if err := p.Send(context.Background(), movieImport("/data/media/movies/Heat (1995)")); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "/media/movies") {
-		t.Errorf("plurx's roots must reach the log, got: %v", err)
-	}
-	if !strings.Contains(err.Error(), "/data/media/movies/Heat (1995)") {
-		t.Errorf("the rejected path must be named too, got: %v", err)
+	got := p.Delivery()
+	if !strings.Contains(got, "(/media/movies)") || !strings.Contains(got, "/data/media/movies/Heat (1995)") {
+		t.Errorf("the skip must name both the path and Cinema's roots, got: %q", got)
 	}
 }
 
@@ -247,8 +245,7 @@ func TestPlurxSaysHowMuchOfAnImportLanded(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		if strings.Contains(string(raw), "/m/bad") {
-			w.WriteHeader(http.StatusUnprocessableEntity)
-			_, _ = w.Write([]byte(`{"error":"path is not under any library root","roots":[]}`))
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		_, _ = w.Write([]byte(`{"status":"scanned"}`))
@@ -359,8 +356,7 @@ func TestPlurxKeepsTheResultOfThePartThatWorked(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		if strings.Contains(string(raw), "/m/bad") {
-			w.WriteHeader(http.StatusUnprocessableEntity)
-			_, _ = w.Write([]byte(`{"error":"path is not under any library root","roots":[]}`))
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		_, _ = w.Write([]byte(`{"status":"scanned","items":[{"item_id":77}]}`))
