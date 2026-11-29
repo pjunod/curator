@@ -1207,7 +1207,11 @@ type RematchCinema struct {
 
 // RematchCinemaOf is the operation's view of one cinema sub-delivery.
 func RematchCinemaOf(d sqlite.Delivery) RematchCinema {
-	return RematchCinema{Directory: d.Directory, Status: d.Status, Result: d.Result, LastError: d.LastError, VisibleAt: d.VisibleAt, Warnings: deliveryWarnings(d)}
+	status := d.Status
+	if d.RemoteState == ports.ScanOutsideRoots {
+		status = "skipped"
+	}
+	return RematchCinema{Directory: d.Directory, Status: status, Result: d.Result, LastError: d.LastError, VisibleAt: d.VisibleAt, Warnings: deliveryWarnings(d)}
 }
 
 // deliveryWarnings are the lasting removed-path warnings stored on a row.

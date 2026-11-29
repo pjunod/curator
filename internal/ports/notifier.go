@@ -7,8 +7,7 @@ import (
 )
 
 // ErrNotifyPermanent marks a delivery failure that retrying cannot fix: a
-// path outside every library root, a key without the scope, a revoked
-// credential. Wrap it and the delivery queue stops immediately instead of
+// malformed request, a key without the scope, or a revoked credential. Wrap it and the delivery queue stops immediately instead of
 // spending its whole backoff schedule postponing the moment somebody reads
 // the reason.
 var ErrNotifyPermanent = errors.New("permanent delivery failure")
@@ -212,9 +211,13 @@ type PathTester interface {
 	TestPaths(ctx context.Context, roots []string) (note string, err error)
 }
 
+// ScanOutsideRoots records a scan declined because the host does not cover
+// its path. No request was queued.
+const ScanOutsideRoots = "outside_roots"
+
 // NotifyResult is what the far side said about one request.
 type NotifyResult struct {
-	State     string // queued | running | done | failed
+	State     string // queued | running | done | failed | outside_roots
 	RequestID string
 	WaitingOn string
 	// WaitSupported confirms Cinema honored the request to wait for completion.
@@ -293,7 +296,7 @@ const (
 	// RetryNewAttempt: a confirmed retryable result (503 path_unreadable, a
 	// failed or vanished request); the next try needs a fresh scan.
 	RetryNewAttempt
-	// RetryNever: retrying cannot help (401/403, 400, 422 path_outside_roots).
+	// RetryNever: retrying cannot help (401/403, 400).
 	RetryNever
 	// RetryUnsupported: the far side does not report results (an older
 	// Cinema refused the status read); the request itself was accepted.

@@ -660,9 +660,9 @@ Contract section 4; the outbox is `internal/app/notify`, the HTTP exchange is
   `5s → 30s → 2m → 5m → 15m → 1h`, then hourly, without end for anything
   transient (the same helper, with its own rungs, spaces Runner submission,
   manual admission and the blocked-import retry: `30s → 1m → 2m → 5m`, then
-  every 5 minutes). Permanent only on `401`/`403` on the POST,
-  `400`, and `422 path_outside_roots` (or an older Cinema's 422 that lists
-  its `roots`). A sub-delivery still not visible 30 minutes after it was
+  every 5 minutes). POST errors `401`, `403`, and `400` fail permanently.
+  A `422 path_outside_roots`, or an older Cinema's 422 with a roots list,
+  settles as skipped. A pending sub-delivery 30 minutes after it was
   written is shown as a **warning** with Cinema's `waiting_on`, never failed.
 - **An older Cinema** ignores the new fields, answers 202, and refuses the
   status read to a `scan:trigger` key (403): the row is done, reading
@@ -716,12 +716,11 @@ The events column reads `on import (targeted scan)`.
 per-row **Test** → `✓ delivered`, `✓ <note>` or `✗ <msg>`.
 
 **How to read the Test.** It POSTs `{"probe_paths": [<every library root>]}`
-and no `path`. Cinema answers which roots it can `stat`; a root it cannot see
-fails the Test with both sides named:
-`✗ cinema cannot see 1 of 2 library root(s): Curator /data/media/movies ↔
-cinema: not under any of its library roots (/media/movies, /media/tv)`. Fix
-the mount mapping before the first import rather than finding it one import
-at a time. Nothing is scanned.
+and no `path`. Cinema answers which roots it can read. A successful test
+reports any missing coverage, including which paths are outside the host's
+configured roots and which are currently unreadable. The test starts no
+scan. Cinema checks its current libraries for each scan request, so delivery
+skips out-of-scope directories and retries temporarily unreadable paths.
 
 An older Cinema requires `path`, and its JSON extractor rejects the body with
 its own 422 (no `roots` in it). The Test then falls back to the legacy probe —
@@ -761,7 +760,8 @@ Cinema scans afresh.
 | `ok` | the result: `queued (cinema does not report results)` from an older Cinema, `scanned → plurx item 1201` from a row written by an earlier release, or `delivered` |
 | `pending` | `queued in cinema, waiting on full_scan:3, retrying in 5m` (Cinema's exact `waiting_on`), `warning: expected <path> not placed (<cinema's reason>), retrying in 1h`, `attempt N failed: <error>, retrying in Xm`, or `queued` |
 | `warning` | the same, still not visible 30 minutes after the import — surfaced, still retried |
-| `failed` | the last error: a rejected key, a 400, a directory outside Cinema's roots |
+| `skipped` | the path is outside this host's current library roots |
+| `failed` | the last error, such as a rejected key or a 400 |
 
 `×N` appears beside the pill when attempts exceeded one. The API row carries
 `directory`, `attempt`, `requestKey`, `remoteRequestId`, `remoteState`,
@@ -775,10 +775,9 @@ curl -sS -H "X-Api-Key: $KEY" "$MONARR/api/v1/notifiers/<id>/deliveries" | pytho
 
 **How to read it.** `pending` with a climbing attempt count is plurx being
 down or the share unmounted — it will drain itself, however long that takes.
-`failed` does not retry on its own: Monarr classifies permanent failures (a
-rejected key, a 400, `422 path_outside_roots`) separately from retryable ones
-(429, `503 path_unreadable`, a 5xx, a timeout), because retrying a wrong API
-key every hour forever is not resilience, it is noise. A failed row is
+`failed` identifies a permanent refusal such as a rejected key or a 400.
+`skipped` means Cinema declined the scan because the path is outside its
+current library roots. A failed row is
 retried when somebody asks — **Retry** on the row, **Retry all failed** for
 the notifier, or `POST /api/v1/notifiers/<id>/deliveries/<deliveryId>/retry`
 and `POST /api/v1/notifiers/<id>/deliveries/retry` — which puts it back to

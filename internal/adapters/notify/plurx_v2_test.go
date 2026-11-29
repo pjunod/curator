@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,10 +111,6 @@ func TestPlurxClassifiesTheTypedPathOutcomes(t *testing.T) {
 		body   string
 		want   ports.NotifyRetry
 	}{
-		{"outside every root is permanent", http.StatusUnprocessableEntity,
-			`{"code":"path_outside_roots","error":"path is not under any library root","path":"/x","roots":["/20t/tv"]}`, ports.RetryNever},
-		{"an old cinema's single 422 is permanent as before", http.StatusUnprocessableEntity,
-			`{"error":"path is not under any library root","path":"/x","roots":["/20t/tv"]}`, ports.RetryNever},
 		{"an unreadable root needs a fresh attempt", http.StatusServiceUnavailable,
 			`{"code":"path_unreadable","error":"library root could not be read: ENOTCONN","root":"/20t/tv","retry_after_s":60}`, ports.RetryNewAttempt},
 		{"an old cinema's plain 503 is the same attempt again", http.StatusServiceUnavailable, `queue refused`, ports.RetrySameAttempt},
@@ -142,9 +139,7 @@ func TestPlurxClassifiesTheTypedPathOutcomes(t *testing.T) {
 			if got := retryOf(t, err); got != tc.want {
 				t.Errorf("retry = %v, want %v (%v)", got, tc.want, err)
 			}
-			if tc.status == http.StatusUnprocessableEntity && !strings.Contains(err.Error(), "/20t/tv") {
-				t.Errorf("cinema's roots must reach the log: %v", err)
-			}
+
 		})
 	}
 }
@@ -203,29 +198,59 @@ func TestPlurxReadResultReadsTheCreatingKeysRequest(t *testing.T) {
 	}
 }
 
-// Contract section 4.3: the Test sends the library roots and fails with
-// Curator's and Cinema's paths side by side.
-func TestPlurxTestPathsNamesTheRootCinemaCannotSee(t *testing.T) {
+func TestPlurxTestPathsReportsPartialAndEmptyCoverage(t *testing.T) {
 	tv := t.TempDir()
 	cinema := cinematest.New(tv, "/20t/movies")
 	defer cinema.Close()
 	p := scanner(t, cinema.URL())
+	ctx := context.Background()
 
-	note, err := p.TestPaths(context.Background(), []string{tv})
+	note, err := p.TestPaths(ctx, []string{tv})
 	if err != nil || note != "" {
 		t.Fatalf("a visible root = %q, %v", note, err)
 	}
-	_, err = p.TestPaths(context.Background(), []string{tv, "/data/media/movies", filepath.Join(tv, "gone")})
-	if err == nil {
-		t.Fatal("a root cinema cannot see must fail the Test")
-	}
-	for _, want := range []string{"2 of 3", "/data/media/movies", "/20t/movies", filepath.Join(tv, "gone")} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not name %q", err, want)
+	missing := filepath.Join(tv, "gone")
+	for _, tc := range []struct {
+		roots []string
+		count string
+	}{
+		{[]string{tv, "/data/media/movies", missing}, "1 of 3"},
+		{[]string{"/data/media/movies", missing}, "0 of 2"},
+		{append(slices.Repeat([]string{tv}, 64), "/data/media/movies", missing), "64 of 66"},
+	} {
+		note, err := p.TestPaths(ctx, tc.roots)
+		if err != nil || !strings.Contains(note, tc.count) {
+			t.Fatalf("coverage = %q, %v, want %s", note, err, tc.count)
+		}
+		for _, want := range []string{"/data/media/movies", "/20t/movies", missing, "currently unreadable"} {
+			if !strings.Contains(note, want) {
+				t.Errorf("note %q does not name %q", note, want)
+			}
+		}
+		if p.LearnedFeatures() == nil {
+			t.Fatal("test did not learn features")
 		}
 	}
 	if posts := cinema.Posts(); len(posts) != 0 {
 		t.Errorf("the path check started scans: %v", posts)
+	}
+}
+
+// Current and older Cinema use different response bodies for the same refusal.
+func TestPlurxScanSkipsPathsOutsideCurrentAndLegacyCinemaRoots(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		cinema := cinematest.New("/media/tv")
+		t.Cleanup(cinema.Close)
+		cinema.Set(func(c *cinematest.Cinema) { c.Old = old })
+		p := scanner(t, cinema.URL())
+		n := subDelivery("/media/tv-archive/show")
+		got, err := p.SendScan(context.Background(), n)
+		if err != nil || got.State != ports.ScanOutsideRoots || got.RequestID != "" || !strings.Contains(got.NotTold, "/media/tv)") {
+			t.Fatalf("outside roots (old=%v) = %+v, %v", old, got, err)
+		}
+		if err := p.Send(context.Background(), n); err != nil || !strings.Contains(p.Delivery(), "skipped") {
+			t.Fatalf("legacy outbox delivery = %q, %v", p.Delivery(), err)
+		}
 	}
 }
 

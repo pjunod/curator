@@ -1347,7 +1347,7 @@ func (s *Service) offloadStatus(ctx context.Context, op sqlite.OffloadOperation)
 	if err != nil {
 		return out, err
 	}
-	confirmed := true
+	confirmed, applicable := true, 0
 	notTold := ""
 	var said []string
 	for _, d := range deliveries {
@@ -1356,6 +1356,10 @@ func (s *Service) offloadStatus(ctx context.Context, op sqlite.OffloadOperation)
 		}
 		c := RematchCinemaOf(d)
 		out.Cinema = append(out.Cinema, c)
+		if c.Status == "skipped" {
+			continue
+		}
+		applicable++
 		if c.Status == "ok" && c.VisibleAt == 0 && len(c.Warnings) > 0 {
 			// Settled without being sent: a lasting warning, never "In cinema".
 			notTold = c.Warnings[0]
@@ -1368,6 +1372,8 @@ func (s *Service) offloadStatus(ctx context.Context, op sqlite.OffloadOperation)
 	}
 	switch {
 	case len(out.Cinema) == 0:
+	case applicable == 0 && op.State == "complete":
+		out.CinemaLine = "The offloaded paths are outside the connected Cinema libraries."
 	case notTold != "" && op.State == "complete":
 		out.CinemaLine = "Cinema was not told: " + strings.TrimPrefix(notTold, "cinema not told: ")
 	case op.State == "complete" && confirmed:

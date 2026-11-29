@@ -190,11 +190,14 @@ func (f statusFacts) rematchBlock() *StatusRematch {
 		}
 	}
 	if len(op.Cinema) > 0 {
-		confirmed := true
+		confirmed, applicable := true, 0
 		seen := map[string]bool{}
 		var said []string
 		for _, c := range op.Cinema {
-			confirmed = confirmed && c.VisibleAt > 0
+			if c.Status != "skipped" {
+				applicable++
+				confirmed = confirmed && c.VisibleAt > 0
+			}
 			for _, w := range c.Warnings {
 				if !seen[w] {
 					seen[w] = true
@@ -206,7 +209,10 @@ func (f statusFacts) rematchBlock() *StatusRematch {
 			}
 		}
 		line := "Cinema is being told."
-		if confirmed {
+		switch {
+		case applicable == 0:
+			line = "The moved paths are outside the connected Cinema libraries."
+		case confirmed:
 			line = "In cinema."
 		}
 		r.CinemaLine = strings.TrimSpace(line + " " + strings.Join(said, "; "))
