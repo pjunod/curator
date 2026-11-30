@@ -2932,7 +2932,7 @@ type Delivery struct {
 	// RemoteRequestId Cinema's request id after it queued the scan.
 	RemoteRequestId *string `json:"remoteRequestId,omitempty"`
 
-	// RemoteState queued, running, done or failed, as Cinema last reported the request.
+	// RemoteState queued, running, done or failed for a request, or outside_roots when the host declined to scan the path.
 	RemoteState *string `json:"remoteState,omitempty"`
 
 	// RequestKey The request key the current attempt is sent with, "<transfer>/<generation>/<dir-hash>/<attempt>".

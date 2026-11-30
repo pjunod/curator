@@ -412,7 +412,8 @@ type track struct {
 
 // deliveriesFor is the sub-deliveries that speak for these files: the
 // download's own, unless a later request (Ask cinema to confirm) named the
-// files since; with no download, the newest that names a file.
+// files since. Library scans and confirmation requests keep the latest
+// delivery for each file and host.
 func (f statusFacts) deliveriesFor(dl *sqlite.Download, files []domain.MediaFile) []sqlite.Delivery {
 	var own []sqlite.Delivery
 	newestOwn := -1
@@ -435,7 +436,28 @@ func (f statusFacts) deliveriesFor(dl *sqlite.Download, files []domain.MediaFile
 	}
 	// Indexes are newest first: a smaller index is a newer row.
 	if best >= 0 && (newestOwn < 0 || best < newestOwn) {
-		return []sqlite.Delivery{f.deliveries[best]}
+		selected := map[int]bool{}
+		for _, file := range files {
+			hosts := map[int64]bool{}
+			for _, i := range f.byPath[file.Path] {
+				d := f.deliveries[i]
+				if (newestOwn >= 0 && i >= newestOwn && d.DownloadID != dl.ID) || hosts[d.NotifierID] {
+					continue
+				}
+				hosts[d.NotifierID] = true
+				selected[i] = true
+			}
+		}
+		indices := make([]int, 0, len(selected))
+		for i := range selected {
+			indices = append(indices, i)
+		}
+		sort.Ints(indices)
+		latest := make([]sqlite.Delivery, 0, len(indices))
+		for _, i := range indices {
+			latest = append(latest, f.deliveries[i])
+		}
+		return latest
 	}
 	return own
 }
@@ -728,6 +750,7 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 		paths[f.Path] = true
 	}
 	mine := func(p string) bool { return len(paths) == 0 || paths[p] }
+	outside, confirmed := map[string]bool{}, map[string]bool{}
 	var placed, waiting, refused int
 	var lastVisible int64
 	var refusal string
@@ -735,7 +758,15 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 	var warnings []string
 	pick := dels[0]
 	for _, d := range dels {
-		if d.Status == "failed" && pick.Status != "failed" {
+		if d.RemoteState == ports.ScanOutsideRoots {
+			for _, e := range d.ExpectedFiles {
+				if mine(e.Path) {
+					outside[e.Path] = true
+				}
+			}
+			continue
+		}
+		if pick.RemoteState == ports.ScanOutsideRoots || (d.Status == "failed" && pick.Status != "failed") {
 			pick = d
 		}
 		if len(d.FileResults) > 0 {
@@ -747,6 +778,7 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 				}
 				switch {
 				case r.State == "placed" && r.Matched:
+					confirmed[r.Path] = true
 					placed++
 					at := d.VisibleAt
 					if at == 0 {
@@ -769,7 +801,12 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 		}
 		named := false
 		for _, e := range d.ExpectedFiles {
-			named = named || mine(e.Path)
+			if mine(e.Path) {
+				named = true
+				if d.VisibleAt > 0 {
+					confirmed[e.Path] = true
+				}
+			}
 		}
 		if !named {
 			continue
@@ -784,11 +821,18 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 			waiting++
 		}
 	}
+	for path := range confirmed {
+		delete(outside, path)
+	}
 	c := &StatusCinema{DeliveryID: pick.ID, NotifierID: pick.NotifierID, Status: pick.Status, WaitingOn: pick.WaitingOn,
 		VisibleAt: pick.VisibleAt, ItemIDs: pick.ItemIDs, Error: pick.LastError, Warnings: warnings}
 
 	// Cinema notified.
 	switch {
+	case pick.RemoteState == ports.ScanOutsideRoots:
+		st[4] = StatusStage{Key: StageCinemaNotified, State: StatusTodo, Detail: "path outside the connected Cinema libraries"}
+		st[5] = StatusStage{Key: StageInCinema, State: StatusTodo, Detail: "not confirmed", Actions: confirm}
+		return c
 	case pick.Status == "failed":
 		st[4] = StatusStage{Key: StageCinemaNotified, State: StatusFailed, At: pick.UpdatedAt, Detail: pick.LastError,
 			Actions: []string{ActionResendCinema}}
@@ -807,6 +851,9 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 	case refused > 0:
 		st[5] = StatusStage{Key: StageInCinema, State: StatusFailed, Detail: "cinema skipped " + plural(refused, "file") + ": " + refusal,
 			Actions: []string{ActionResendCinema, ActionConfirmCinema}}
+	case placed > 0 && waiting == 0 && len(outside) > 0:
+		st[5] = StatusStage{Key: StageInCinema, State: StatusTodo,
+			Detail: plural(len(outside), "file") + " outside the connected Cinema libraries", Actions: confirm}
 	case placed > 0 && waiting == 0:
 		d := "confirmed"
 		if itemID != 0 {

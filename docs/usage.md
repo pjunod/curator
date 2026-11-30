@@ -1726,14 +1726,14 @@ on the notifier row shows each directory and what plurx said about it —
 plurx, `queued in cinema, waiting on full_scan:3` while plurx is busy, or
 `warning: expected <file> not placed (<plurx's reason>)`. A directory still
 not visible half an hour after the import is marked **warning**; it is still
-being retried. Only a refusal that retrying cannot fix (a rejected key, a
-directory outside plurx's library roots) ends as **failed**; fix the cause,
-then **Retry** on the row, or **Retry all failed** for the lot. An older plurx
-that does not report results shows `queued (cinema does not report results)`.
+being retried. A directory outside the host's current libraries shows
+**skipped**. A rejected key shows **failed**. After updating the key, select
+**Retry** on the row or **Retry all failed**. An older plurx that does not
+report results shows `queued (cinema does not report results)`.
 
-**Test** on a plurx notifier checks that plurx can see every library root
-(Settings → Library) and names any it cannot, Curator's path beside plurx's
-roots, before the first import finds it.
+**Test** on a plurx notifier checks the connection and reports how many roots
+from Settings → Library the host can see. Each Cinema host can cover a
+different set of libraries. Library changes apply to subsequent deliveries.
 
 ## Troubleshooting quick hits
 

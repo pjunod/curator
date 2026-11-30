@@ -538,6 +538,11 @@ func (d *Dispatcher) settleSub(ctx context.Context, del sqlite.Delivery, sub sub
 		}
 		del.Result = ""
 		freshAttempt()
+	case res.State == ports.ScanOutsideRoots:
+		del.RemoteState, del.WaitingOn = ports.ScanOutsideRoots, ""
+		del.Status, del.NextAt, del.LastError, del.VisibleAt = "ok", 0, "", 0
+		del.Result = res.NotTold
+		del.FileResults, del.ItemIDs = nil, nil
 	case res.State == "done" && res.NotTold != "":
 		// Deliberately not sent: a lasting warning, not a confirmation (no
 		// VisibleAt, so no surface says the title is in Cinema).

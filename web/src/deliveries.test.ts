@@ -53,6 +53,12 @@ describe('sub-delivery summary', () => {
     expect(summary(ok)).toBe('visible → plurx item 1201')
     expect(statusLabel(ok)).toEqual({ text: 'visible', pill: 'pill-ok' })
   })
+  it('shows an out-of-scope delivery as skipped', () => {
+    const result = "skipped because the path is outside this Cinema host's library roots"
+    const skip: Delivery = { ...sub, status: 'ok', remoteState: 'outside_roots', result, nextAt: undefined }
+    expect(summary(skip)).toBe(result)
+    expect(statusLabel(skip)).toEqual({ text: 'skipped', pill: 'pill-neutral' })
+  })
   it("shows cinema's exact waiting_on while queued, and a warning after half an hour", () => {
     const queued: Delivery = { ...sub, remoteRequestId: 'sr-1', remoteState: 'queued', waitingOn: 'full_scan:3', result: 'queued as sr-1, waiting on full_scan:3' }
     expect(summary(queued)).toMatch(/^queued in cinema, waiting on full_scan:3, retrying in 1h$/)

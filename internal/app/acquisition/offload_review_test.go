@@ -201,6 +201,15 @@ func TestOffloadStatusSaysCinemaWasNotTold(t *testing.T) {
 	if strings.Contains(st.CinemaLine, "In cinema") || !strings.Contains(st.CinemaLine, "not told") {
 		t.Fatalf("cinema line = %q", st.CinemaLine)
 	}
+
+	d.RemoteState, d.Result, d.FileResults = ports.ScanOutsideRoots, "skipped outside roots", nil
+	if err := f.db.SettleDelivery(ctx, d, sqlite.DeliveryTiming{}); err != nil {
+		t.Fatal(err)
+	}
+	st, err = f.svc.GetOffload(ctx, op.ID)
+	if err != nil || !strings.Contains(st.CinemaLine, "outside the connected Cinema libraries") {
+		t.Fatalf("cinema line = %q, %v", st.CinemaLine, err)
+	}
 }
 
 // Stop while the runner is deleting: every file that is gone from disk is in

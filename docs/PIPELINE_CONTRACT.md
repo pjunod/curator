@@ -578,8 +578,9 @@ placed under that directory. The dispatcher drains rows independently — the
 three slow directories cannot starve each other or repeatedly re-post the
 first two. Backoff `5 s → 30 s → 2 m → 5 m → 15 m → 1 h`, then hourly,
 **without end** for transient failures; permanent only on `401`/`403` (key),
-`400` (body shape) and `422 path_outside_roots`. `429`, `503
-path_unreadable`, connection errors and timeouts are transient. Today the
+`400` (body shape). A `422 path_outside_roots` settles that sub-delivery as
+skipped. `429`, `503 path_unreadable`, connection errors and timeouts are
+transient. Today the
 queue gives up after `5s, 30s, 2m` (`deliver.go:30-34`) and classifies `429`
 as permanent (`plurx.go:196`).
 
@@ -625,8 +626,9 @@ retried on the schedule and surfaced after 30 min. The delivery log row shows
 
 The notifier's **Test** sends the configured library roots (from Settings →
 Library) as `"probe_paths"` on the connection-test request; cinema answers
-which it can `stat` (§5.3). A root cinema cannot see fails the Test with the
-two paths side by side. On an old cinema, `path` is required
+which it can `stat` (§5.3). The Test reports unreadable and out-of-scope
+roots as coverage information on a successful connection. Cinema checks
+its current roots on each delivery. On an old cinema, `path` is required
 (`scan.rs:44-47`) and the pinned Axum JSON extractor rejects the missing
 field with a **`422`** whose body is the extractor's own message — not the
 handler's `{"error": "path is not under any library root", "roots": […]}`
@@ -634,8 +636,7 @@ handler's `{"error": "path is not under any library root", "roots": […]}`
 spoke; absent ⇒ the extractor did), falls back to today's
 `/monarr/connection-test` probe on the extractor case, and reports that path
 checking needs a newer cinema; the compat test exercises the real old
-handler, not a stub. Today the mismatch is found one import at a time, as a
-permanent 422.
+handler, not a stub.
 
 ### 4.4 Moves — `removed_paths`, `gone`, operation-keyed sub-deliveries (amendment, 2026-11-11)
 
@@ -848,7 +849,7 @@ is in flight, `on_disk` once every episode (or the movie) has a file,
 - **Typed path outcomes.** Containment is decided **lexically first**: a
   request path that is not under any configured root (after normalising `..`
   and symlink-free prefix matching) is `422 {"code":"path_outside_roots"}`,
-  permanent. A path under a root that cannot be canonicalised or `stat`ed
+  which Curator records as skipped. A path under a root that cannot be canonicalised or `stat`ed
   right now (unmounted share, `EIO`, `ENOTCONN`) is `503
   {"code":"path_unreadable", "retry_after_s": 60}`, transient. Today both are
   the same 422 (`scan.rs:113-125, 279-280`), so an unmounted share discards a
@@ -893,8 +894,8 @@ recommend preserve-and-opt-in over a silent migration.)*
 library root or a descendant of one; anything else is reported as
 `outside_roots`, never `stat`ed. The answer includes `"features": [...]`
 with supported capabilities such as `removed_paths`, `probe_only` and `offload`.
-Specify 1–64 paths. Curator uses `["/"]` when it only needs to read the
-capabilities. This connection test starts no library scan.
+Specify 1–64 paths per request. Curator checks longer root lists in batches
+and uses `["/"]` when it only needs to read capabilities. This connection test starts no library scan.
 
 ### 5.4 Not in this contract
 
@@ -940,7 +941,7 @@ accepted, partially placed publication.
 
 | Curator | Cinema | Works because |
 |---|---|---|
-| new | old | `wait_ms`, `request_key` and `probe_paths` are ignored by old cinema; 202 is handled; the status poll gets 403 and the sub-delivery shows `queued (cinema does not report results)`; the Test falls back to the legacy probe (§4.3); old cinema's single 422 is treated as permanent as today |
+| new | old | `wait_ms`, `request_key` and `probe_paths` are ignored by old cinema; 202 is handled; the status poll gets 403 and the sub-delivery shows `queued (cinema does not report results)`; the Test falls back to the legacy probe (§4.3); old cinema's 422 with a roots list settles the delivery as skipped |
 | old | new | nothing changes for old curator |
 | new (0.48.0+) | without `removed_paths` | a move sends the new folder only and says the old entry stays until cinema's next scan (§4.4) |
 

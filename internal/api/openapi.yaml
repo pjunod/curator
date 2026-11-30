@@ -7288,7 +7288,7 @@ components:
         remoteRequestId: { type: string, description: Cinema's request id after it queued the scan. }
         remoteState:
           type: string
-          description: queued, running, done or failed, as Cinema last reported the request.
+          description: queued, running, done or failed for a request, or outside_roots when the host declined to scan the path.
         waitingOn:
           type: string
           description: What Cinema says the queued request is waiting on (full_scan:<library>, heavy_lane:<holder>, root_unreadable:<path>, queue_position:<n>).

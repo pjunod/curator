@@ -476,16 +476,24 @@ func (d *DB) settleDelivery(ctx context.Context, starting *Delivery, del Deliver
 			TimingImportToCinemaVisible, timing.Transfer); err != nil {
 			return err
 		}
-	case del.VisibleAt > 0:
-		var pending int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM notifier_deliveries
-			WHERE download_id=? AND publication_id=? AND idempotency_key!='' AND status='pending' AND id!=?`,
-			del.DownloadID, del.PublicationID, del.ID).Scan(&pending); err != nil {
+	case del.VisibleAt > 0 || del.RemoteState == ports.ScanOutsideRoots:
+		// An out-of-scope host does not determine visibility. It may be the
+		// last to settle, so use the latest confirmation from an applicable host.
+		var pending, visibleAt int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(CASE WHEN status='pending' THEN 1 END), COALESCE(MAX(visible_at),0)
+			FROM notifier_deliveries WHERE download_id=? AND publication_id=? AND idempotency_key!=''`,
+			del.DownloadID, del.PublicationID).Scan(&pending, &visibleAt); err != nil {
 			return err
 		}
-		if pending == 0 {
+		if pending == 0 && visibleAt > 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE pipeline_timings SET ended_at=MAX(?,started_at) WHERE kind=? AND transfer=? AND ended_at=0`,
-				del.VisibleAt, TimingImportToCinemaVisible, timing.Transfer); err != nil {
+				visibleAt, TimingImportToCinemaVisible, timing.Transfer); err != nil {
+				return err
+			}
+		}
+		if pending == 0 && visibleAt == 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM pipeline_timings WHERE kind=? AND transfer=? AND ended_at=0`,
+				TimingImportToCinemaVisible, timing.Transfer); err != nil {
 				return err
 			}
 		}

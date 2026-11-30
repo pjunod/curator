@@ -857,24 +857,24 @@ off either way; the Re-match preview says which applies, and Settings → Connec
 Cinema notifier’s Test button.
 
 **Test** sends plurx the library roots from Settings → Library as
-`probe_paths` and asks which it can see: it proves the URL, the key, the scope
-**and the mounts** without starting a scan of anything real. A root plurx
-cannot see fails the Test with both sides named — `cinema cannot see 1 of 2
-library root(s): Curator /data/media/movies ↔ cinema: not under any of its
-library roots (/media/movies, /media/tv)`. An older plurx cannot check paths:
+`probe_paths` without starting a scan. A successful test can report partial
+coverage, such as `connected with 2 of 8 Curator library roots visible`.
+The result lists Curator paths outside the host's libraries and paths Cinema
+currently cannot read. Each scan request uses the host's current libraries,
+so additions and removals affect subsequent notifications without another
+test. An older plurx cannot check paths:
 the Test then asks it to scan a path that cannot be under any library root,
 counts the rejection as a pass, and says `connected; checking the library
 paths needs a newer cinema`. With no library roots configured the Test does
 the same and says so.
 
-What the failures mean:
+What the test and delivery messages mean
 
 | Message | Cause |
 |---|---|
-| `does not have this path under any library root` (with plurx's roots listed) | The two containers disagree about mounts — Monarr says `/data/media/…`, plurx has `/media/…`. Fix the mapping on Monarr's side. |
+| `skipped … because it is outside this Cinema host's library roots` | Cinema has no configured root for the directory. If the host should cover it, compare the Curator path with the host's configured roots and mounts. |
 | `rejected the key (401)` | Unknown, revoked, or a plurx *user* token — that route does not accept those. |
 | `lacks the scan:trigger scope (403)` | Real key, wrong scopes. Mint a new one; scopes are fixed at creation. |
-| `cinema cannot see N of M library root(s): …` | The Test: plurx cannot `stat` a root Curator places files under (not mounted there, or mounted at another path). |
 | `warning: expected <path> not placed (<reason>)` | plurx scanned the directory but did not index that file as the import left it — plurx's own reason follows. Retried with a fresh scan. |
 | `cinema cannot read <dir> right now` | `503 path_unreadable`: the share under plurx's root is not mounted or not readable. Retried with a fresh scan until it is. |
 
@@ -888,9 +888,8 @@ with its own 20 s deadline per attempt, retried at 5 s, 30 s, 2 m, 5 m, 15 m,
 point — the common way to miss a scan is a host reboot where both
 applications come back and monarr's import finishes a few seconds before
 plurx is listening, and an in-memory retry does not survive the restart that
-causes it. Failures that retrying cannot fix (401, 403, 400, a directory
-outside plurx's library roots) stop on the first attempt instead of
-postponing the message you need to read.
+causes it. Authentication and malformed-request failures stop on the first
+attempt. A directory outside the host's library roots settles as skipped.
 
 Each request carries a key per directory and attempt, so a response lost on
 the way back never makes plurx scan twice, and the files the import placed
@@ -921,11 +920,10 @@ at once. The row goes back to pending, due now, with its attempt count reset
 so the full schedule runs again and a fresh scan attempt (the same key, the
 next attempt number); the reason it failed stays visible until the next
 attempt replaces it. Only permanent refusals end as failed, so this is the
-button for after you fix one — give the key its scope, mount the share where
-plurx looks — then press it once. **Retry all failed** covers the notifier's whole
-history, not only the 100 rows the log shows, and says how many it requeued;
-rows that failed permanently (a rejected key, a path outside plurx's roots)
-are requeued too and fail again on their first attempt. A disabled notifier
+button to use after you fix the cause, such as replacing a rejected key.
+**Retry all failed** covers the notifier's whole history and says how many
+rows it requeued. Historically failed deliveries for out-of-scope paths
+settle as skipped when retried against a host that still lacks those roots. A disabled notifier
 refuses (409): it does not fire on an import, so it does not fire on request.
 The same actions are `POST /api/v1/notifiers/{id}/deliveries/{deliveryId}/retry`
 and `POST /api/v1/notifiers/{id}/deliveries/retry`.

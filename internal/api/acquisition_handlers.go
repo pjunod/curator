@@ -1649,8 +1649,8 @@ func (s *Server) TestNotifier(w http.ResponseWriter, r *http.Request) {
 
 // runNotifierTest runs a notifier's Test and writes the answer. A notifier
 // that can check paths (Cinema, contract section 4.3) is handed the library
-// roots Curator places files under, so a root it cannot see fails the Test
-// here instead of one import at a time.
+// roots Curator places files under, so the result can show this host's
+// coverage alongside the result of the connection test.
 func (s *Server) runNotifierTest(w http.ResponseWriter, r *http.Request, id int64, n ports.Notifier) {
 	var note string
 	var err error
