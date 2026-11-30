@@ -48,7 +48,11 @@ test('Wanted groups titles, preserves siblings, and sends every explicit scope',
       return
     }
     if (url.pathname.endsWith('/results')) {
-      await route.fulfill({ json: { items: [], limit: 100, offset: 0 } })
+      const items = url.pathname.endsWith('/run-4/results') ? [{
+        ordinal: 0, wantableId: 'episode:101:1:2:c4', label: 'Example Show S01E02',
+        state: 'searched', seen: 4, matched: 1, accepted: 0, finishedAt: new Date().toISOString(),
+      }] : []
+      await route.fulfill({ json: { items, limit: 100, offset: 0 } })
       return
     }
     if (url.pathname.endsWith('/wanted/searches')) {
@@ -111,4 +115,29 @@ test('Wanted groups titles, preserves siblings, and sends every explicit scope',
   await expect(cards.filter({ hasText: 'Missing in Example Show' })).toContainText('Cancelled')
   await expect(cards.filter({ hasText: 'Queued' })).toHaveCount(4)
   expect(cancelled).toEqual(['run-3'])
+
+  const episodeRun = runs.get('run-4')!
+  episodeRun.status = 'running'
+  await expect(cards.filter({ hasText: 'Example Show S01E02' })).toContainText('Running')
+
+  Object.assign(episodeRun, {
+    status: 'completed', processed: 1, searched: 1, finishedAt: new Date().toISOString(),
+  })
+  const history = page.getByText('Completed searches (1)', { exact: true })
+  const episodeCard = page.getByRole('article').filter({ hasText: 'Example Show S01E02' })
+  await expect(history).toBeVisible()
+  await expect(cards).toHaveCount(4)
+  await expect(episodeCard).toHaveCount(0)
+  const announcement = page.getByRole('status').filter({ hasText: 'Search completed for Example Show S01E02.' })
+  await expect(announcement).toHaveCount(1)
+
+  await history.click()
+  await expect(episodeCard).toContainText('Completed')
+  await episodeCard.getByText('Target results (1)').click()
+  await expect(episodeCard.getByText('4 seen, 1 matched, 0 accepted')).toBeVisible()
+
+  await page.reload()
+  await expect(history).toBeVisible()
+  await expect(episodeCard).toHaveCount(0)
+  await expect(announcement).toHaveCount(0)
 })
