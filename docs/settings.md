@@ -154,6 +154,10 @@ errors appear inside the window. Status follows the durable scan job, so a
 timer finishing its enqueue step does not claim the scan has finished.
 Folder matching and file measurement continue separately after the scan.
 
+If a title has copies on multiple paths, the scan updates each readable folder
+and keeps the existing file records for any folder it cannot read. The next scan
+checks that folder again after access returns.
+
 Ad-hoc requests take priority over scheduled queue work. One worker is reserved
 for these requests, in addition to the two general workers, so long-running
 background jobs cannot occupy every slot. Requesting an already queued scan

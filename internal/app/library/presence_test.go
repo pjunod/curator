@@ -178,7 +178,7 @@ func TestScanAndPresenceRejectSymlinkedScopeWithoutPruning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = svc.scanItem(ctx, item, nil); err == nil {
+	if _, _, err = svc.scanItem(ctx, item, scanPrimaryRequired); err == nil {
 		t.Fatal("symlink reconciled")
 	}
 	if err = svc.VerifyPresence(ctx, id); err == nil {

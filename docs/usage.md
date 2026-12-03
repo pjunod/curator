@@ -484,6 +484,8 @@ removed. Close the window to keep using the app; **Scanning…** reopens the
 active scan without queueing another. You can leave the page and return to
 check it because its status is saved with the job. Matching unmatched folders
 and measuring files continue as separate jobs.
+If a copy folder is inaccessible, the scan keeps its existing file records
+and continues updating the title's other readable folders.
 
 Scans also run on a 12-hour schedule.
 

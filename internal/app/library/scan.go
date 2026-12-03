@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
@@ -118,15 +120,19 @@ func (s *Service) Scan(ctx context.Context) (Report, error) {
 		if err != nil {
 			return report, err
 		}
+		hasPath := item.Path != ""
 		for _, cp := range copies {
 			if cp.Path != "" {
 				claimed[cp.Path] = true
+				hasPath = true
 			}
 		}
-		if item.Path == "" {
+		if !hasPath {
 			continue
 		}
-		claimed[item.Path] = true
+		if item.Path != "" {
+			claimed[item.Path] = true
+		}
 		// First, and re-read now: a move that started after the snapshot
 		// above still owns the title, and a folder that looks missing
 		// mid-move is not missing.
@@ -134,7 +140,8 @@ func (s *Service) Scan(ctx context.Context) (Report, error) {
 			s.log.Info("scan: skipping a title a re-match is moving files for", "title", item.Title)
 			continue
 		}
-		if item.RootFolderID != 0 {
+		primaryMode := scanPrimaryOptional
+		if item.Path != "" && item.RootFolderID != 0 {
 			rootPath := ""
 			for _, root := range presenceRoots {
 				if root.ID == item.RootFolderID {
@@ -143,27 +150,32 @@ func (s *Service) Scan(ctx context.Context) (Report, error) {
 				}
 			}
 			if _, _, rootErr := s.checkPresenceRoot(ctx, item.RootFolderID, rootPath); rootErr != nil && !errors.Is(rootErr, errPresenceUnsupported) {
-				s.log.Warn("scan: library root unavailable; keeping existing records", "title", item.Title, "err", rootErr)
-				continue
+				s.log.Warn("scan: library root unavailable; keeping existing records", "title", item.Title, "path", item.Path, "err", rootErr)
+				primaryMode = scanPrimarySkip
 			}
 		}
-		if reason := folderProblem(item.Path); reason != "" {
-			missing, err := s.missingItem(ctx, item, reason)
-			if err != nil {
-				return report, err
-			}
-			if missing != nil {
-				report.MissingPaths = append(report.MissingPaths, item.Path)
-				report.MissingItems = append(report.MissingItems, *missing)
-			}
-			if reason == "missing" {
-				if e := s.verifyPresence(ctx, item.ID, true); e != nil {
-					s.log.Debug("scan: presence unknown", "title", item.Title, "err", e)
+		if primaryMode != scanPrimarySkip {
+			if reason := folderProblem(item.Path); reason != "" {
+				primaryMode = scanPrimarySkip
+				missing, err := s.missingItem(ctx, item, reason)
+				if err != nil {
+					return report, err
+				}
+				if missing != nil {
+					report.MissingPaths = append(report.MissingPaths, item.Path)
+					report.MissingItems = append(report.MissingItems, *missing)
+				}
+				if reason == "missing" {
+					if e := s.verifyPresence(ctx, item.ID, true); e != nil {
+						s.log.Debug("scan: presence unknown", "title", item.Title, "err", e)
+					}
 				}
 			}
+		}
+		if primaryMode == scanPrimarySkip && len(copies) == 0 {
 			continue
 		}
-		linked, removed, err := s.scanItem(ctx, item, copies)
+		linked, removed, err := s.scanItem(ctx, item, primaryMode)
 		if errors.Is(err, errRematchStarted) {
 			s.log.Info("scan: a re-match started on a title mid-scan; left alone", "title", item.Title)
 			continue
@@ -271,13 +283,21 @@ func (s *Service) rematchOpen(ctx context.Context, snapshot map[int64]bool, item
 	return err == nil && id != ""
 }
 
+type scanPrimaryMode uint8
+
+const (
+	scanPrimaryOptional scanPrimaryMode = iota
+	scanPrimarySkip
+	scanPrimaryRequired
+)
+
 // scanItem syncs one item's folders (the item's own plus each copy's own
 // folder): every video file on disk gets a row (episode-linked for series
 // via the filename extractor), and rows whose files vanished are pruned.
 // Files found in a copy's separate folder are attributed to that copy;
 // files in a shared folder keep whatever attribution their row already has
-// (the upsert never overwrites copy_id).
-func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, _ []domain.MediaCopy) (linked, removed int, err error) {
+// (the upsert never overwrites copy_id for video).
+func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, primaryMode scanPrimaryMode) (linked, removed int, err error) {
 	if s.rematchOpen(ctx, nil, selected.ID) {
 		return 0, 0, errRematchStarted
 	}
@@ -298,12 +318,21 @@ func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, _ []d
 		paths[root.ID] = root.Path
 	}
 	type scope struct {
-		id, root int64
-		path     string
-		before   os.FileInfo
-		binding  sqlite.ScanRootBinding
+		copyID, rootID int64
+		bookType       quality.BookType
 	}
-	scopes := []scope{{id: 0, root: item.RootFolderID, path: item.Path}}
+	scopes := map[string][]scope{}
+	var order []string
+	addScope := func(path string, sc scope) {
+		if path == "" || primaryMode == scanPrimarySkip && selected.Path == item.Path && path == item.Path {
+			return
+		}
+		if len(scopes[path]) == 0 {
+			order = append(order, path)
+		}
+		scopes[path] = append(scopes[path], sc)
+	}
+	addScope(item.Path, scope{rootID: item.RootFolderID})
 	for _, cp := range item.Copies {
 		root, path := cp.RootFolderID, cp.Path
 		if root == 0 {
@@ -312,48 +341,13 @@ func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, _ []d
 		if path == "" {
 			path = item.Path
 		}
-		scopes = append(scopes, scope{id: cp.ID, root: root, path: path})
+		addScope(path, scope{copyID: cp.ID, rootID: root, bookType: cp.BookType})
 	}
-	prune := map[int64]string{}
-	bindings := []sqlite.ScanRootBinding{}
-	for i := range scopes {
-		sc := &scopes[i]
-		if sc.path != "" {
-			if err := validatePresenceScope(paths[sc.root], sc.path); err != nil {
-				return 0, 0, err
-			}
-		}
-		if sc.root == 0 {
-			prune[sc.id] = sc.path
-			continue
-		} // legacy unassigned-root scanning stays supported
-		before, identity, e := s.checkPresenceRoot(ctx, sc.root, paths[sc.root])
-		if errors.Is(e, errPresenceUnsupported) {
-			prune[sc.id] = sc.path
-			continue
-		}
-		if e != nil {
-			return 0, 0, e
-		}
-		generation, e := s.db.PresenceRootGeneration(ctx, sc.root, paths[sc.root], identity)
-		if e != nil {
-			return 0, 0, e
-		}
-		sc.before = before
-		sc.binding = sqlite.ScanRootBinding{RootID: sc.root, Path: paths[sc.root], Identity: identity, Generation: generation}
-		bindings = append(bindings, sc.binding)
-		if generation > 0 {
-			prune[sc.id] = sc.path
-		} else {
-			offloaded := item.OffloadedAt > 0
-			for _, season := range item.Seasons {
-				for _, episode := range season.Episodes {
-					offloaded = offloaded || episode.OffloadedAt > 0
-				}
-			}
-			if offloaded {
-				return 0, 0, fmt.Errorf("verify this library volume before indexing an offloaded title")
-			}
+
+	offloaded := item.OffloadedAt > 0
+	for _, season := range item.Seasons {
+		for _, episode := range season.Episodes {
+			offloaded = offloaded || episode.OffloadedAt > 0
 		}
 	}
 	isMedia := filename.IsVideo
@@ -372,29 +366,71 @@ func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, _ []d
 			episodeIDs[[2]int{ep.SeasonNumber, ep.EpisodeNumber}] = ep.ID
 		}
 	}
-	walked := map[string]bool{}
-	for _, sc := range scopes {
-		if sc.path == "" {
-			delete(prune, sc.id)
+	type folderScan struct {
+		path     string
+		files    map[string]sqlite.ScannedLibraryFile
+		expected map[string]ports.ExpectedFile
+	}
+	volumes := map[int64]scanVolume{}
+	var scanned []folderScan
+	var firstErr error
+	skipFolder := func(path string, err error) {
+		if firstErr == nil {
+			firstErr = err
+		}
+		s.log.Warn("scan: skipping folder; keeping existing records", "title", item.Title, "path", path, "err", err)
+	}
+	for _, path := range order {
+		if err := ctx.Err(); err != nil {
+			return 0, 0, err
+		}
+		var e error
+		for _, sc := range scopes[path] {
+			root := paths[sc.rootID]
+			if e = validatePresenceScope(root, path); e != nil {
+				break
+			}
+			volume, checked := volumes[sc.rootID]
+			if !checked {
+				volume, e = s.checkScanVolume(ctx, sc.rootID, root, offloaded)
+				volume.err = e
+				volumes[sc.rootID] = volume
+			}
+			if e = volume.err; e != nil {
+				break
+			}
+		}
+		if e != nil {
+			skipFolder(path, e)
 			continue
 		}
-		if walked[sc.path] {
-			continue
+		dir := folderScan{
+			path: path, files: map[string]sqlite.ScannedLibraryFile{},
+			expected: map[string]ports.ExpectedFile{},
 		}
-		walked[sc.path] = true
-		if _, e := os.Stat(sc.path); os.IsNotExist(e) {
+
+		// Walk a shared folder once. Existing file attribution and book
+		// editions are handled below, as for an individually owned folder.
+		owner := scopes[path][0].copyID
+		if _, e := os.Stat(path); os.IsNotExist(e) {
+			// A missing folder on a verified root is an empty observation.
+			scanned = append(scanned, dir)
 			continue
 		} else if e != nil {
-			return 0, 0, errScanIncomplete
+			skipFolder(path, e)
+			continue
 		}
-		e := filepath.WalkDir(sc.path, func(path string, entry fs.DirEntry, walkErr error) error {
+		e = filepath.WalkDir(path, func(entryPath string, entry fs.DirEntry, walkErr error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if walkErr != nil {
 				return walkErr
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
 				return errScanIncomplete
 			}
-			if entry.IsDir() || !isMedia(path) {
+			if entry.IsDir() || !isMedia(entryPath) {
 				return nil
 			}
 			info, e := entry.Info()
@@ -404,27 +440,27 @@ func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, _ []d
 			if !info.Mode().IsRegular() {
 				return errScanIncomplete
 			}
-			copyID := sc.id
-			if prior, exists := old[path]; exists {
+			copyID := owner
+			if prior, exists := old[entryPath]; exists {
 				copyID = prior.CopyID
 			} else {
-				newFiles[path] = ports.ExpectedFile{Path: path, Bytes: info.Size(), MtimeNs: info.ModTime().UnixNano()}
+				dir.expected[entryPath] = ports.ExpectedFile{Path: entryPath, Bytes: info.Size(), MtimeNs: info.ModTime().UnixNano()}
 			}
-			if item.Kind == domain.KindBook && sc.id == 0 {
-				bookType := quality.BookTypeForSource(quality.Source(filename.BookQualitySource(path)))
+			if item.Kind == domain.KindBook && owner == 0 {
+				bookType := quality.BookTypeForSource(quality.Source(filename.BookQualitySource(entryPath)))
 				copyID = 0
 				if bookType != item.BookType {
-					for _, cp := range item.Copies {
-						if cp.BookType == bookType {
-							copyID = cp.ID
+					for _, sc := range scopes[path] {
+						if sc.copyID != 0 && sc.bookType == bookType {
+							copyID = sc.copyID
 							break
 						}
 					}
 				}
 			}
-			file := sqlite.ScannedLibraryFile{Path: path, Size: info.Size(), CopyID: copyID}
+			file := sqlite.ScannedLibraryFile{Path: entryPath, Size: info.Size(), CopyID: copyID}
 			if item.Kind == domain.KindSeries {
-				if eps, ok := filename.Extract(path); ok {
+				if eps, ok := filename.Extract(entryPath); ok {
 					for _, num := range eps.Episodes {
 						if id := episodeIDs[[2]int{eps.Season, num}]; id > 0 {
 							file.EpisodeIDs = append(file.EpisodeIDs, id)
@@ -432,23 +468,64 @@ func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, _ []d
 					}
 				}
 			}
-			found[path] = file
+			dir.files[entryPath] = file
 			return nil
 		})
 		if e != nil {
-			return 0, 0, e
+			skipFolder(path, e)
+			continue
+		}
+		scanned = append(scanned, dir)
+	}
+
+	// A volume can host several folders for this title. Recheck each
+	// staged volume once so all of its folders use the same trust decision.
+	rechecked := map[int64]error{}
+	for _, dir := range scanned {
+		for _, sc := range scopes[dir.path] {
+			if _, ok := rechecked[sc.rootID]; !ok {
+				rechecked[sc.rootID] = s.recheckScanVolume(ctx, volumes[sc.rootID])
+			}
 		}
 	}
-	for _, sc := range scopes {
-		if sc.before != nil {
-			after, e := os.Stat(sc.binding.Path)
-			if e != nil || !os.SameFile(sc.before, after) {
-				return 0, 0, errScanIncomplete
-			}
-			if e = s.db.CheckPresenceRoot(ctx, sc.root, sc.binding.Path, sc.binding.Identity); e != nil {
-				return 0, 0, e
+
+	prune := map[int64]string{}
+	bindings := map[int64]sqlite.ScanRootBinding{}
+	completed := 0
+	primaryScanned := false
+	for _, dir := range scanned {
+		var rootErr error
+		for _, sc := range scopes[dir.path] {
+			if rootErr = rechecked[sc.rootID]; rootErr != nil {
+				break
 			}
 		}
+		if rootErr != nil {
+			skipFolder(dir.path, rootErr)
+			continue
+		}
+		completed++
+		primaryScanned = primaryScanned || dir.path == item.Path
+		for _, sc := range scopes[dir.path] {
+			volume := volumes[sc.rootID]
+			if volume.before == nil || volume.binding.Generation > 0 {
+				prune[sc.copyID] = dir.path
+			}
+			if volume.before != nil {
+				bindings[sc.rootID] = volume.binding
+			}
+		}
+		maps.Copy(found, dir.files)
+		maps.Copy(newFiles, dir.expected)
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	if completed == 0 || primaryMode == scanPrimaryRequired && !primaryScanned {
+		if firstErr != nil {
+			return 0, 0, firstErr
+		}
+		return 0, 0, errScanIncomplete
 	}
 	files := make([]sqlite.ScannedLibraryFile, 0, len(found))
 	for _, f := range found {
@@ -464,7 +541,7 @@ func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, _ []d
 	if err != nil {
 		return 0, 0, err
 	}
-	result, err := s.db.ApplyLibraryScan(ctx, item, revision, shared, bindings, prune, files, outbox)
+	result, err := s.db.ApplyLibraryScan(ctx, item, revision, shared, slices.Collect(maps.Values(bindings)), prune, files, outbox)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -489,6 +566,50 @@ func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, _ []d
 		}
 	}
 	return result.Linked, result.Removed, nil
+}
+
+type scanVolume struct {
+	before  os.FileInfo
+	binding sqlite.ScanRootBinding
+	err     error
+}
+
+func (s *Service) checkScanVolume(ctx context.Context, rootID int64, root string, offloaded bool) (scanVolume, error) {
+	if rootID == 0 {
+		return scanVolume{}, nil // legacy unassigned-root scanning
+	}
+	before, identity, err := s.checkPresenceRoot(ctx, rootID, root)
+	if errors.Is(err, errPresenceUnsupported) {
+		return scanVolume{}, nil
+	}
+	if err != nil {
+		return scanVolume{}, err
+	}
+	generation, err := s.db.PresenceRootGeneration(ctx, rootID, root, identity)
+	if err != nil {
+		return scanVolume{}, err
+	}
+	if generation == 0 && offloaded {
+		return scanVolume{}, fmt.Errorf("verify this library volume before indexing an offloaded title")
+	}
+	return scanVolume{before: before, binding: sqlite.ScanRootBinding{
+		RootID: rootID, Path: root, Identity: identity, Generation: generation,
+	}}, nil
+}
+
+func (s *Service) recheckScanVolume(ctx context.Context, volume scanVolume) error {
+	if volume.before == nil {
+		return nil
+	}
+	binding := volume.binding
+	after, _, err := s.checkPresenceRoot(ctx, binding.RootID, binding.Path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(volume.before, after) {
+		return errScanIncomplete
+	}
+	return nil
 }
 
 // LastScanReport returns the persisted report from the most recent Scan.
