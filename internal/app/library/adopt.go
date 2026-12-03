@@ -684,7 +684,7 @@ func (s *Service) adoptOne(ctx context.Context, p Proposal) error {
 // Scan only the title that adoption bound. A failure leaves the binding in
 // place so retrying adoption or running Scan disk can reconcile it safely.
 func (s *Service) scanAdoptedFolder(ctx context.Context, item domain.MediaItem) error {
-	if _, _, err := s.scanItem(ctx, item, nil); err != nil {
+	if _, _, err := s.scanItem(ctx, item, scanPrimaryRequired); err != nil {
 		return fmt.Errorf("folder saved, but scanning it failed: %w", err)
 	}
 	if err := s.VerifyPresence(ctx, item.ID); err != nil {
