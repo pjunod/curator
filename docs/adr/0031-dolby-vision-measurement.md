@@ -281,9 +281,13 @@ every DV remux as "already at the target resolution":
   refused.** A DV claim is never sure, so the rule above ("needs sure
   evidence") refused it before pre-flight could look. `Decide` now returns
   `hdr_unmeasured` with `Measurable` when some tier the claim could be would
-  be an upgrade; interactive search, automatic search and RSS probe it and
-  decide on the measurement, and keep the refusal when none is had. Season
-  plans do not yet probe measurable singles or packs.
+  be an upgrade; interactive search, automatic search, RSS and season plans
+  probe it and decide on the measurement, and keep the refusal when none is
+  had. A season plan keeps an episode such a release can only suggest an
+  upgrade for only when the measurement accepts it for that episode, and RSS
+  queues a season search only for a release its name already accepts. Only
+  usenet releases can be probed, so a torrent never makes an HDR-only
+  upgrade.
 - **HDR10/HLG signalled only in the bitstream** (an MKV without a Colour
   element, an MP4 without `colr`) is read from the HEVC SPS VUI; a transfer
   the container states still wins. Prober revision 3 re-reads HEVC records

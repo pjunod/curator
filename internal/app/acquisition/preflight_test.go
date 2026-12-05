@@ -324,7 +324,7 @@ func TestPreflightPlanMeasuresSeasonCandidates(t *testing.T) {
 			Class: quality.Rank(p.Quality), QualityRank: quality.Rank(p.Quality), HDRRank: profile.HDRRank(p.HDR.Tier()),
 		}})
 	}
-	out := svc.preflightPlan(context.Background(), profile, cands, rels, parsed, wants, itemID)
+	out := svc.preflightPlan(context.Background(), profile, cands, rels, parsed, wants, nil, nil, itemID)
 	if len(out) != 2 || out[0].Key != "fel" || out[1].Key != "stated" {
 		t.Fatalf("plan candidates = %+v, want the P5 measurement dropped", out)
 	}

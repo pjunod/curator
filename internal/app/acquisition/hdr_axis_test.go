@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/domain/acquisitionplan"
 	"github.com/pjunod/monarr/internal/domain/decision"
 	"github.com/pjunod/monarr/internal/domain/hdr"
 	"github.com/pjunod/monarr/internal/domain/mediainfo"
+	"github.com/pjunod/monarr/internal/domain/parser"
 	"github.com/pjunod/monarr/internal/domain/quality"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
@@ -163,5 +165,71 @@ func TestAutoSearchGrabsDolbyVisionOnlyOnAMeasurement(t *testing.T) {
 				t.Errorf("probed %v, want the DV remux measured", tc.client.probed)
 			}
 		})
+	}
+}
+
+// Season plans admit a release for an episode it can only suggest an HDR
+// upgrade for, and keep that episode only on a measurement: a DV remux
+// measured as FEL stays eligible for the HDR10 episode, one the probe cannot
+// read and one that cannot be probed (a torrent) lose it, and an episode the
+// name already accepted is never taken away.
+func TestSeasonPlanKeepsUnsureEpisodesOnlyOnAMeasurement(t *testing.T) {
+	client := &probingClient{
+		heads:    map[string]string{"nzb://fel": "mkv-64p-hevc-dv-p7-fel.mkv"},
+		refusals: map[string]string{"nzb://enc": ports.ProbeEncrypted},
+	}
+	svc, db, itemID := preflightSetup(t, nil, client, fel())
+	profile, err := db.GetProfile(context.Background(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remuxQ := quality.Quality{Source: quality.SourceRemux, Resolution: 2160}
+	ep := func(id int64, tier hdr.Tier) domain.EpisodeWantable {
+		return domain.EpisodeWantable{Item: itemID, EpisodeID: id, Profile: 3, Mon: true, Season: 1, Episode: int(id),
+			Files: true, Have: &remuxQ, HDR: tier}
+	}
+	byEp := map[acquisitionplan.EpisodeKey]domain.EpisodeWantable{1: ep(1, hdr.TierHDR10), 2: ep(2, hdr.TierHDR10)}
+	torrent := remux("Show.S01E01.2160p.BluRay.REMUX.DV.HEVC-T", "magnet:t")
+	torrent.Protocol = "torrent"
+	rels := map[acquisitionplan.CandidateKey]ports.Release{
+		"fel":     remux("Show.S01E01.2160p.BluRay.REMUX.DV.HEVC-A", "nzb://fel"),
+		"enc":     remux("Show.S01E01.2160p.BluRay.REMUX.DV.HEVC-B", "nzb://enc"),
+		"torrent": torrent,
+		"pack":    remux("Show.S01.2160p.BluRay.REMUX.DV.HEVC-P", "nzb://pack-unprobed"),
+	}
+	parsed := map[acquisitionplan.CandidateKey]parser.Parsed{}
+	wants := map[acquisitionplan.CandidateKey]domain.Wantable{}
+	unsure := map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey{
+		"fel": {1}, "enc": {1}, "torrent": {1}, "pack": {1},
+	}
+	var cands []acquisitionplan.Candidate
+	for _, k := range []acquisitionplan.CandidateKey{"fel", "enc", "torrent", "pack"} {
+		p := parser.Parse(rels[k].Title)
+		parsed[k], wants[k] = p, byEp[1]
+		eligible := []acquisitionplan.EpisodeKey{1}
+		if k == "pack" {
+			eligible = []acquisitionplan.EpisodeKey{1, 2} // episode 2 accepted on the name
+		}
+		cands = append(cands, acquisitionplan.Candidate{Key: k, Eligible: eligible, Pref: acquisitionplan.Preference{
+			Class: quality.Rank(p.Quality), QualityRank: quality.Rank(p.Quality), HDRRank: profile.HDRRank(p.HDR.Tier()),
+		}})
+	}
+	// The pack has no head to read: the probe client answers nothing for it.
+	out := svc.preflightPlan(context.Background(), profile, cands, rels, parsed, wants, unsure, byEp, itemID)
+	got := map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey{}
+	for _, c := range out {
+		got[c.Key] = c.Eligible
+	}
+	if e := got["fel"]; len(e) != 1 || e[0] != 1 {
+		t.Errorf("measured FEL eligible = %v, want episode 1", e)
+	}
+	if _, ok := got["enc"]; ok {
+		t.Error("an unreadable release kept an episode its name could only suggest")
+	}
+	if _, ok := got["torrent"]; ok {
+		t.Error("a release that cannot be probed kept an episode its name could only suggest")
+	}
+	if e := got["pack"]; len(e) != 1 || e[0] != 2 {
+		t.Errorf("unmeasured pack eligible = %v, want only episode 2 (accepted on the name)", e)
 	}
 }

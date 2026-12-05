@@ -181,7 +181,8 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 				if err != nil {
 					continue
 				}
-				if d := decision.Decide(releaseOf(p), w, profile); !d.Accepted && !d.Measurable {
+				named := decision.Decide(releaseOf(p), w, profile)
+				if !named.Accepted && !named.Measurable {
 					continue
 				}
 				if why, bad := sizeImplausible(p.Quality, r, runtimes.of(ctx, s, w)); bad {
@@ -195,6 +196,13 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 						continue
 					}
 					if p.SeasonPack || (packEligible && len(targets) >= 2) {
+						// A season search is queued only for a release its
+						// name already makes worth it: the backlog's season
+						// plans measure the ones it can only suggest, and a
+						// sync must not re-queue a search per unsure post.
+						if !named.Accepted {
+							continue
+						}
 						if e = s.enqueueRSSSeason(ctx, ep, r, profile); e != nil {
 							return e
 						}
@@ -227,7 +235,7 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 					unlock()
 					continue
 				}
-				named := decision.Decide(releaseOf(p), fresh, freshProfile)
+				named = decision.Decide(releaseOf(p), fresh, freshProfile)
 				if !named.Accepted && !named.Measurable {
 					unlock()
 					continue
