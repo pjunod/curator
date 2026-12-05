@@ -297,7 +297,10 @@ func (s *Service) recordDiscMaster(ctx context.Context, itemID int64, ev *ProbeE
 }
 
 // preflightCandidates probes the best-ranked candidates of an interactive
-// search (out is already sorted) and re-decides them on the measurement.
+// search (out is already sorted) and re-decides them on the measurement:
+// the accepted ones, and those refused only because their name cannot be
+// sure of an HDR upgrade (Candidate.measurable). A measurable release the
+// probe could not measure keeps its refusal.
 func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item domain.MediaItem,
 	target domain.Wantable, profile quality.Profile, top int, bytes int64) {
 	prober, ok := s.releaseProber(ctx)
@@ -309,7 +312,7 @@ func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item
 		if len(picked) >= top {
 			break
 		}
-		if out[i].Accepted && out[i].Release.Protocol == ports.ProtocolUsenet {
+		if (out[i].Accepted || out[i].measurable) && out[i].Release.Protocol == ports.ProtocolUsenet {
 			picked = append(picked, i)
 		}
 	}
@@ -336,10 +339,10 @@ func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item
 			m := measuredHDR(ev)
 			c.MeasuredHDR = &m
 			d := decision.Decide(measuredRelease(c.parsed, ev), target, profile)
-			c.Accepted, c.IsUpgrade, c.Rejections = d.Accepted, d.IsUpgrade, d.Rejections
+			c.Accepted, c.IsUpgrade, c.Rejections, c.measurable = d.Accepted, d.IsUpgrade, d.Rejections, false
 			continue
 		}
-		if ev.refusesUnder(profile) {
+		if c.Accepted && ev.refusesUnder(profile) {
 			c.Accepted, c.IsUpgrade = false, false
 			c.Rejections = append(c.Rejections, decision.Rejection{Code: CodeProbeUnreadable, Reason: unreadableReason(ev)})
 		}
@@ -383,27 +386,34 @@ func joinWarning(a, b string) string {
 }
 
 // preflightOne is pre-flight for a grab that does not go through a search
-// ranking (RSS, season packs): when the profile asks for measurement and the
-// name's HDR is not sure, the release is probed and decided on what it
-// measures. It reports whether the grab may go ahead and, when it may not,
-// why. A probe that could not run leaves the release to its name, as
-// search does.
+// ranking (RSS): when the profile asks for measurement and the name's HDR is
+// not sure, the release is probed and decided on what it measures. name is
+// the decision on the release's name, accepted or Measurable. It reports
+// whether the grab may go ahead and, when it may not, why. A probe that could
+// not run leaves the release to its name, as search does: an accepted name
+// is grabbed, and a measurable one keeps its refusal.
 func (s *Service) preflightOne(ctx context.Context, w domain.Wantable, profile quality.Profile,
-	r ports.Release, p parser.Parsed) (bool, decision.Rejection) {
+	r ports.Release, p parser.Parsed, name decision.Decision) (bool, decision.Rejection) {
+	onName := func() (bool, decision.Rejection) {
+		if name.Accepted || len(name.Rejections) == 0 {
+			return name.Accepted, decision.Rejection{}
+		}
+		return false, name.Rejections[0]
+	}
 	_, bytes, ok := profile.Probes()
 	if !ok || r.Protocol != ports.ProtocolUsenet || hdr.Claimed(p.HDR).Sure() {
-		return true, decision.Rejection{}
+		return onName()
 	}
 	prober, ok := s.releaseProber(ctx)
 	if !ok {
-		return true, decision.Rejection{}
+		return onName()
 	}
 	ev := s.probeReleases(ctx, prober, []ports.Release{r}, bytes)[0]
 	if ev == nil {
-		return true, decision.Rejection{}
+		return onName()
 	}
 	if !ev.refusesUnder(profile) && !ev.measured() {
-		return true, decision.Rejection{}
+		return onName()
 	}
 	if ev.refusesUnder(profile) {
 		return false, decision.Rejection{Code: CodeProbeUnreadable, Reason: unreadableReason(ev)}

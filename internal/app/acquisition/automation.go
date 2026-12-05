@@ -181,7 +181,7 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 				if err != nil {
 					continue
 				}
-				if d := decision.Decide(releaseOf(p), w, profile); !d.Accepted {
+				if d := decision.Decide(releaseOf(p), w, profile); !d.Accepted && !d.Measurable {
 					continue
 				}
 				if why, bad := sizeImplausible(p.Quality, r, runtimes.of(ctx, s, w)); bad {
@@ -223,12 +223,19 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 					continue
 				}
 				freshProfile, err := s.db.GetProfile(ctx, fresh.ProfileID())
-				if err != nil || !wants(freshProfile, fresh) || !decision.Decide(releaseOf(p), fresh, freshProfile).Accepted {
+				if err != nil || !wants(freshProfile, fresh) {
 					unlock()
 					continue
 				}
-				// RSS grabs are measured like searched ones (ADR 0031 §6).
-				if ok, why := s.preflightOne(ctx, fresh, freshProfile, r, p); !ok {
+				named := decision.Decide(releaseOf(p), fresh, freshProfile)
+				if !named.Accepted && !named.Measurable {
+					unlock()
+					continue
+				}
+				// RSS grabs are measured like searched ones (ADR 0031 §6),
+				// and a name that can only suggest an HDR upgrade is grabbed
+				// only on a measurement.
+				if ok, why := s.preflightOne(ctx, fresh, freshProfile, r, p, named); !ok {
 					unlock()
 					s.log.Info("rss: declined on pre-flight", "release", r.Title, "why", why.Reason)
 					continue
@@ -640,6 +647,10 @@ func (s *Service) searchAndGrabBestReserved(ctx context.Context, w domain.Wantab
 		hdr      hdr.Evidence
 		score    int
 		evidence domain.MatchEvidence
+		// refusal is set while the release is only Measurable: refused on
+		// its name, kept for pre-flight to measure, and dropped with this
+		// reason unless a measurement accepts it.
+		refusal *decision.Rejection
 	}
 	better := func(a, b *scored) bool { // is a strictly better than b
 		if ep, ok := w.(domain.EpisodeWantable); ok {
@@ -693,7 +704,8 @@ func (s *Service) searchAndGrabBestReserved(ctx context.Context, w domain.Wantab
 			continue
 		}
 		tally.Matched++
-		if d := decision.Decide(releaseOf(p), w, profile); !d.Accepted {
+		d := decision.Decide(releaseOf(p), w, profile)
+		if !d.Accepted && !d.Measurable {
 			if len(d.Rejections) > 0 {
 				refused.add(d.Rejections[0].Code, d.Rejections[0].Reason)
 			}
@@ -704,8 +716,11 @@ func (s *Service) searchAndGrabBestReserved(ctx context.Context, w domain.Wantab
 			refused.add(why.Code, why.Reason)
 			continue
 		}
-		tally.Accepted++
-		accepted = append(accepted, &scored{r: r, p: p, q: p.Quality, hdr: hdr.Claimed(p.HDR), score: format.Score(r.Title, formats), evidence: matchEvidence(p, w, r, match)})
+		c := &scored{r: r, p: p, q: p.Quality, hdr: hdr.Claimed(p.HDR), score: format.Score(r.Title, formats), evidence: matchEvidence(p, w, r, match)}
+		if !d.Accepted && len(d.Rejections) > 0 {
+			c.refusal = &d.Rejections[0]
+		}
+		accepted = append(accepted, c)
 	}
 	sort.SliceStable(accepted, func(i, j int) bool { return better(accepted[i], accepted[j]) })
 	// Pre-flight (ADR 0031 §6): measure the best few before choosing, and
@@ -740,8 +755,8 @@ func (s *Service) searchAndGrabBestReserved(ctx context.Context, w domain.Wantab
 						drop[c] = true
 						continue
 					}
-					c.hdr = hdr.Measure(ev.Tier)
-				case ev.refusesUnder(profile):
+					c.hdr, c.refusal = hdr.Measure(ev.Tier), nil
+				case c.refusal == nil && ev.refusesUnder(profile):
 					s.log.Info("auto search: declined, could not measure", "release", c.r.Title, "reason", ev.Reason)
 					refused.add(CodeProbeUnreadable, unreadableReason(ev))
 					drop[c] = true
@@ -753,11 +768,23 @@ func (s *Service) searchAndGrabBestReserved(ctx context.Context, w domain.Wantab
 					kept = append(kept, c)
 				}
 			}
-			tally.Accepted -= len(accepted) - len(kept)
 			accepted = kept
-			sort.SliceStable(accepted, func(i, j int) bool { return better(accepted[i], accepted[j]) })
 		}
 	}
+	// A release still refused on its name was not measured into acceptance
+	// (not picked, not usenet, or the probe could not run): its refusal
+	// stands.
+	kept := accepted[:0]
+	for _, c := range accepted {
+		if c.refusal != nil {
+			refused.add(c.refusal.Code, c.refusal.Reason)
+			continue
+		}
+		kept = append(kept, c)
+	}
+	accepted = kept
+	tally.Accepted = len(accepted)
+	sort.SliceStable(accepted, func(i, j int) bool { return better(accepted[i], accepted[j]) })
 	tally.TopRejection = refused.top(tally.Seen)
 	if len(accepted) == 0 {
 		return tally, nil

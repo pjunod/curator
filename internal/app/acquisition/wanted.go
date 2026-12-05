@@ -182,15 +182,13 @@ func (s *Service) wantedEpisodes(item domain.MediaItem, profile quality.Profile,
 			if !e.Monitored || e.Offloaded() || e.AirDate == "" || e.AirDate > today {
 				continue
 			}
-			st := states[e.ID]
-			ep := domain.EpisodeWantable{
+			ep := states[e.ID].onEpisode(domain.EpisodeWantable{
 				Item: item.ID, EpisodeID: e.ID, Profile: profileID,
 				Mon: true, Title: item.Title, Year: item.Year,
 				Identity: mediaIdentity(item),
 				Season:   e.SeasonNumber, Episode: e.EpisodeNumber,
-				Have: st.Have, Files: st.HasFile, Verified: st.Verified, Audio: st.Audio, HDR: st.HDR,
 				Absolute: e.AbsoluteNum, Copy: copyID, CopyName: copyName,
-			}
+			})
 			if wants(profile, ep) {
 				out = append(out, ep)
 			}

@@ -289,7 +289,7 @@ func TestPreflightOneDeclinesAGrabOnTheMeasurement(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := domain.MovieWantable{Item: itemID, Profile: 3, Mon: true}
-	ok, why := svc.preflightOne(ctx, w, profile, r, parser.Parse(r.Title))
+	ok, why := svc.preflightOne(ctx, w, profile, r, parser.Parse(r.Title), decision.Decision{Accepted: true})
 	if ok || why.Code != decision.CodeHDRRejected {
 		t.Fatalf("preflightOne = %v, %+v; want declined as hdr_rejected", ok, why)
 	}
@@ -387,7 +387,7 @@ func TestPreflightOneLeavesWhatItCannotJudge(t *testing.T) {
 	w := domain.MovieWantable{Item: itemID, Profile: 3, Mon: true}
 	try := func(prof quality.Profile, title, url string) (bool, decision.Rejection) {
 		r := remux(title, url)
-		return svc.preflightOne(ctx, w, prof, r, parser.Parse(r.Title))
+		return svc.preflightOne(ctx, w, prof, r, parser.Parse(r.Title), decision.Decision{Accepted: true})
 	}
 	if ok, _ := try(quality.Profile{Target: profile.Target}, "Title.2021.2160p.BluRay.REMUX.DV.HEVC-A", "nzb://x"); !ok {
 		t.Error("a profile with no HDR preference was gated")
