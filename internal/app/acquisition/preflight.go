@@ -452,6 +452,12 @@ func (s *Service) preflightPlan(ctx context.Context, profile quality.Profile, ca
 		prober, canProbe := s.releaseProber(ctx)
 		if len(picked) > 0 && canProbe {
 			sort.SliceStable(picked, func(a, b int) bool {
+				// Candidates the plan can take on their name are measured
+				// before those that could only add episodes on a measurement.
+				ua, ub := len(unsure[cands[picked[a]].Key]) > 0, len(unsure[cands[picked[b]].Key]) > 0
+				if ua != ub {
+					return ub
+				}
 				x, y := cands[picked[a]].Pref, cands[picked[b]].Pref
 				if x.Class != y.Class {
 					return x.Class > y.Class

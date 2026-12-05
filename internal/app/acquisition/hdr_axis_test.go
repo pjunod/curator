@@ -233,3 +233,29 @@ func TestSeasonPlanKeepsUnsureEpisodesOnlyOnAMeasurement(t *testing.T) {
 		t.Errorf("unmeasured pack eligible = %v, want only episode 2 (accepted on the name)", e)
 	}
 }
+
+// Probe slots go to releases accepted on their name first. With one slot,
+// the HDR10+ remux (a sure upgrade by name) is measured, not the DV remux
+// that sorts above it but could only be an upgrade on a measurement; under a
+// profile that skips unreadable releases the encrypted HDR10+ is refused and
+// the unmeasured DV keeps its refusal, so nothing is grabbed unmeasured.
+func TestAcceptedReleasesTakeTheProbeSlotsFirst(t *testing.T) {
+	client := &probingClient{refusals: map[string]string{"nzb://plus": ports.ProbeEncrypted}}
+	p := fel()
+	p.Preflight.Top, p.Preflight.SkipUnreadable = 1, true
+	svc, db, itemID := preflightSetup(t, []ports.Release{
+		remux("Title.2021.2160p.BluRay.REMUX.DV.HEVC-A", "nzb://dv"),
+		remux("Title.2021.2160p.BluRay.REMUX.HDR10+.HEVC-B", "nzb://plus"),
+	}, client, p)
+	hdr10Remux(t, db, itemID)
+	out, err := svc.AutoSearchItem(context.Background(), itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Grabbed != 0 {
+		t.Errorf("grabbed %d, want nothing", out.Grabbed)
+	}
+	if len(client.probed) != 1 || client.probed[0] != "nzb://plus" {
+		t.Errorf("probed %v, want only the release accepted on its name", client.probed)
+	}
+}

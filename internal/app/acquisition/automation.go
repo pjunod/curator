@@ -735,10 +735,15 @@ func (s *Service) searchAndGrabBestReserved(ctx context.Context, w domain.Wantab
 	// choose on the measurement.
 	if top, bytes, ok := profile.Probes(); ok && len(accepted) > 0 {
 		if prober, ok := s.releaseProber(ctx); ok {
+			// Releases accepted on their name take the probe slots first: a
+			// release only Measurable must not push one that would be grabbed
+			// out of measurement (and past the profile's skip rule).
 			var picked []*scored
-			for _, c := range accepted {
-				if len(picked) < top && c.r.Protocol == ports.ProtocolUsenet {
-					picked = append(picked, c)
+			for _, unsure := range []bool{false, true} {
+				for _, c := range accepted {
+					if len(picked) < top && c.r.Protocol == ports.ProtocolUsenet && (c.refusal != nil) == unsure {
+						picked = append(picked, c)
+					}
 				}
 			}
 			rels := make([]ports.Release, len(picked))
