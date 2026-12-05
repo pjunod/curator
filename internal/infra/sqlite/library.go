@@ -628,66 +628,91 @@ func textOf(v any) string {
 // only when every file measured the same one, the SeasonWantable rule;
 // anything mixed or unmeasured is unknown, which never starts a hunt.
 func weakestRecorded(joined string) (quality.Quality, bool, quality.Audio, hdr.Tier) {
-	var worst quality.Quality
-	var verified, have bool
-	audio := quality.Audio{Known: true}
-	var common map[string]bool
-	tier, tierSet, tierMixed := hdr.TierUnknown, false, false
+	var fold WeakestLink
 	for _, raw := range strings.Split(joined, ",") {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
 		}
 		parts := strings.Split(raw, "~")
-		q := quality.FromString(parts[0])
 		v := false
 		if len(parts) >= 3 {
 			v = mediainfo.Provenance(parts[1]).Verified(mediainfo.Confidence(parts[2]))
 		}
-		if !have || quality.Rank(q) < quality.Rank(worst) {
-			worst, verified, have = q, v, true
+		fileAudio := quality.Audio{}
+		if len(parts) >= 4 {
+			fileAudio = audioFromColumn(parts[3])
 		}
 		fileTier := hdr.TierUnknown
 		if len(parts) >= 5 {
 			fileTier = hdr.Tier(parts[4])
 		}
-		if fileTier == hdr.TierUnknown || (tierSet && fileTier != tier) {
-			tierMixed = true
-		}
-		tier, tierSet = fileTier, true
-		fileAudio := quality.Audio{}
-		if len(parts) >= 4 {
-			fileAudio = audioFromColumn(parts[3])
-		}
-		if !fileAudio.Known {
-			audio.Known = false
-			continue
-		}
-		fileHas := map[string]bool{}
-		for _, l := range fileAudio.Languages {
-			fileHas[l] = true
-		}
-		if common == nil {
-			common = fileHas
-			continue
-		}
-		for l := range common {
-			if !fileHas[l] {
-				delete(common, l)
-			}
+		fold.Add(quality.FromString(parts[0]), v, fileAudio, fileTier)
+	}
+	return fold.Result()
+}
+
+// WeakestLink folds the primary copy's files into the item's grade: the
+// lowest-ranked quality (and whether its source is verified), the audio
+// languages every file carries (known only when every file's are), and one
+// HDR tier only when every file measured the same one. It is the single rule
+// behind both the library list (weakestRecorded, from the SQL rollup) and one
+// item's detail (library.Service.gradeOne, from its file records), so the
+// grid and the item page cannot disagree about whether an item is done.
+// Unknown on any axis never starts a hunt.
+type WeakestLink struct {
+	worst              quality.Quality
+	verified, have     bool
+	audioUnknown       bool
+	common             map[string]bool
+	tier               hdr.Tier
+	tierSet, tierMixed bool
+}
+
+// Add folds one file in.
+func (w *WeakestLink) Add(q quality.Quality, verified bool, audio quality.Audio, tier hdr.Tier) {
+	if !w.have || quality.Rank(q) < quality.Rank(w.worst) {
+		w.worst, w.verified, w.have = q, verified, true
+	}
+	if tier == hdr.TierUnknown || (w.tierSet && tier != w.tier) {
+		w.tierMixed = true
+	}
+	w.tier, w.tierSet = tier, true
+	if !audio.Known {
+		w.audioUnknown = true
+		return
+	}
+	fileHas := map[string]bool{}
+	for _, l := range audio.Languages {
+		fileHas[l] = true
+	}
+	if w.common == nil {
+		w.common = fileHas
+		return
+	}
+	for l := range w.common {
+		if !fileHas[l] {
+			delete(w.common, l)
 		}
 	}
-	if tierMixed {
+}
+
+// Result is the grade: quality, source verified, audio, HDR tier. Quality is
+// the zero value when no file was added.
+func (w WeakestLink) Result() (quality.Quality, bool, quality.Audio, hdr.Tier) {
+	tier := w.tier
+	if w.tierMixed {
 		tier = hdr.TierUnknown
 	}
-	if !have || !audio.Known {
-		return worst, verified, quality.Audio{}, tier
+	if !w.have || w.audioUnknown {
+		return w.worst, w.verified, quality.Audio{}, tier
 	}
-	for l := range common {
+	audio := quality.Audio{Known: true}
+	for l := range w.common {
 		audio.Languages = append(audio.Languages, l)
 	}
 	sort.Strings(audio.Languages)
-	return worst, verified, audio, tier
+	return w.worst, w.verified, audio, tier
 }
 
 // SetSeasonMonitored flips one season's monitored flag and cascades it to

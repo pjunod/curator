@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -297,7 +298,10 @@ func (s *Service) recordDiscMaster(ctx context.Context, itemID int64, ev *ProbeE
 }
 
 // preflightCandidates probes the best-ranked candidates of an interactive
-// search (out is already sorted) and re-decides them on the measurement.
+// search (out is already sorted) and re-decides them on the measurement:
+// the accepted ones, and those refused only because their name cannot be
+// sure of an HDR upgrade (Candidate.measurable). A measurable release the
+// probe could not measure keeps its refusal.
 func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item domain.MediaItem,
 	target domain.Wantable, profile quality.Profile, top int, bytes int64) {
 	prober, ok := s.releaseProber(ctx)
@@ -309,7 +313,7 @@ func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item
 		if len(picked) >= top {
 			break
 		}
-		if out[i].Accepted && out[i].Release.Protocol == ports.ProtocolUsenet {
+		if (out[i].Accepted || out[i].measurable) && out[i].Release.Protocol == ports.ProtocolUsenet {
 			picked = append(picked, i)
 		}
 	}
@@ -336,10 +340,10 @@ func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item
 			m := measuredHDR(ev)
 			c.MeasuredHDR = &m
 			d := decision.Decide(measuredRelease(c.parsed, ev), target, profile)
-			c.Accepted, c.IsUpgrade, c.Rejections = d.Accepted, d.IsUpgrade, d.Rejections
+			c.Accepted, c.IsUpgrade, c.Rejections, c.measurable = d.Accepted, d.IsUpgrade, d.Rejections, false
 			continue
 		}
-		if ev.refusesUnder(profile) {
+		if c.Accepted && ev.refusesUnder(profile) {
 			c.Accepted, c.IsUpgrade = false, false
 			c.Rejections = append(c.Rejections, decision.Rejection{Code: CodeProbeUnreadable, Reason: unreadableReason(ev)})
 		}
@@ -383,27 +387,34 @@ func joinWarning(a, b string) string {
 }
 
 // preflightOne is pre-flight for a grab that does not go through a search
-// ranking (RSS, season packs): when the profile asks for measurement and the
-// name's HDR is not sure, the release is probed and decided on what it
-// measures. It reports whether the grab may go ahead and, when it may not,
-// why. A probe that could not run leaves the release to its name, as
-// search does.
+// ranking (RSS): when the profile asks for measurement and the name's HDR is
+// not sure, the release is probed and decided on what it measures. name is
+// the decision on the release's name, accepted or Measurable. It reports
+// whether the grab may go ahead and, when it may not, why. A probe that could
+// not run leaves the release to its name, as search does: an accepted name
+// is grabbed, and a measurable one keeps its refusal.
 func (s *Service) preflightOne(ctx context.Context, w domain.Wantable, profile quality.Profile,
-	r ports.Release, p parser.Parsed) (bool, decision.Rejection) {
+	r ports.Release, p parser.Parsed, name decision.Decision) (bool, decision.Rejection) {
+	onName := func() (bool, decision.Rejection) {
+		if name.Accepted || len(name.Rejections) == 0 {
+			return name.Accepted, decision.Rejection{}
+		}
+		return false, name.Rejections[0]
+	}
 	_, bytes, ok := profile.Probes()
 	if !ok || r.Protocol != ports.ProtocolUsenet || hdr.Claimed(p.HDR).Sure() {
-		return true, decision.Rejection{}
+		return onName()
 	}
 	prober, ok := s.releaseProber(ctx)
 	if !ok {
-		return true, decision.Rejection{}
+		return onName()
 	}
 	ev := s.probeReleases(ctx, prober, []ports.Release{r}, bytes)[0]
 	if ev == nil {
-		return true, decision.Rejection{}
+		return onName()
 	}
 	if !ev.refusesUnder(profile) && !ev.measured() {
-		return true, decision.Rejection{}
+		return onName()
 	}
 	if ev.refusesUnder(profile) {
 		return false, decision.Rejection{Code: CodeProbeUnreadable, Reason: unreadableReason(ev)}
@@ -421,62 +432,100 @@ func (s *Service) preflightOne(ctx context.Context, w domain.Wantable, profile q
 // preflightPlan measures the best few usenet candidates of a season plan
 // whose names do not state their HDR, and returns the candidates with the
 // measurement in their preference (or without those the measurement or a
-// release-attributable refusal rules out).
+// release-attributable refusal rules out). unsure lists the episodes a
+// candidate is eligible for only on a measurement (decision.Measurable):
+// a measured candidate keeps each only if the measurement accepts it for
+// that episode (byEp), and an unmeasured one loses them all.
 func (s *Service) preflightPlan(ctx context.Context, profile quality.Profile, cands []acquisitionplan.Candidate,
 	releases map[acquisitionplan.CandidateKey]ports.Release, parsed map[acquisitionplan.CandidateKey]parser.Parsed,
-	wants map[acquisitionplan.CandidateKey]domain.Wantable, itemID int64) []acquisitionplan.Candidate {
-	top, bytes, ok := profile.Probes()
-	if !ok || len(cands) == 0 {
-		return cands
-	}
-	var picked []int
-	for i, c := range cands {
-		if releases[c.Key].Protocol == ports.ProtocolUsenet && !hdr.Claimed(parsed[c.Key].HDR).Sure() {
-			picked = append(picked, i)
-		}
-	}
-	if len(picked) == 0 {
-		return cands
-	}
-	prober, ok := s.releaseProber(ctx)
-	if !ok {
-		return cands
-	}
-	sort.SliceStable(picked, func(a, b int) bool {
-		x, y := cands[picked[a]].Pref, cands[picked[b]].Pref
-		if x.Class != y.Class {
-			return x.Class > y.Class
-		}
-		if x.QualityRank != y.QualityRank {
-			return x.QualityRank > y.QualityRank
-		}
-		if x.HDRRank != y.HDRRank {
-			return x.HDRRank < y.HDRRank
-		}
-		return x.FormatScore > y.FormatScore
-	})
-	if len(picked) > top {
-		picked = picked[:top]
-	}
-	rels := make([]ports.Release, len(picked))
-	for k, i := range picked {
-		rels[k] = releases[cands[i].Key]
-	}
-	evidence := s.probeReleases(ctx, prober, rels, bytes)
+	wants map[acquisitionplan.CandidateKey]domain.Wantable, unsure map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey,
+	byEp map[acquisitionplan.EpisodeKey]domain.EpisodeWantable, itemID int64) []acquisitionplan.Candidate {
+	measured := map[acquisitionplan.CandidateKey]bool{}
 	drop := map[int]bool{}
-	for k, i := range picked {
-		ev, c := evidence[k], &cands[i]
-		switch {
-		case ev == nil:
-		case ev.refusesUnder(profile):
-			drop[i] = true
-		case ev.measured():
-			s.recordDiscMaster(ctx, itemID, ev)
-			if !decision.Decide(measuredRelease(parsed[c.Key], ev), wants[c.Key], profile).Accepted {
-				drop[i] = true
-				continue
+	if top, bytes, ok := profile.Probes(); ok && len(cands) > 0 {
+		var picked []int
+		for i, c := range cands {
+			if releases[c.Key].Protocol == ports.ProtocolUsenet && !hdr.Claimed(parsed[c.Key].HDR).Sure() {
+				picked = append(picked, i)
 			}
-			c.Pref.HDRRank, c.Pref.HDRMeasured = profile.HDRRank(ev.Tier), true
+		}
+		prober, canProbe := s.releaseProber(ctx)
+		if len(picked) > 0 && canProbe {
+			sort.SliceStable(picked, func(a, b int) bool {
+				// Candidates the plan can take on their name are measured
+				// before those that could only add episodes on a measurement.
+				ua, ub := len(unsure[cands[picked[a]].Key]) > 0, len(unsure[cands[picked[b]].Key]) > 0
+				if ua != ub {
+					return ub
+				}
+				x, y := cands[picked[a]].Pref, cands[picked[b]].Pref
+				if x.Class != y.Class {
+					return x.Class > y.Class
+				}
+				if x.QualityRank != y.QualityRank {
+					return x.QualityRank > y.QualityRank
+				}
+				if x.HDRRank != y.HDRRank {
+					return x.HDRRank < y.HDRRank
+				}
+				return x.FormatScore > y.FormatScore
+			})
+			if len(picked) > top {
+				picked = picked[:top]
+			}
+			rels := make([]ports.Release, len(picked))
+			for k, i := range picked {
+				rels[k] = releases[cands[i].Key]
+			}
+			evidence := s.probeReleases(ctx, prober, rels, bytes)
+			for k, i := range picked {
+				ev, c := evidence[k], &cands[i]
+				switch {
+				case ev == nil:
+				case len(unsure[c.Key]) == 0 && ev.refusesUnder(profile):
+					drop[i] = true
+				case ev.measured():
+					s.recordDiscMaster(ctx, itemID, ev)
+					m := measuredRelease(parsed[c.Key], ev)
+					if len(unsure[c.Key]) == 0 && !decision.Decide(m, wants[c.Key], profile).Accepted {
+						drop[i] = true
+						continue
+					}
+					if len(unsure[c.Key]) > 0 {
+						// Judge each episode on what the release measured.
+						kept := c.Eligible[:0]
+						for _, k := range c.Eligible {
+							if ep, ok := byEp[k]; ok && decision.Decide(m, ep, profile).Accepted {
+								kept = append(kept, k)
+							}
+						}
+						c.Eligible = kept
+						if len(kept) == 0 {
+							drop[i] = true
+							continue
+						}
+					}
+					measured[c.Key] = true
+					c.Pref.HDRRank, c.Pref.HDRMeasured = profile.HDRRank(ev.Tier), true
+				}
+			}
+		}
+	}
+	// Eligibility the name could only suggest stands only on a measurement.
+	for i := range cands {
+		c := &cands[i]
+		if drop[i] || len(unsure[c.Key]) == 0 || measured[c.Key] {
+			continue
+		}
+		kept := c.Eligible[:0]
+		for _, k := range c.Eligible {
+			if !slices.Contains(unsure[c.Key], k) {
+				kept = append(kept, k)
+			}
+		}
+		c.Eligible = kept
+		if len(kept) == 0 {
+			drop[i] = true
 		}
 	}
 	if len(drop) == 0 {

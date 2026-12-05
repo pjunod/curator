@@ -935,6 +935,11 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 	titles := map[acquisitionplan.CandidateKey]string{}
 	parsedOf := map[acquisitionplan.CandidateKey]parser.Parsed{}
 	wantOf := map[acquisitionplan.CandidateKey]domain.Wantable{}
+	// unsure holds the episodes a candidate is eligible for only on a
+	// measurement: its name can suggest an HDR upgrade but not be sure of
+	// one (decision.CodeHDRUnmeasured). preflightPlan keeps them only when
+	// the probe measures the upgrade.
+	unsure := map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey{}
 	for _, r := range p.Releases {
 		excluded := false
 		for _, sc := range p.Scopes {
@@ -988,7 +993,8 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 			if !isPack && e.ID() != w.ID() {
 				continue
 			}
-			if !decision.Decide(releaseOf(parsed), e, profile).Accepted {
+			named := decision.Decide(releaseOf(parsed), e, profile)
+			if !named.Accepted && !named.Measurable {
 				continue
 			}
 			completed := true
@@ -1025,6 +1031,9 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 			}
 			if completed {
 				c.Eligible = append(c.Eligible, acquisitionplan.EpisodeKey(e.EpisodeID))
+				if !named.Accepted {
+					unsure[key] = append(unsure[key], acquisitionplan.EpisodeKey(e.EpisodeID))
+				}
 			}
 		}
 		if len(c.Eligible) == 0 {
@@ -1038,7 +1047,7 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 	}
 	// Season packs and singles are measured before the plan is built, as a
 	// single-title search measures before it chooses (ADR 0031 §6).
-	in.Candidates = s.preflightPlan(ctx, profile, in.Candidates, releases, parsedOf, wantOf, item.ID)
+	in.Candidates = s.preflightPlan(ctx, profile, in.Candidates, releases, parsedOf, wantOf, unsure, byEp, item.ID)
 	plan, err := acquisitionplan.Build(in)
 	if err != nil {
 		return tally, err

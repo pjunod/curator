@@ -333,6 +333,26 @@ type episodeState struct {
 	HDR      hdr.Tier
 }
 
+// onEpisode copies everything measured about one episode's files onto its
+// wantable. It is the only way an episode wantable learns what is on disk,
+// and movieOnDisk is its movie twin: every axis a decision reads (quality,
+// source trust, audio languages, HDR) travels in one place, so an axis added
+// to the state cannot be dropped by one of several hand-copied literals. That
+// is how ADR 0031's HDR tier reached the Wanted list's episodes but not
+// targetCopy, and every movie and every searched episode read as HDR unknown
+// — which counts as met — so a Dolby Vision release never upgraded HDR10.
+func (st episodeState) onEpisode(w domain.EpisodeWantable) domain.EpisodeWantable {
+	w.Have, w.Files, w.Verified, w.Audio, w.HDR = st.Have, st.HasFile, st.Verified, st.Audio, st.HDR
+	return w
+}
+
+// movieOnDisk copies what one copy of a movie has on disk onto its wantable;
+// see onEpisode.
+func movieOnDisk(state sqlite.CopyDiskState, w domain.MovieWantable) domain.MovieWantable {
+	w.Have, w.Files, w.Verified, w.Audio, w.HDR = state.Best, state.HasFiles, state.SourceVerified, state.Audio, state.HDR
+	return w
+}
+
 func mediaIdentity(item domain.MediaItem) domain.MediaIdentity {
 	return domain.MediaIdentity{
 		IDs: item.IDs, Title: item.Title, Year: item.Year,
@@ -434,12 +454,11 @@ func (s *Service) targetCopy(ctx context.Context, item domain.MediaItem, season,
 		if cp != nil {
 			mon = mon && cp.Monitored
 		}
-		return domain.MovieWantable{
+		return movieOnDisk(state, domain.MovieWantable{
 			Item: item.ID, Profile: profileID, Mon: mon,
 			Title: item.Title, Year: item.Year, Identity: mediaIdentity(item),
-			Have: state.Best, Files: state.HasFiles, Verified: state.SourceVerified,
-			Audio: state.Audio, Copy: copyID, CopyName: copyName,
-		}, nil
+			Copy: copyID, CopyName: copyName,
+		}), nil
 	}
 
 	epStates, err := s.episodeStates(ctx, item, copyID)
@@ -457,15 +476,13 @@ func (s *Service) targetCopy(ctx context.Context, item domain.MediaItem, season,
 	}
 	copyMon := cp == nil || cp.Monitored
 	mkEp := func(e domain.Episode) domain.EpisodeWantable {
-		st := epStates[e.ID]
-		return domain.EpisodeWantable{
+		return epStates[e.ID].onEpisode(domain.EpisodeWantable{
 			Item: item.ID, EpisodeID: e.ID, Profile: profileID,
 			Mon: item.Monitored && e.Monitored && copyMon && !e.Offloaded(), Title: item.Title, Year: item.Year,
 			Identity: mediaIdentity(item),
 			Season:   e.SeasonNumber, Episode: e.EpisodeNumber,
-			Have: st.Have, Files: st.HasFile, Verified: st.Verified, Audio: st.Audio,
 			Absolute: e.AbsoluteNum, Copy: copyID, CopyName: copyName,
-		}
+		})
 	}
 	if episode > 0 {
 		for _, e := range seasonObj.Episodes {
@@ -530,6 +547,10 @@ type Candidate struct {
 	Probe *ProbeEvidence `json:"probe,omitempty"`
 
 	parsed parser.Parsed
+	// measurable is a refusal on the name that a pre-flight measurement
+	// could overturn (decision.Decision.Measurable): pre-flight probes it
+	// beside the accepted releases.
+	measurable bool
 }
 
 type candidateRecord struct {
@@ -717,6 +738,7 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 			c.Accepted = d.Accepted
 			c.IsUpgrade = d.IsUpgrade
 			c.Rejections = d.Rejections
+			c.measurable = d.Measurable
 		}
 		// A size that cannot hold the claim is worth saying out loud even on a
 		// release the profile would take. Attached as a warning, not a

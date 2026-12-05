@@ -46,6 +46,12 @@ const (
 	// CodeHDRRejected is the profile's HDR refusal list (ADR 0031 §4): a
 	// release measured, or named outright, as a tier the profile never takes.
 	CodeHDRRejected = "hdr_rejected"
+	// CodeHDRUnmeasured is an HDR-only upgrade the name can only suggest:
+	// "DV" on a remux may be the FEL the profile prefers or a profile it
+	// ranks below the file on disk. A guess never replaces a measurement
+	// (ADR 0013 §5), so the release waits for the pre-flight probe; the
+	// Decision is Measurable, and every grab path probes it before refusing.
+	CodeHDRUnmeasured = "hdr_unmeasured"
 )
 
 // Rejection is one machine-readable reason a release was declined.
@@ -59,6 +65,10 @@ type Decision struct {
 	Accepted   bool        `json:"accepted"`
 	IsUpgrade  bool        `json:"isUpgrade"`
 	Rejections []Rejection `json:"rejections"`
+	// Measurable marks a refusal a pre-flight measurement could overturn
+	// (CodeHDRUnmeasured): the release is refused on its name, and a grab
+	// path that can probe measures it and decides again on what it is.
+	Measurable bool `json:"measurable,omitempty"`
 }
 
 func rejected(code, format string, args ...any) Decision {
@@ -150,7 +160,19 @@ func Decide(r Release, w domain.Wantable, profile quality.Profile) Decision {
 	}
 	if !profile.Upgrade(q, r.Languages, r.HDR, current, verified, audio, currentHDR) {
 		if profile.Met(current, verified) && languageMet {
-			// Only the HDR axis is open: say which presentation would help.
+			// Only the HDR axis is open. A name that cannot be sure, but
+			// could be a tier that would upgrade, waits for a measurement.
+			if !r.HDR.Sure() {
+				for _, t := range r.HDR.Tier.Possible() {
+					if profile.Upgrade(q, r.Languages, hdr.Measure(t), current, verified, audio, currentHDR) {
+						d := rejected(CodeHDRUnmeasured, "%s (%s) may improve on %s; only a measurement can say",
+							q.Display(), r.HDR.Tier.Label(), currentHDR.Label())
+						d.Measurable = true
+						return d
+					}
+				}
+			}
+			// Say which presentation would help.
 			return rejected(CodeNotAnUpgrade, "%s (%s) does not improve on %s",
 				q.Display(), r.HDR.Tier.Label(), currentHDR.Label())
 		}

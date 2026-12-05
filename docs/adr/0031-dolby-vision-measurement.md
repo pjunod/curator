@@ -267,6 +267,34 @@ What the first slice settled while building §1–§2:
   database writes that store a measurement, so no path forgets it; FEL is
   sticky. Pre-flight records it only from a release matched to the title.
 
+### 10. Corrections: HDR-only upgrades and stream-signalled HDR10
+
+Found when an HDR10 remux under a profile preferring Dolby Vision refused
+every DV remux as "already at the target resolution":
+
+- **Every wantable carries the measured tier.** Search, Wanted and
+  automation built movie and episode wantables without it, and unknown
+  counts as met. Disk state now reaches a wantable through one helper per
+  kind (`onEpisode`, `movieOnDisk`), so an axis cannot be dropped by one of
+  several struct literals.
+- **An HDR-only upgrade the name can only suggest is measured, not
+  refused.** A DV claim is never sure, so the rule above ("needs sure
+  evidence") refused it before pre-flight could look. `Decide` now returns
+  `hdr_unmeasured` with `Measurable` when some tier the claim could be would
+  be an upgrade; interactive search, automatic search, RSS and season plans
+  probe it and decide on the measurement, and keep the refusal when none is
+  had. A season plan keeps an episode such a release can only suggest an
+  upgrade for only when the measurement accepts it for that episode, and RSS
+  queues a season search only for a release its name already accepts. Only
+  usenet releases can be probed, so a torrent never makes an HDR-only
+  upgrade.
+- **HDR10/HLG signalled only in the bitstream** (an MKV without a Colour
+  element, an MP4 without `colr`) is read from the HEVC SPS VUI; a transfer
+  the container states still wins. Prober revision 3 re-reads HEVC records
+  that found no HDR10/HLG.
+- **The item page and the grid share one weakest-link fold**
+  (`sqlite.WeakestLink`), so they cannot disagree about the HDR axis.
+
 ## Consequences
 
 - One more binary format we own (the DV config record and enough RPU to

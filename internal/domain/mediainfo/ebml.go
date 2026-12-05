@@ -82,8 +82,9 @@ type mkvVideoTrack struct {
 
 // Transfer characteristics values from the Matroska/ITU-T H.273 table.
 const (
-	transferPQ  = 16 // SMPTE ST 2084 — HDR10
-	transferHLG = 18 // ARIB STD-B67 — HLG
+	transferUnspecified = 2
+	transferPQ          = 16 // SMPTE ST 2084 — HDR10
+	transferHLG         = 18 // ARIB STD-B67 — HLG
 )
 
 // probeMatroska walks EBML far enough to fill an Info and no further.
@@ -473,6 +474,7 @@ func readTrackEntry(c *cursor, size int64, info *Info, vt *mkvVideoTrack) {
 		if d := bitDepthFromCodecPrivate(video.Codec, private); d > 0 && video.BitDepth == 0 {
 			video.BitDepth = d
 		}
+		video.streamTransfer(private)
 		if dv || dvFromCodecID(codecID) {
 			video.HDR = append(video.HDR, DV)
 		}
@@ -542,13 +544,11 @@ func readColourElement(c *cursor, size int64, v *VideoInfo) {
 				v.BitDepth = int(n)
 			}
 		case idTransferChars:
-			if n, ok := readUintBody(c, body); ok {
-				switch n {
-				case transferPQ:
-					v.HDR = append(v.HDR, HDR10)
-				case transferHLG:
-					v.HDR = append(v.HDR, HLG)
-				}
+			// 2 is "unspecified": a muxer writing the element without
+			// knowing the value has stated nothing, so the stream decides.
+			if n, ok := readUintBody(c, body); ok && n != transferUnspecified {
+				v.containerTransfer = true
+				v.addTransfer(int(n))
 			}
 		}
 		if err := c.seek(start + body); err != nil {
