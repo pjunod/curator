@@ -15,12 +15,17 @@ export interface Theme {
   /** The accent as text or an outline on a surface. Equals `accent` in every palette but Marquee. */
   accentText: string
   accentSoft: string
+  /** Status badges drawn outlined on the surface, with no tinted wash. Marquee only. */
+  outlinedBadges: boolean
   ok: string
   warning: string
   error: string
 }
 
-type ThemeColors = Omit<Theme, 'dark' | 'accentSoft' | 'accentText'> & { accentText?: string }
+type ThemeColors = Omit<Theme, 'dark' | 'accentSoft' | 'accentText' | 'outlinedBadges'> & {
+  accentText?: string
+  outlinedBadges?: boolean
+}
 type PaletteThemes = { dark: Theme; light?: Theme }
 
 function alpha(hex: string, opacity: number): string {
@@ -32,7 +37,13 @@ function alpha(hex: string, opacity: number): string {
 }
 
 function makeTheme(dark: boolean, colors: ThemeColors, softOpacity = dark ? 0.16 : 0.14): Theme {
-  return { dark, ...colors, accentText: colors.accentText ?? colors.accent, accentSoft: alpha(colors.accent, softOpacity) }
+  return {
+    dark,
+    ...colors,
+    accentText: colors.accentText ?? colors.accent,
+    accentSoft: alpha(colors.accent, softOpacity),
+    outlinedBadges: colors.outlinedBadges ?? false,
+  }
 }
 
 const palettes: Record<PalettePreference, PaletteThemes> = {
@@ -185,6 +196,7 @@ const palettes: Record<PalettePreference, PaletteThemes> = {
       bg: '#0e0f13', raised: '#16181d', hover: '#1f2128', border: '#2d3039',
       text: '#eeeff2', muted: '#b0b3bc', accent: '#3fbfb0', onAccent: '#0e0f13', accentText: '#5fd4c6',
       ok: '#4cc38a', warning: '#f0b429', error: '#f2766b',
+      outlinedBadges: true,
     }),
     // The selected-chip tint is 8% rather than the usual 14%: at 14% the
     // teal label on it measures 4.26:1 over the light background.
@@ -192,6 +204,7 @@ const palettes: Record<PalettePreference, PaletteThemes> = {
       bg: '#f7f8fa', raised: '#ffffff', hover: '#eceef2', border: '#dcdfe5',
       text: '#1b1d23', muted: '#555a66', accent: '#0f766e', onAccent: '#ffffff', accentText: '#0f766e',
       ok: '#18794e', warning: '#8a5a00', error: '#c5312a',
+      outlinedBadges: true,
     }, 0.08),
   },
 }

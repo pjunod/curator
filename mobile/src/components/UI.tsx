@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { PUBLIC_APP_NAME, SHORT_APP_NAME } from '../branding'
 import { useMarquee, useTopNavigation } from '../navigation-context'
+import { badgeFill } from '../statusVocabulary'
 import { useTheme, type Theme } from '../theme'
 
 export function AppScreen({ children, scroll = false, forceTopInset = false }: PropsWithChildren<{ scroll?: boolean; forceTopInset?: boolean }>) {
@@ -146,11 +147,12 @@ export function Chip({ label, selected = false, onPress }: { label: string; sele
 export function Badge({ label, tone = 'neutral' }: { label: string; tone?: 'ok' | 'warning' | 'error' | 'neutral' }) {
   const theme = useTheme()
   const color = toneColor(theme, tone)
-  // Marquee: an outlined pill with no tint, so the label sits on the card's
-  // own surface (the pair the contrast test measures).
+  // The fill follows the palette (Marquee's is outlined, with no tint, so the
+  // label sits on the surface the contrast test measures); the pill shape
+  // follows the layout.
   const marquee = useMarquee()
   return (
-    <View style={[styles.badge, { borderColor: color, backgroundColor: `${color}18` }, marquee && styles.marqueeBadge]}>
+    <View style={[styles.badge, { borderColor: color, backgroundColor: badgeFill(theme, color) }, marquee && styles.marqueeBadge]}>
       <Text numberOfLines={1} style={[styles.badgeText, { color }]}>{label}</Text>
     </View>
   )
@@ -236,6 +238,6 @@ const styles = StyleSheet.create({
   // Marquee radii (contract §3): 8 buttons, 6 small controls, 12 cards, full for pills.
   marqueeButton: { borderRadius: 8 },
   marqueeButtonCompact: { borderRadius: 6, minHeight: 44 },
-  marqueeBadge: { borderRadius: 999, paddingHorizontal: 9, backgroundColor: 'transparent' },
+  marqueeBadge: { borderRadius: 999, paddingHorizontal: 9 },
   marqueePanel: { borderRadius: 12 },
 })
