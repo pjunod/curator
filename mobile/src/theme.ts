@@ -12,13 +12,15 @@ export interface Theme {
   muted: string
   accent: string
   onAccent: string
+  /** The accent as text or an outline on a surface. Equals `accent` in every palette but Marquee. */
+  accentText: string
   accentSoft: string
   ok: string
   warning: string
   error: string
 }
 
-type ThemeColors = Omit<Theme, 'dark' | 'accentSoft'>
+type ThemeColors = Omit<Theme, 'dark' | 'accentSoft' | 'accentText'> & { accentText?: string }
 type PaletteThemes = { dark: Theme; light?: Theme }
 
 function alpha(hex: string, opacity: number): string {
@@ -29,8 +31,8 @@ function alpha(hex: string, opacity: number): string {
   return `rgba(${red}, ${green}, ${blue}, ${opacity})`
 }
 
-function makeTheme(dark: boolean, colors: ThemeColors): Theme {
-  return { dark, ...colors, accentSoft: alpha(colors.accent, dark ? 0.16 : 0.14) }
+function makeTheme(dark: boolean, colors: ThemeColors, softOpacity = dark ? 0.16 : 0.14): Theme {
+  return { dark, ...colors, accentText: colors.accentText ?? colors.accent, accentSoft: alpha(colors.accent, softOpacity) }
 }
 
 const palettes: Record<PalettePreference, PaletteThemes> = {
@@ -171,6 +173,26 @@ const palettes: Record<PalettePreference, PaletteThemes> = {
       text: '#e8e6e1', muted: '#9a9aa0', accent: '#cf7643', onAccent: '#160b06',
       ok: '#5fb582', warning: '#d9a05b', error: '#ff7a66',
     }),
+  },
+  // Marquee (docs/MARQUEE_DESIGN_CONTRACT.md §2), Curator's teal accent.
+  // Contract roles onto this app's tokens: bg → bg, surface → raised (cards
+  // and bars), raised → hover (selected and pressed rows, the selected tab
+  // pill), text-2 → muted, warn → warning, danger → error. text-3, info and
+  // video have no token here and are not used. Every text pair is measured
+  // by marquee-contrast.test.ts.
+  marquee: {
+    dark: makeTheme(true, {
+      bg: '#0e0f13', raised: '#16181d', hover: '#1f2128', border: '#2d3039',
+      text: '#eeeff2', muted: '#b0b3bc', accent: '#3fbfb0', onAccent: '#0e0f13', accentText: '#5fd4c6',
+      ok: '#4cc38a', warning: '#f0b429', error: '#f2766b',
+    }),
+    // The selected-chip tint is 8% rather than the usual 14%: at 14% the
+    // teal label on it measures 4.26:1 over the light background.
+    light: makeTheme(false, {
+      bg: '#f7f8fa', raised: '#ffffff', hover: '#eceef2', border: '#dcdfe5',
+      text: '#1b1d23', muted: '#555a66', accent: '#0f766e', onAccent: '#ffffff', accentText: '#0f766e',
+      ok: '#18794e', warning: '#8a5a00', error: '#c5312a',
+    }, 0.08),
   },
 }
 

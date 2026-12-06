@@ -7,7 +7,7 @@ import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-nati
 import { MonarrClient } from './src/api'
 import { PreferencesProvider } from './src/preferences-context'
 import { usePreferences } from './src/preferences-context'
-import { TopNavigationProvider } from './src/navigation-context'
+import { MarqueeProvider, TopNavigationProvider } from './src/navigation-context'
 import { clearConnection, loadConnection, saveConnection } from './src/storage'
 import { useTheme } from './src/theme'
 import type { Connection, ReleaseSearchScope, SystemStatus } from './src/types'
@@ -121,19 +121,23 @@ function MonarrApp() {
     content = <MoreScreen onHousehold={account.data?.accessRole==='owner'?tab=>setOverlay({name:'household',tab}):undefined} client={client} connection={connection} onCalendar={() => setOverlay({ name: 'calendar' })} onDisconnect={() => void disconnect()} />
   }
 
+  const marquee = layout === 'marquee'
   const screen = (
-    <TopNavigationProvider active={!overlay && layout === 'theater'}>
-      <View style={styles.content}>{content}</View>
-    </TopNavigationProvider>
+    <MarqueeProvider active={marquee}>
+      <TopNavigationProvider active={!overlay && layout === 'theater'}>
+        <View style={styles.content}>{content}</View>
+      </TopNavigationProvider>
+    </MarqueeProvider>
   )
-  const showPlexRail = !overlay && layout === 'plex' && width >= 720
+  // Plex and Marquee share the wide-screen path: a side rail from 720 pt.
+  const showPlexRail = !overlay && (layout === 'plex' || marquee) && width >= 720
 
   return (
     <View style={[styles.app, { backgroundColor: theme.bg }]}>
       <StatusBar style={theme.dark ? 'light' : 'dark'} />
       {showPlexRail ? (
         <View style={styles.plexShell}>
-          <NavigationBar variant="rail" selected={tab} onSelect={setTab} />
+          <NavigationBar variant={marquee ? 'marqueeRail' : 'rail'} selected={tab} onSelect={setTab} />
           {screen}
         </View>
       ) : (
@@ -141,7 +145,7 @@ function MonarrApp() {
           {!overlay && layout === 'theater' ? <NavigationBar variant="theater" selected={tab} onSelect={setTab} /> : null}
           {screen}
           {!overlay && layout !== 'theater' ? (
-            <NavigationBar variant={layout === 'plex' ? 'plex' : 'classic'} selected={tab} onSelect={setTab} />
+            <NavigationBar variant={marquee ? 'marquee' : layout === 'plex' ? 'plex' : 'classic'} selected={tab} onSelect={setTab} />
           ) : null}
         </>
       )}
@@ -149,7 +153,7 @@ function MonarrApp() {
   )
 }
 
-type NavigationVariant = 'classic' | 'plex' | 'rail' | 'theater'
+type NavigationVariant = 'classic' | 'plex' | 'rail' | 'theater' | 'marquee' | 'marqueeRail'
 
 function NavigationBar({ variant, selected, onSelect }: { variant: NavigationVariant; selected: Tab; onSelect: (tab: Tab) => void }) {
   const theme = useTheme()
@@ -160,6 +164,9 @@ function NavigationBar({ variant, selected, onSelect }: { variant: NavigationVar
     { id: 'activity', glyph: '↓', label: 'Activity' },
     { id: 'more', glyph: '•••', label: 'More' },
   ]
+  if (variant === 'marquee' || variant === 'marqueeRail') {
+    return <MarqueeNavigation rail={variant === 'marqueeRail'} tabs={tabs} selected={selected} onSelect={onSelect} />
+  }
   const buttons = tabs.map((item) => {
     const active = item.id === selected
     const rail = variant === 'rail'
@@ -205,6 +212,52 @@ function NavigationBar({ variant, selected, onSelect }: { variant: NavigationVar
   )
 }
 
+// Marquee navigation (contract §4): on phones a floating pill bar, the
+// selected tab on the raised surface in the accent text colour; from 720 pt
+// the same treatment on a side rail. Same destinations, same order.
+function MarqueeNavigation({ rail, tabs, selected, onSelect }: {
+  rail: boolean
+  tabs: { id: Tab; glyph: string; label: string }[]
+  selected: Tab
+  onSelect: (tab: Tab) => void
+}) {
+  const theme = useTheme()
+  const buttons = tabs.map((item) => {
+    const active = item.id === selected
+    const color = active ? theme.accentText : theme.muted
+    return (
+      <Pressable
+        key={item.id}
+        accessibilityRole="tab"
+        accessibilityLabel={item.label}
+        accessibilityState={{ selected: active }}
+        onPress={() => onSelect(item.id)}
+        style={[rail ? styles.railTab : styles.marqueeTab, active ? { backgroundColor: theme.hover } : undefined]}
+      >
+        <Text style={[rail ? styles.railGlyph : styles.tabGlyph, { color }]}>{item.glyph}</Text>
+        <Text style={[rail ? styles.railLabel : styles.marqueeLabel, { color }]}>{item.label}</Text>
+      </Pressable>
+    )
+  })
+  if (rail) {
+    return (
+      <SafeAreaView edges={['top', 'bottom', 'left']} style={[styles.railSafe, { backgroundColor: theme.raised, borderRightColor: theme.border }]}>
+        <View accessibilityRole="tablist" style={styles.railTabs}>{buttons}</View>
+      </SafeAreaView>
+    )
+  }
+  return (
+    <SafeAreaView edges={['bottom', 'left', 'right']} style={{ backgroundColor: theme.bg }}>
+      <View
+        accessibilityRole="tablist"
+        style={[styles.marqueeBar, { backgroundColor: theme.raised, borderColor: theme.border, shadowOpacity: theme.dark ? 0.45 : 0.12 }]}
+      >
+        {buttons}
+      </View>
+    </SafeAreaView>
+  )
+}
+
 const styles = StyleSheet.create({
   app: { flex: 1 },
   boot: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -228,6 +281,13 @@ const styles = StyleSheet.create({
   theaterTab: { flex: 1, minHeight: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   theaterTabActive: { minHeight: 38 },
   theaterLabel: { fontSize: 11, fontWeight: '800' },
+  marqueeBar: {
+    flexDirection: 'row', gap: 4, padding: 5, marginHorizontal: 12, marginTop: 6, marginBottom: 8,
+    borderRadius: 999, borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowRadius: 12, elevation: 6,
+  },
+  marqueeTab: { flex: 1, minHeight: 50, borderRadius: 999, alignItems: 'center', justifyContent: 'center', gap: 1, paddingVertical: 4 },
+  marqueeLabel: { fontSize: 11, fontWeight: '600' },
 })
 
 function ButtonForSession({onPress}:{onPress:()=>void}){return <Pressable accessibilityRole="button" onPress={onPress} style={{padding:20}}><Text>Return to sign-in</Text></Pressable>}

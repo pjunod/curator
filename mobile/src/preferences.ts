@@ -2,7 +2,7 @@ export type ThemePreference = 'auto' | 'light' | 'dark'
 import { isPresence, type LibraryPresence } from './offload'
 
 export type ItemSize = 'small' | 'medium' | 'large'
-export type LayoutPreference = 'classic' | 'plex' | 'theater'
+export type LayoutPreference = 'classic' | 'plex' | 'theater' | 'marquee'
 export type PalettePreference =
   | 'classic'
   | 'terminal'
@@ -18,11 +18,13 @@ export type PalettePreference =
   | 'redline'
   | 'panovic'
   | 'copper'
+  | 'marquee'
 
 export const LAYOUT_OPTIONS: ReadonlyArray<{ id: LayoutPreference; name: string }> = [
   { id: 'classic', name: 'Classic' },
   { id: 'plex', name: 'Plex' },
   { id: 'theater', name: 'Theater' },
+  { id: 'marquee', name: 'Marquee' },
 ]
 
 export const PALETTE_OPTIONS: ReadonlyArray<{ id: PalettePreference; name: string; darkOnly?: boolean }> = [
@@ -40,6 +42,7 @@ export const PALETTE_OPTIONS: ReadonlyArray<{ id: PalettePreference; name: strin
   { id: 'redline', name: 'Redline', darkOnly: true },
   { id: 'panovic', name: 'Burnt Pumpkin', darkOnly: true },
   { id: 'copper', name: 'Copper', darkOnly: true },
+  { id: 'marquee', name: 'Marquee' },
 ]
 
 export interface AppPreferences {
