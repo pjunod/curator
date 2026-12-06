@@ -569,6 +569,31 @@
     padding-left: 16px;
     padding-right: 16px;
   }
+
+  /* Wide tables scroll sideways inside their card instead of crushing their
+     columns or pushing the page sideways (styles.css does this under 768). */
+  :where(:root[data-layout='marquee']) .panel {
+    overflow-x: auto;
+  }
+
+  :where(:root[data-layout='marquee']) .panel table {
+    min-width: 560px;
+  }
+
+  /* Touch targets: 44px (design reference §2), above the app's 40px phone
+     floor. The plain-button rule keeps the app's low specificity, so a
+     control with its own size rule keeps it; the rest lift Marquee's own
+     36px controls and the segmented pickers the app's phone rule exempts. */
+  :where(:root[data-layout='marquee']) button {
+    min-height: 44px;
+  }
+
+  :root[data-layout='marquee'] :is(.btn-accent, .btn-danger, .theme-picker button, .item-status .btn-link),
+  :root[data-layout='marquee'] :is(input:not([type]), input[type='search'], input[type='text'], input[type='password'], select),
+  :root[data-layout='marquee'] .global-search input,
+  :root[data-layout='marquee'] .display-settings > summary {
+    min-height: 44px;
+  }
 }
 
 /* ============================================================

@@ -59,8 +59,9 @@ fail closed for Cinema-derived requests; local sign-in stays independent.
   the default. **Plex** strengthens the pinned media rail and opens a wider
   working canvas. **Theater** moves navigation into a broad top deck.
   **Marquee** is the suite's trial design: a sidebar at 1200 px and wider, an
-  icon rail from 840 to 1199 px, and the bottom bar below 840 px, with the
-  destinations in their usual order. All of them adapt to phones and tablets.
+  icon rail from 840 to 1199 px, and a bottom bar below 840 px (every
+  destination from 768 to 839 px, the phone bar with **More** below 768 px),
+  with the destinations in their usual order. All of them adapt to phones and tablets.
 - **Color scheme** selects Classic, Terminal, noirr, Amber, Giallo, Silver,
   Void, VHS, Paper, Tide, or Marquee (neutral with a teal accent, light and
   dark). Status colors retain their meaning in every scheme. Void and VHS are
