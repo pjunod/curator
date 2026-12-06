@@ -47,6 +47,9 @@ when one is missing or a relative link in any document does not resolve. Start w
 ## Delivery and status ledgers
 
 - [UI_CONSOLIDATION_STATUS.md](UI_CONSOLIDATION_STATUS.md) — implementation, review, validation and delivery of the approved queue/Settings consolidation.
+- [MARQUEE_STATUS.md](MARQUEE_STATUS.md) — plan, file ownership, progress and decisions for the selectable Marquee layout and palette.
+- [MARQUEE_DESIGN_CONTRACT.md](MARQUEE_DESIGN_CONTRACT.md) — the Marquee design itself: identifiers, exact colours, navigation, components and screens; shared with Cinema and Runner.
+- [UI_DESIGN_REFERENCE.md](UI_DESIGN_REFERENCE.md) — the standing UI rules and pre-merge checklist every screen in the suite is held to.
 
 Each records what was built, reviewed and verified for one piece of work.
 
