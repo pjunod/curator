@@ -4,6 +4,8 @@ vi.mock('react-native', () => ({ useColorScheme: () => null }))
 vi.mock('./preferences-context', () => ({ usePreferences: () => ({}) }))
 
 const { paletteTheme } = await import('./theme')
+const { badgeFill } = await import('./statusVocabulary')
+const { PALETTE_OPTIONS } = await import('./preferences')
 
 // WCAG 2.2 contrast for every Marquee text-on-surface pair the app draws
 // (docs/MARQUEE_DESIGN_CONTRACT.md §2). Body text needs 4.5:1; no Marquee
@@ -12,10 +14,12 @@ const { paletteTheme } = await import('./theme')
 type Rgb = [number, number, number]
 
 function parse(color: string): { rgb: Rgb; alpha: number } {
-  const hex = /^#([0-9a-f]{6})$/i.exec(color)
+  if (color === 'transparent') return { rgb: [0, 0, 0], alpha: 0 }
+  const hex = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color)
   if (hex) {
     const n = hex[1] ?? ''
-    return { rgb: [0, 2, 4].map((i) => Number.parseInt(n.slice(i, i + 2), 16)) as Rgb, alpha: 1 }
+    const a = hex[2] === undefined ? 1 : Number.parseInt(hex[2], 16) / 255
+    return { rgb: [0, 2, 4].map((i) => Number.parseInt(n.slice(i, i + 2), 16)) as Rgb, alpha: a }
   }
   const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(color)
   if (!rgba) throw new Error(`unparsed colour ${color}`)
@@ -71,6 +75,15 @@ describe.each(['dark', 'light'] as const)('Marquee %s contrast', (mode) => {
   pairs.push(['accent on accentSoft over bg', rgb(t.accent), over(t.accentSoft, t.bg)])
   pairs.push(['accent on accentSoft over raised', rgb(t.accent), over(t.accentSoft, t.raised)])
 
+  // Badge (components/UI.tsx): the status label on whatever fill the palette
+  // gives it, on a card and on the bare screen. Any layout can wear this
+  // palette, so the fill is the palette's, not the layout's.
+  for (const [tone, color] of Object.entries({ ok: t.ok, warning: t.warning, error: t.error, neutral: t.muted })) {
+    for (const [bg, surface] of Object.entries({ bg: t.bg, raised: t.raised })) {
+      pairs.push([`${tone} badge on its fill over ${bg}`, rgb(color), over(badgeFill(t, color), surface)])
+    }
+  }
+
   it.each(pairs)('%s passes 4.5:1', (_name, fg, bg) => {
     expect(contrast(fg, bg)).toBeGreaterThanOrEqual(BODY)
   })
@@ -84,11 +97,14 @@ describe.each(['dark', 'light'] as const)('Marquee %s contrast', (mode) => {
 })
 
 describe('accentText elsewhere', () => {
-  it('equals the accent in every existing palette', () => {
-    for (const palette of ['classic', 'noirr', 'tide', 'copper'] as const) {
+  it('equals the accent, and badges keep their tint, in every existing palette', () => {
+    const existing = PALETTE_OPTIONS.map((option) => option.id).filter((id) => id !== 'marquee')
+    expect(existing.length).toBe(PALETTE_OPTIONS.length - 1)
+    for (const palette of existing) {
       for (const mode of ['dark', 'light'] as const) {
         const t = paletteTheme(palette, mode)
         expect(t.accentText).toBe(t.accent)
+        expect(badgeFill(t, t.ok)).toBe(`${t.ok}18`)
       }
     }
   })

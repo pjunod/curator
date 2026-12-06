@@ -1,3 +1,4 @@
+import type { Theme } from './theme'
 import type { QueueItem, StatusState } from './types'
 
 // The suite's one status vocabulary (docs/UI_DESIGN_REFERENCE.md §5): each
@@ -52,4 +53,14 @@ export function statusText(kind: StatusKind, detail?: string): string {
   const label = STATUS_VOCABULARY[kind].label
   const extra = detail?.trim()
   return extra && extra.toLowerCase() !== label.toLowerCase() ? `${label} · ${extra}` : label
+}
+
+/**
+ * The fill behind a Badge in a status colour: the palette's 9% wash of it
+ * (`18` hex alpha), or none where the palette outlines its badges. Marquee
+ * outlines them because its light status colours, chosen for text on the bare
+ * surface, fall under 4.5:1 on their own wash.
+ */
+export function badgeFill(theme: Theme, color: string): string {
+  return theme.outlinedBadges ? 'transparent' : `${color}18`
 }

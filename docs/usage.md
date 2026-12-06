@@ -135,7 +135,10 @@ and a color scheme; choose either or both, and choose anything else to switch
 back. The Marquee layout keeps every destination in its usual order and
 changes only the container: a sidebar with icons on wide windows, an icon
 rail with short labels from 840 to 1199 px (search and Display sit in a strip
-above the page), and the bottom bar with **More** below 840 px. On an item
+above the page), a bottom bar carrying every destination from 768 to 839 px
+(search and Display stay in the strip), and the phone bar with **More** below
+768 px. Under 840 px its buttons and fields are at least 44 px tall and wide
+tables scroll inside their card. On an item
 page it shows the pipeline as a stepper card above a card for the current
 step, with earlier attempts as a table. The Marquee color scheme is neutral
 grey-blue with a teal accent, in light and dark.

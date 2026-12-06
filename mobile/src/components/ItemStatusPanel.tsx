@@ -239,14 +239,16 @@ function Stepper({ stages }: { stages: StatusStage[] }) {
       {stages.map((st, index) => {
         const kind = stageStatusKind(st.state)
         const outline = st.state === 'todo' ? theme.border : st.state === 'done' || st.state === 'active' ? theme.accentText : statusColor(theme, STATUS_VOCABULARY[kind].role)
-        const marker = st.state === 'active'
-          ? { backgroundColor: theme.accent, borderColor: theme.accentSoft, borderWidth: 4 }
-          : { borderColor: outline }
+        // The current step (contract §5) is an accent fill inside a ring, with
+        // the card's surface showing between them so the ring reads apart from
+        // the fill rather than merging into one disc.
+        const marker = { borderColor: outline }
         const when = st.at ? fmtWhen(st.at) : st.state === 'active' ? 'now' : ''
         return (
           <View key={st.key} style={styles.step} accessible accessibilityLabel={`${STAGE_NAMES[st.key]}, ${STATUS_VOCABULARY[kind].label}${when ? `, ${when}` : ''}${st.detail ? `. ${st.detail}` : ''}`}>
             <View style={styles.stepRail}>
               <View style={[styles.stepMarker, marker]}>
+                {st.state === 'active' ? <View style={[styles.stepFill, { backgroundColor: theme.accent }]} /> : null}
                 {st.state === 'todo' || st.state === 'active' ? null : <Text allowFontScaling={false} style={[styles.stepGlyph, { color: outline }]}>{STATE_ICON[st.state]}</Text>}
               </View>
               {index < stages.length - 1 ? <View style={[styles.stepLine, { backgroundColor: theme.border }]} /> : null}
@@ -426,6 +428,7 @@ const styles = StyleSheet.create({
   step: { flexDirection: 'row', gap: 10 },
   stepRail: { width: 24, alignItems: 'center' },
   stepMarker: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  stepFill: { width: 12, height: 12, borderRadius: 6 },
   stepGlyph: { fontSize: 12, fontWeight: '700', lineHeight: 14 },
   stepLine: { width: 2, flex: 1, minHeight: 8, marginVertical: 2 },
   stepBody: { flex: 1, paddingBottom: 10, paddingTop: 2 },

@@ -54,7 +54,55 @@ const pairs: Pair[] = [
   { text: 'on-accent', on: 'accent' },
 ]
 
+// Translucent washes: `color-mix(in srgb, var(--x) N%, transparent)` laid
+// over a surface, composited the way the browser paints it.
+function wash(vars: Record<string, string>, name: string, over: string): string {
+  const m = /^color-mix\(in srgb, var\(--([a-z0-9-]+)\) (\d+)%, transparent\)$/.exec(vars[name] ?? '')
+  if (!m) throw new Error(`--${name} is not a status wash: ${vars[name]}`)
+  const [fg, bg, a] = [resolve(vars, m[1]), resolve(vars, over), Number(m[2]) / 100]
+  return '#' + [1, 3, 5].map((i) => {
+    const c = Math.round(parseInt(fg.slice(i, i + 2), 16) * a + parseInt(bg.slice(i, i + 2), 16) * (1 - a))
+    return c.toString(16).padStart(2, '0')
+  }).join('')
+}
+
+// Calendar entries: text and its muted detail line on the state washes, in
+// every cell surface the calendar draws.
+const washPairs = ['ok-soft', 'error-soft'].flatMap((soft) =>
+  ['bg', 'bg-raised', 'bg-hover'].flatMap((over) => ['text', 'text-muted'].map((text) => ({ text, soft, over }))),
+)
+
+// docs/MARQUEE_DESIGN_CONTRACT.md §2, Curator's row; the palette ships these
+// exactly unless a measured failure changes them (and the contract with them).
+const contract = {
+  dark: {
+    bg: '#0E0F13', 'bg-raised': '#16181D', 'bg-hover': '#1F2128', border: '#2D3039',
+    text: '#EEEFF2', 'text-muted': '#B0B3BC', 'text-3': '#8A8E99',
+    accent: '#3FBFB0', 'on-accent': '#0E0F13', 'accent-text': '#5FD4C6',
+    ok: '#4CC38A', warning: '#F0B429', error: '#F2766B', info: '#6CA8F0',
+  },
+  light: {
+    bg: '#F7F8FA', 'bg-raised': '#FFFFFF', 'bg-hover': '#ECEEF2', border: '#DCDFE5',
+    text: '#1B1D23', 'text-muted': '#555A66', 'text-3': '#656A79',
+    accent: '#0F766E', 'on-accent': '#FFFFFF', 'accent-text': '#0F766E',
+    ok: '#18794E', warning: '#8A5A00', error: '#C5312A', info: '#1D5FBF',
+  },
+}
+
 describe('Marquee contrast (WCAG 2.2)', () => {
+  for (const [mode, vars] of [['dark', dark], ['light', light]] as const) {
+    it(`${mode}: ships the contract's exact §2 values`, () => {
+      for (const [name, value] of Object.entries(contract[mode])) {
+        expect(resolve(vars, name).toUpperCase(), `--${name}`).toBe(value)
+      }
+    })
+    for (const { text, soft, over } of washPairs) {
+      it(`${mode}: --${text} on --${soft} over --${over} is at least 4.5:1`, () => {
+        expect(contrast(resolve(vars, text), wash(vars, soft, over))).toBeGreaterThanOrEqual(4.5)
+      })
+    }
+  }
+
   for (const [mode, vars] of [['dark', dark], ['light', light]] as const) {
     for (const pair of pairs) {
       const floor = pair.large ? 3 : 4.5
