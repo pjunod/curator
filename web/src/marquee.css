@@ -19,8 +19,9 @@
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
+/* Info is its own status colour (contract §2), not the accent. */
 :root[data-palette='marquee'] .pill-info {
-  color: var(--accent-text);
+  color: var(--info);
 }
 
 :root[data-palette='marquee'] .wordmark span {

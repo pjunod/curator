@@ -167,6 +167,10 @@
   --accent: #3FBFB0; --on-accent: #0E0F13; --accent-text: #5FD4C6;
   --ok: #4CC38A; --warning: #F0B429; --error: #F2766B; --info: #6CA8F0; --radius: 12px;
   --accent-soft: var(--bg-hover);
+  /* Calendar state washes from Marquee's own status colours, in both modes
+     (the light block does not repeat them; var() resolves per mode). */
+  --ok-soft: color-mix(in srgb, var(--ok) 16%, transparent);
+  --error-soft: color-mix(in srgb, var(--error) 16%, transparent);
 }
 :root[data-palette='marquee'][data-mode='light'] {
   --bg: #F7F8FA; --bg-raised: #FFFFFF; --bg-hover: #ECEEF2; --border: #DCDFE5;
