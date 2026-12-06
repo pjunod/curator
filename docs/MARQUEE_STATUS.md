@@ -67,8 +67,30 @@ Per the repository rules these run once, after the adversarial review.
 - [x] Task M — mobile: registries, tokens, floating tab pill, tablet rail, status badges on Activity, stepper on item status. Typecheck and 213 tests pass. Not run on a device or simulator.
 - [x] Integration, `VERSION` 0.56.0, static renderings under `docs/renderings/marquee/`.
 - [x] Adversarial review (Fable 5.2, verified against `3a18f57`): one must-fix, five should-fix; listed under Review findings.
-- [ ] Review corrections (branch `claude/marquee-fixes`).
+- [x] Review corrections: all six findings and five nits fixed and merged into `claude/marquee`.
 - [ ] Final gates, merge, cleanup.
+
+## Review corrections
+
+- The Marquee web shell no longer swaps React shells at 768–839 px. Like
+  Theater it restyles the one shell in CSS, with a bottom bar carrying every
+  destination, so switching layouts keeps the page mounted at every width:
+  typed input, scroll, focus and the open Display picker survive.
+  `web/src/router.tsx` and `web/src/useIsMobile.ts` are back to `main` byte
+  for byte.
+- Under 840 px Marquee controls are at least 44 px and wide tables scroll
+  inside their card; the icon rail fits the viewport at every scroll
+  position.
+- Info pills use the contract's `info` colour; the Marquee palette sets its
+  own calendar washes; mobile's outlined badge follows the Marquee palette
+  under any layout; the mobile stepper's current step is a fill inside a
+  visible ring.
+- Verified: web 303 and mobile 229 unit tests pass; the new
+  `test/e2e/tests/marquee-shell.spec.ts` fails on `3a18f57` (3 of 5) and
+  passes on the fix (5 of 5); Classic, Plex and Theater are byte-identical to
+  `3a18f57` on Library, an item page and Settings at 1440, 1000, 800 and
+  390 px. Not proven to fail without its fix: the 768–839 table rules (the
+  fixture's tables fit at 800 px).
 
 ## Decisions
 
@@ -80,8 +102,9 @@ Per the repository rules these run once, after the adversarial review.
 - 2026-12-06 — The destination list keeps its current order in the Marquee
   sidebar; Activity and Settings are not moved to the bottom, because the
   contract forbids changing the list.
-- 2026-12-06 — Marquee's bottom bar starts at 840 px (`usePhoneShell`); every
-  other layout keeps 768 px.
+- 2026-12-06 — From 768 to 839 px the Marquee bottom bar shows all eleven
+  destinations in order; below 768 px it is the app's four tabs and More.
+  Chosen so the shell never remounts. Worth the owner's look.
 - 2026-12-06 — Status pills under Marquee are outlined with no colour wash:
   the app's 18% wash put status text under 4.5:1 in light mode (ok on surface
   measured 4.20:1). On mobile the selected-chip tint drops from 14% to 8% in
@@ -134,3 +157,5 @@ missing `--ok-soft` and `--error-soft`; no exact-value assertion on web.
 | 2026-12-06 | W | Opus 5.5 · same session | `6388f59` · `83d9c6e` · `181262c`; typecheck clean, 271 web tests pass, browser-rendered |
 | 2026-12-06 | M | Opus 5.5 · same session | `00ae9d3` · `b180a43` · `379627f`; typecheck clean, 213 mobile tests pass, no device run |
 | 2026-12-06 | Integration | Fable 5.2 · same session | Both tasks merged into `claude/marquee`; `VERSION` 0.56.0 |
+| 2026-12-06 | Review | Fable 5.2 · same session | Adversarial review against `3a18f57`: 1 must-fix, 5 should-fix, 5 nits |
+| 2026-12-06 | Fixes | Opus 5.5 · same session | `b65c987` · `33d1d37` · `2bb045d` · `1fd2db3` · `a8dc717` · `42e2757`; merged into `claude/marquee` |
