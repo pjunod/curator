@@ -152,7 +152,7 @@ Superseded plans and proposals, kept as history. Each starts with a one-line poi
 
 ## Renderings
 
-- [renderings/](renderings/) — HTML and PNG captures the proposals and previews were reviewed against (`download-lifecycle/`, `media-preview/`).
+- [renderings/](renderings/) — HTML and PNG captures the proposals and previews were reviewed against (`download-lifecycle/`, `media-preview/`). `marquee/` holds the Curator item page of the [Marquee design contract](MARQUEE_DESIGN_CONTRACT.md) in dark and light; the names in the contract's §6 table are these files.
 
 - [Household discovery plan](HOUSEHOLD_DISCOVERY_PLAN.md) — approved daily-use journeys and renderings.
 - [Household discovery status](HOUSEHOLD_DISCOVERY_STATUS.md) — review findings, milestones and delivery evidence.
