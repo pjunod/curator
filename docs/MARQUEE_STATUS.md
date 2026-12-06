@@ -63,9 +63,9 @@ Per the repository rules these run once, after the adversarial review.
 ## Progress
 
 - [x] Design reference and contract committed.
-- [ ] Task W — web.
-- [ ] Task M — mobile.
-- [ ] Integration, `VERSION` bump, static renderings under `docs/renderings/marquee/`.
+- [x] Task W — web: registries, shell at three widths, item page, tables and settings in the Marquee language, 8 display tests and 70 contrast cases. Rendered in Chrome at 1440, 1000 and 390 px, dark and light.
+- [x] Task M — mobile: registries, tokens, floating tab pill, tablet rail, status badges on Activity, stepper on item status. Typecheck and 213 tests pass. Not run on a device or simulator.
+- [x] Integration, `VERSION` 0.56.0, static renderings under `docs/renderings/marquee/`.
 - [ ] Adversarial review and corrections.
 - [ ] Final gates, merge, cleanup.
 
@@ -76,9 +76,34 @@ Per the repository rules these run once, after the adversarial review.
   repositories. Rename is one constant per client if he prefers another.
 - 2026-12-06 — Marquee's accents differ from the brand crimson on purpose
   (contract §2). The existing `noirr` palette is untouched.
+- 2026-12-06 — The destination list keeps its current order in the Marquee
+  sidebar; Activity and Settings are not moved to the bottom, because the
+  contract forbids changing the list.
+- 2026-12-06 — Marquee's bottom bar starts at 840 px (`usePhoneShell`); every
+  other layout keeps 768 px.
+- 2026-12-06 — Status pills under Marquee are outlined with no colour wash:
+  the app's 18% wash put status text under 4.5:1 in light mode (ok on surface
+  measured 4.20:1). On mobile the selected-chip tint drops from 14% to 8% in
+  Marquee light for the same reason (4.26:1 before, 4.63:1 after). No contract
+  colour changed.
+- 2026-12-06 — Mobile maps the server's `waiting` item state to Stalled; the
+  six-word vocabulary has no word for "blocked on something outside Curator".
+
+## What differs from the rendering
+
+- The current-step card and the match card are stacked, not side by side:
+  the stepper lives inside the status panel and placing them side by side
+  needs markup the plan's non-goals rule out.
+- There is no history table, because the item page has no history data. The
+  earlier attempts are drawn as that table.
+- Built from the contract with no rendering: the web shell at all three
+  widths, library, System and Settings; every mobile screen.
 
 ## Execution log
 
 | Date | Task | Model · session | What happened |
 |---|---|---|---|
 | 2026-12-06 | Plan | Fable 5.2 · `session_01BCWLA32TDVMe4wRbGphidM` | Reference, contract and this plan written; tasks W and M dispatched |
+| 2026-12-06 | W | Opus 5.5 · same session | `6388f59` · `83d9c6e` · `181262c`; typecheck clean, 271 web tests pass, browser-rendered |
+| 2026-12-06 | M | Opus 5.5 · same session | `00ae9d3` · `b180a43` · `379627f`; typecheck clean, 213 mobile tests pass, no device run |
+| 2026-12-06 | Integration | Fable 5.2 · same session | Both tasks merged into `claude/marquee`; `VERSION` 0.56.0 |
