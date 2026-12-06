@@ -1,9 +1,10 @@
 # Marquee in Curator — plan, progress and decisions
 
-**Status:** building · **Executes:** [MARQUEE_DESIGN_CONTRACT.md](MARQUEE_DESIGN_CONTRACT.md)
-· **Written:** 2026-12-06 · **Baseline:** `e11e2a1` · **Branch:**
-`claude/marquee` · **Owner:** Claude (Fable 5.2 coordinating; Opus 5.5
-sub-sessions building)
+**Status:** merged to `main` on 2026-12-06 as `13a93d2`
+([PR #227](https://github.com/pjunod/curator/pull/227)); deployment is the
+owner's · **Executes:** [MARQUEE_DESIGN_CONTRACT.md](MARQUEE_DESIGN_CONTRACT.md)
+· **Written:** 2026-12-06 · **Baseline:** `e11e2a1` · **Owner:** Claude (Fable
+5.2 coordinating; Opus 5.5 sub-sessions building)
 
 Companion to the [UI design reference](UI_DESIGN_REFERENCE.md) (the rules)
 and the [design contract](MARQUEE_DESIGN_CONTRACT.md) (the design) — this is
@@ -68,7 +69,8 @@ Per the repository rules these run once, after the adversarial review.
 - [x] Integration, `VERSION` 0.56.0, static renderings under `docs/renderings/marquee/`.
 - [x] Adversarial review (Fable 5.2, verified against `3a18f57`): one must-fix, five should-fix; listed under Review findings.
 - [x] Review corrections: all six findings and five nits fixed and merged into `claude/marquee`.
-- [ ] Final gates, merge, cleanup.
+- [x] Final gates: all 19 required checks passed on `8af84fc`, including the end-to-end job that runs the new `marquee-shell.spec.ts`. Merged as `13a93d2`; task branches and worktrees removed.
+- [ ] Tried by the owner. Not yet run on a phone or tablet by anyone.
 
 ## Review corrections
 
@@ -158,4 +160,5 @@ missing `--ok-soft` and `--error-soft`; no exact-value assertion on web.
 | 2026-12-06 | M | Opus 5.5 · same session | `00ae9d3` · `b180a43` · `379627f`; typecheck clean, 213 mobile tests pass, no device run |
 | 2026-12-06 | Integration | Fable 5.2 · same session | Both tasks merged into `claude/marquee`; `VERSION` 0.56.0 |
 | 2026-12-06 | Review | Fable 5.2 · same session | Adversarial review against `3a18f57`: 1 must-fix, 5 should-fix, 5 nits |
+| 2026-12-06 | Merge | Fable 5.2 · same session | Required checks green on `8af84fc`; merged as `13a93d2` |
 | 2026-12-06 | Fixes | Opus 5.5 · same session | `b65c987` · `33d1d37` · `2bb045d` · `1fd2db3` · `a8dc717` · `42e2757`; merged into `claude/marquee` |
