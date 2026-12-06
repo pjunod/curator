@@ -154,6 +154,26 @@
   --cockpit-glass: var(--bg-raised); --cockpit-strong: var(--bg); --cockpit-glow: rgba(207,118,67,.28);
   --cockpit-shadow: 0 4px 14px rgba(0,0,0,.8);
 }
+/* Marquee: the suite's shared neutrals with Curator's teal accent, exact
+   values from docs/MARQUEE_DESIGN_CONTRACT.md §2 and measured by
+   marqueeContrast.test.ts. Role mapping: bg → --bg, surface → --bg-raised,
+   raised → --bg-hover, text-2 → --text-muted. The accent wash takes the
+   raised role, so accent text on it keeps 4.5:1. --accent-text,
+   --text-3 and --info are roles the app had no variable for; only the
+   Marquee rules read them. */
+:root[data-palette='marquee'] {
+  --bg: #0E0F13; --bg-raised: #16181D; --bg-hover: #1F2128; --border: #2D3039;
+  --text: #EEEFF2; --text-muted: #B0B3BC; --text-3: #8A8E99;
+  --accent: #3FBFB0; --on-accent: #0E0F13; --accent-text: #5FD4C6;
+  --ok: #4CC38A; --warning: #F0B429; --error: #F2766B; --info: #6CA8F0; --radius: 12px;
+  --accent-soft: var(--bg-hover);
+}
+:root[data-palette='marquee'][data-mode='light'] {
+  --bg: #F7F8FA; --bg-raised: #FFFFFF; --bg-hover: #ECEEF2; --border: #DCDFE5;
+  --text: #1B1D23; --text-muted: #555A66; --text-3: #656A79;
+  --accent: #0F766E; --on-accent: #FFFFFF; --accent-text: #0F766E;
+  --ok: #18794E; --warning: #8A5A00; --error: #C5312A; --info: #1D5FBF;
+}
 
 :root {
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
