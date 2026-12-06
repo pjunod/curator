@@ -130,6 +130,16 @@ Terminal, noirr, Amber, Giallo, Silver, Void, VHS, Paper, and Tide, each with
 light and dark appearances where the design supports both. Void and VHS stay
 dark by design.
 
+**Marquee** is a trial of the suite's shared design, offered as both a layout
+and a color scheme; choose either or both, and choose anything else to switch
+back. The Marquee layout keeps every destination in its usual order and
+changes only the container: a sidebar with icons on wide windows, an icon
+rail with short labels from 840 to 1199 px (search and Display sit in a strip
+above the page), and the bottom bar with **More** below 840 px. On an item
+page it shows the pipeline as a stepper card above a card for the current
+step, with earlier attempts as a table. The Marquee color scheme is neutral
+grey-blue with a teal accent, in light and dark.
+
 The choice is remembered per browser. Switching layouts restyles the current
 page in place, so open forms, fetched data, and the current route remain where
 they were.
