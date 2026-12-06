@@ -14,7 +14,7 @@ import {
 } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { GlobalSearch } from './globalsearch'
-import { usePhoneShell } from './useIsMobile'
+import { useIsMobile } from './useIsMobile'
 import { useViewportChromeScrollPadding } from './viewportChrome'
 import { Dashboard } from './pages/Dashboard'
 import { SystemPage } from './pages/System'
@@ -188,7 +188,7 @@ function OwnerLayout() {
   const status = useQuery({ queryKey: ['status'], queryFn: getStatus, refetchInterval: 30_000 })
   const health = useQuery({ queryKey: ['health'], queryFn: getHealth, refetchInterval: 30_000 })
   const overall = health.data?.overall ?? 'ok'
-  const isMobile = usePhoneShell()
+  const isMobile = useIsMobile()
   useViewportChromeScrollPadding(isMobile ? 'phone' : 'desktop')
 
   if (isMobile) {

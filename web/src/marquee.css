@@ -284,16 +284,17 @@
   padding: 32px 32px 64px;
 }
 
-/* ---- icon rail, 840–1199 ----
-   The sidebar's parts take grid cells of the shell: brand and the rail on the
-   left, search and display tools in a strip above the page. */
-@media (min-width: 840px) and (max-width: 1199px) {
+/* ---- top strip, 768–1199 ----
+   Under 1200 the sidebar's parts take grid cells of the shell: the brand at
+   the left of a strip above the page, search and display tools beside it.
+   The destinations become the icon rail (840–1199) or the bottom bar
+   (768–839). Every width keeps the same shell markup, so switching layouts
+   restyles the page in place and nothing in it remounts; below 768 the app's
+   own phone shell takes over, as it does for every layout. */
+@media (min-width: 768px) and (max-width: 1199px) {
   :root[data-layout='marquee'] .app {
-    grid-template-columns: 88px minmax(0, 1fr) auto;
+    --mq-strip: 64px;
     grid-template-rows: auto 1fr;
-    grid-template-areas:
-      'brand search tools'
-      'rail main main';
   }
 
   :root[data-layout='marquee'] .sidebar {
@@ -305,7 +306,7 @@
     justify-content: center;
     align-items: center;
     padding: 0;
-    min-height: 64px;
+    min-height: var(--mq-strip);
     font-size: 0;
     background: var(--bg-raised);
     border-right: 1px solid var(--border);
@@ -315,38 +316,6 @@
   :root[data-layout='marquee'] .wordmark::before {
     width: 14px;
     height: 14px;
-    margin: 0;
-  }
-
-  :root[data-layout='marquee'] .sidebar nav {
-    grid-area: rail;
-    position: sticky;
-    top: 0;
-    align-self: start;
-    height: 100vh;
-    overflow-y: auto;
-    padding: 12px 8px;
-    gap: 4px;
-    background: var(--bg-raised);
-    border-right: 1px solid var(--border);
-  }
-
-  :root[data-layout='marquee'] .sidebar nav a {
-    position: relative;
-    flex-direction: column;
-    justify-content: center;
-    gap: 4px;
-    min-height: 56px;
-    padding: 6px 2px;
-    font-size: 11px;
-    font-weight: 600;
-    text-align: center;
-  }
-
-  :root[data-layout='marquee'] .sidebar nav a .dot {
-    position: absolute;
-    top: 8px;
-    right: 18px;
     margin: 0;
   }
 
@@ -400,15 +369,135 @@
   }
 
   :root[data-layout='marquee'] .sidebar > .sidebar-foot {
-    min-height: 64px;
+    min-height: var(--mq-strip);
   }
 
   :root[data-layout='marquee'] .sidebar > :is(.global-search, .sidebar-foot) {
     border-bottom: 1px solid var(--border);
   }
+
+  :root[data-layout='marquee'] .sidebar nav a {
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+  }
 }
 
-/* ---- bottom bar, < 840 (the phone shell; usePhoneShell renders it) ---- */
+/* ---- icon rail, 840–1199 ----
+   The rail runs the full height of the left column, under the brand cell,
+   and sticks at the top of the viewport, so it is exactly one viewport tall
+   at every scroll position and its last items never sit below the fold. */
+@media (min-width: 840px) and (max-width: 1199px) {
+  :root[data-layout='marquee'] .app {
+    grid-template-columns: 88px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand search tools'
+      '. main main';
+  }
+
+  :root[data-layout='marquee'] .wordmark {
+    position: relative;
+    z-index: 1;
+  }
+
+  :root[data-layout='marquee'] .sidebar nav {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    position: sticky;
+    top: 0;
+    align-self: start;
+    box-sizing: border-box;
+    height: 100vh;
+    overflow-y: auto;
+    padding: calc(var(--mq-strip) + 12px) 8px 12px;
+    gap: 4px;
+    background: var(--bg-raised);
+    border-right: 1px solid var(--border);
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a {
+    min-height: 56px;
+    padding: 6px 2px;
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a .dot {
+    position: absolute;
+    top: 8px;
+    right: 18px;
+    margin: 0;
+  }
+}
+
+/* ---- bottom bar, < 840 ----
+   768–839: the shell's own destinations, every one in its order, fixed to the
+   bottom edge. viewportChrome.ts counts the bar, so focus and revealed
+   results land clear of it. Below 768 the app's phone shell (tabs and More)
+   carries the same look. */
+@media (min-width: 768px) and (max-width: 839px) {
+  :root[data-layout='marquee'] .app {
+    grid-template-columns: var(--mq-strip) minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand search tools'
+      'main main main';
+  }
+
+  :root[data-layout='marquee'] .global-search {
+    padding-left: 16px;
+  }
+
+  :root[data-layout='marquee'] .global-search .search-results {
+    left: 16px;
+    width: min(420px, 100% - 16px);
+  }
+
+  :root[data-layout='marquee'] .sidebar-foot {
+    padding-right: 16px;
+  }
+
+  :root[data-layout='marquee'] .sidebar nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    flex-direction: row;
+    gap: 2px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: var(--bg-raised);
+    border-top: 1px solid var(--border);
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 52px;
+    padding: 6px 0;
+    gap: 2px;
+    border-radius: 12px;
+    white-space: nowrap;
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a.active {
+    color: var(--accent-text, var(--accent));
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a .dot {
+    position: absolute;
+    top: 6px;
+    right: calc(50% - 16px);
+    margin: 0;
+  }
+
+  :root[data-layout='marquee'] .content {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ---- phone shell, < 768 (the app's phone shell, restyled) ---- */
 :root[data-layout='marquee'] .mobile-top {
   background: var(--bg-raised);
 }
@@ -466,20 +555,11 @@
   color: var(--accent-text, var(--accent));
 }
 
-/* Between 768 and 839 the phone shell shows outside the phone media rules in
-   styles.css, so the parts of them the shell needs are repeated here. */
+/* ---- everything under 840 ----
+   The app's phone rules in styles.css stop at 767 px; Marquee's compact
+   shell runs to 839 px, so it carries what those rules give a narrow page
+   over its whole range. */
 @media (max-width: 839px) {
-  :root[data-layout='marquee'] .more-sheet .display-settings {
-    margin: 0;
-  }
-
-  :root[data-layout='marquee'] .more-sheet .display-menu {
-    position: static;
-    width: 100%;
-    margin-top: 8px;
-    box-shadow: none;
-  }
-
   :root[data-layout='marquee'] :is(input[type='search'], input[type='text'], input[type='password'], select) {
     min-width: 0;
     max-width: 100%;
