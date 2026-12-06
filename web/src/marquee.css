@@ -1,0 +1,923 @@
+/* Marquee — the suite's trial layout and palette (docs/MARQUEE_DESIGN_CONTRACT.md).
+   Everything here is scoped to [data-layout='marquee'] or
+   [data-palette='marquee'], so with Marquee never chosen nothing in this file
+   matches and every other layout and palette is exactly what it was. The
+   palette tokens live beside the others in styles.css; this file holds the
+   paint the palette needs beyond tokens and the layout's structure. Layout
+   rules read the Marquee-only roles with fallbacks, so the layout works with
+   any palette. */
+
+/* ============================================================
+   Palette — paint that tokens alone cannot carry
+   ============================================================ */
+
+/* Status badges: icon or glyph, label and colour, never a tinted wash. The
+   18% washes fall under 4.5:1 for status text in light mode, so Marquee
+   draws them outlined in the status colour instead. */
+:root[data-palette='marquee'] :is(.pill-ok, .pill-warning, .pill-error, .pill-info) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+/* Info is its own status colour (contract §2), not the accent. */
+:root[data-palette='marquee'] .pill-info {
+  color: var(--info);
+}
+
+:root[data-palette='marquee'] .wordmark span {
+  color: var(--accent-text);
+}
+
+/* Plain links in page content use the accent as text; :where keeps this below
+   every classed link rule. */
+:where(:root[data-palette='marquee'] .content) a:where(:not([class])) {
+  color: var(--accent-text);
+}
+
+:where(:root[data-palette='marquee']) :focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+/* ============================================================
+   Layout — type, controls and surfaces (contract §3)
+   ============================================================ */
+
+:root[data-layout='marquee'] body {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+:root[data-layout='marquee'] .page-head h1 {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+:root[data-layout='marquee'] h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+:root[data-layout='marquee'] .panel,
+:root[data-layout='marquee'] .card {
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 24px;
+}
+
+:root[data-layout='marquee'] .cards {
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+:root[data-layout='marquee'] .card-label {
+  color: var(--text-3, var(--text-muted));
+  font-weight: 600;
+}
+
+:root[data-layout='marquee'] .card-value {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Buttons: 36px, radius 8. Only unclassed buttons and the two action
+   classes; every special-purpose button keeps its own shape. */
+:where(:root[data-layout='marquee']) button:where(:not([class])),
+:root[data-layout='marquee'] .btn-accent,
+:root[data-layout='marquee'] .btn-danger {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+:where(:root[data-layout='marquee']) button:where(:not([class])) {
+  background: var(--bg-raised);
+}
+
+:root[data-layout='marquee'] .btn-accent {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 600;
+  border: 1px solid var(--accent);
+}
+
+:root[data-layout='marquee'] input:not([type]),
+:root[data-layout='marquee'] input[type='search'],
+:root[data-layout='marquee'] input[type='text'],
+:root[data-layout='marquee'] input[type='password'],
+:root[data-layout='marquee'] select {
+  min-height: 36px;
+  border-radius: 8px;
+}
+
+/* Text inputs written without a type attribute get the same control. */
+:root[data-layout='marquee'] input:not([type]) {
+  padding: 0 12px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+}
+
+/* Tables (design reference §5): 40px header, 44px rows, sentence-case
+   headers, tabular figures. */
+:root[data-layout='marquee'] th {
+  height: 40px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-muted);
+  vertical-align: middle;
+}
+
+:root[data-layout='marquee'] td {
+  height: 44px;
+  padding: 8px 12px;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+:root[data-layout='marquee'] td :is(button, .btn-accent) {
+  white-space: nowrap;
+}
+
+/* Status badges: icon or glyph plus label at secondary size, sentence case. */
+:root[data-layout='marquee'] .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+:root[data-layout='marquee'] .banner {
+  border-radius: 12px;
+}
+
+/* ============================================================
+   Layout — navigation containers (contract §4)
+   ≥ 1200 sidebar · 840–1199 icon rail · < 840 bottom bar
+   ============================================================ */
+
+/* Destination icons, keyed by route so the nav markup is shared with every
+   other layout. Masks take the link's own colour. */
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='7' height='7' rx='1.5'/%3E%3Crect x='14' y='3' width='7' height='7' rx='1.5'/%3E%3Crect x='3' y='14' width='7' height='7' rx='1.5'/%3E%3Crect x='14' y='14' width='7' height='7' rx='1.5'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/discover'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M15.5 8.5l-2 5-5 2 2-5z'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/requests'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 13h4l2 3h4l2-3h4'/%3E%3Cpath d='M5 13l2-8h10l2 8v6H5z'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/account'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/wanted'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h12v18l-6-4-6 4z'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/calendar'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='2'/%3E%3Cpath d='M3 10h18M8 3v4M16 3v4'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/activity'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12h4l3-8 4 16 3-8h4'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/dashboard'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20V10M10 20V4M16 20v-7M22 20H2'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/system'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='7' rx='1.5'/%3E%3Crect x='3' y='13' width='18' height='7' rx='1.5'/%3E%3Cpath d='M7 7.5h.01M7 16.5h.01'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/settings'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12'/%3E%3Ccircle cx='16' cy='6' r='2'/%3E%3Ccircle cx='10' cy='12' r='2'/%3E%3Ccircle cx='18' cy='18' r='2'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] :is(.sidebar nav, .mobile-tabs) a[href='/access'] { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='14' r='4'/%3E%3Cpath d='M11 11l9-9M16 6l3 3M14 8l2 2'/%3E%3C/svg%3E"); }
+:root[data-layout='marquee'] .mobile-tabs button.mobile-tab { --mq-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='5' cy='12' r='1.5'/%3E%3Ccircle cx='12' cy='12' r='1.5'/%3E%3Ccircle cx='19' cy='12' r='1.5'/%3E%3C/svg%3E"); }
+
+:root[data-layout='marquee'] :is(.sidebar nav a, .mobile-tab)::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  flex: none;
+  background: currentColor;
+  -webkit-mask: var(--mq-icon) center / contain no-repeat;
+  mask: var(--mq-icon) center / contain no-repeat;
+}
+
+/* ---- sidebar, ≥ 1200 ---- */
+:root[data-layout='marquee'] .app {
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+
+:root[data-layout='marquee'] .sidebar {
+  padding: 24px 16px;
+  gap: 20px;
+  background: var(--bg-raised);
+}
+
+:root[data-layout='marquee'] .wordmark {
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  padding: 0 12px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+:root[data-layout='marquee'] .wordmark::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  align-self: center;
+  flex: none;
+}
+
+:root[data-layout='marquee'] .sidebar nav a {
+  min-height: 36px;
+  padding: 0 12px;
+  gap: 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+:root[data-layout='marquee'] .sidebar nav a:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+:root[data-layout='marquee'] .sidebar nav a.active {
+  background: var(--bg-hover);
+  color: var(--text);
+  font-weight: 600;
+}
+
+:root[data-layout='marquee'] .sidebar nav a.active::before {
+  background: var(--accent-text, var(--accent));
+}
+
+:root[data-layout='marquee'] .global-search {
+  margin-top: 0;
+  padding: 0;
+}
+
+:root[data-layout='marquee'] .global-search input {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+:root[data-layout='marquee'] .search-results {
+  left: 0;
+  right: 0;
+}
+
+:root[data-layout='marquee'] .sidebar-foot {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+:root[data-layout='marquee'] .display-settings > summary {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+:root[data-layout='marquee'] .content {
+  max-width: 1240px;
+  padding: 32px 32px 64px;
+}
+
+/* ---- top strip, 768–1199 ----
+   Under 1200 the sidebar's parts take grid cells of the shell: the brand at
+   the left of a strip above the page, search and display tools beside it.
+   The destinations become the icon rail (840–1199) or the bottom bar
+   (768–839). Every width keeps the same shell markup, so switching layouts
+   restyles the page in place and nothing in it remounts; below 768 the app's
+   own phone shell takes over, as it does for every layout. */
+@media (min-width: 768px) and (max-width: 1199px) {
+  :root[data-layout='marquee'] .app {
+    --mq-strip: 64px;
+    grid-template-rows: auto 1fr;
+  }
+
+  :root[data-layout='marquee'] .sidebar {
+    display: contents;
+  }
+
+  :root[data-layout='marquee'] .wordmark {
+    grid-area: brand;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+    min-height: var(--mq-strip);
+    font-size: 0;
+    background: var(--bg-raised);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+
+  :root[data-layout='marquee'] .wordmark::before {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+  }
+
+  :root[data-layout='marquee'] .global-search {
+    grid-area: search;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    margin: 0;
+    padding: 0 0 0 32px;
+  }
+
+  :root[data-layout='marquee'] .global-search input {
+    max-width: 420px;
+  }
+
+  :root[data-layout='marquee'] .global-search .search-results {
+    left: 32px;
+    right: auto;
+    width: min(420px, 100% - 32px);
+  }
+
+  :root[data-layout='marquee'] .sidebar-foot {
+    grid-area: tools;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0;
+    padding: 0 32px 0 16px;
+    white-space: nowrap;
+  }
+
+  :root[data-layout='marquee'] .sidebar-foot .display-settings {
+    margin: 0;
+  }
+
+  :root[data-layout='marquee'] .sidebar-foot .display-settings > summary {
+    padding: 0 14px;
+  }
+
+  /* The strip is at the top, so the display menu opens downward. */
+  :root[data-layout='marquee'] .sidebar-foot .display-menu {
+    top: calc(100% + 7px);
+    bottom: auto;
+    left: auto;
+    right: 0;
+  }
+
+  :root[data-layout='marquee'] .content {
+    grid-area: main;
+  }
+
+  :root[data-layout='marquee'] .sidebar > .sidebar-foot {
+    min-height: var(--mq-strip);
+  }
+
+  :root[data-layout='marquee'] .sidebar > :is(.global-search, .sidebar-foot) {
+    border-bottom: 1px solid var(--border);
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a {
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+  }
+}
+
+/* ---- icon rail, 840–1199 ----
+   The rail runs the full height of the left column, under the brand cell,
+   and sticks at the top of the viewport, so it is exactly one viewport tall
+   at every scroll position and its last items never sit below the fold. */
+@media (min-width: 840px) and (max-width: 1199px) {
+  :root[data-layout='marquee'] .app {
+    grid-template-columns: 88px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand search tools'
+      '. main main';
+  }
+
+  :root[data-layout='marquee'] .wordmark {
+    position: relative;
+    z-index: 1;
+  }
+
+  :root[data-layout='marquee'] .sidebar nav {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    position: sticky;
+    top: 0;
+    align-self: start;
+    box-sizing: border-box;
+    height: 100vh;
+    overflow-y: auto;
+    padding: calc(var(--mq-strip) + 12px) 8px 12px;
+    gap: 4px;
+    background: var(--bg-raised);
+    border-right: 1px solid var(--border);
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a {
+    min-height: 56px;
+    padding: 6px 2px;
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a .dot {
+    position: absolute;
+    top: 8px;
+    right: 18px;
+    margin: 0;
+  }
+}
+
+/* ---- bottom bar, < 840 ----
+   768–839: the shell's own destinations, every one in its order, fixed to the
+   bottom edge. viewportChrome.ts counts the bar, so focus and revealed
+   results land clear of it. Below 768 the app's phone shell (tabs and More)
+   carries the same look. */
+@media (min-width: 768px) and (max-width: 839px) {
+  :root[data-layout='marquee'] .app {
+    grid-template-columns: var(--mq-strip) minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand search tools'
+      'main main main';
+  }
+
+  :root[data-layout='marquee'] .global-search {
+    padding-left: 16px;
+  }
+
+  :root[data-layout='marquee'] .global-search .search-results {
+    left: 16px;
+    width: min(420px, 100% - 16px);
+  }
+
+  :root[data-layout='marquee'] .sidebar-foot {
+    padding-right: 16px;
+  }
+
+  :root[data-layout='marquee'] .sidebar nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    flex-direction: row;
+    gap: 2px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: var(--bg-raised);
+    border-top: 1px solid var(--border);
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 52px;
+    padding: 6px 0;
+    gap: 2px;
+    border-radius: 12px;
+    white-space: nowrap;
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a.active {
+    color: var(--accent-text, var(--accent));
+  }
+
+  :root[data-layout='marquee'] .sidebar nav a .dot {
+    position: absolute;
+    top: 6px;
+    right: calc(50% - 16px);
+    margin: 0;
+  }
+
+  :root[data-layout='marquee'] .content {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ---- phone shell, < 768 (the app's phone shell, restyled) ---- */
+:root[data-layout='marquee'] .mobile-top {
+  background: var(--bg-raised);
+}
+
+:root[data-layout='marquee'] .mobile-top .wordmark {
+  padding: 0;
+}
+
+:root[data-layout='marquee'] .mobile-tabs {
+  gap: 4px;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: var(--bg-raised);
+}
+
+:root[data-layout='marquee'] .mobile-tab {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 52px;
+  padding: 6px 0;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+:root[data-layout='marquee'] .mobile-tab .dot {
+  position: absolute;
+  margin: 0;
+  transform: translate(12px, -14px);
+}
+
+:root[data-layout='marquee'] .mobile-tab.active {
+  background: var(--bg-hover);
+  color: var(--accent-text, var(--accent));
+}
+
+:root[data-layout='marquee'] .mobile-content {
+  padding: 20px 16px calc(84px + env(safe-area-inset-bottom));
+}
+
+:root[data-layout='marquee'] .more-sheet {
+  border-radius: 12px 12px 0 0;
+  background: var(--bg-raised);
+}
+
+:root[data-layout='marquee'] .sheet-nav a {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+:root[data-layout='marquee'] .sheet-nav a.active {
+  background: var(--bg-hover);
+  color: var(--accent-text, var(--accent));
+}
+
+/* ---- everything under 840 ----
+   The app's phone rules in styles.css stop at 767 px; Marquee's compact
+   shell runs to 839 px, so it carries what those rules give a narrow page
+   over its whole range. */
+@media (max-width: 839px) {
+  :root[data-layout='marquee'] :is(input[type='search'], input[type='text'], input[type='password'], select) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  :root[data-layout='marquee'] .content {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  /* Wide tables scroll sideways inside their card instead of crushing their
+     columns or pushing the page sideways (styles.css does this under 768). */
+  :where(:root[data-layout='marquee']) .panel {
+    overflow-x: auto;
+  }
+
+  :where(:root[data-layout='marquee']) .panel table {
+    min-width: 560px;
+  }
+
+  /* Touch targets: 44px (design reference §2), above the app's 40px phone
+     floor. The plain-button rule keeps the app's low specificity, so a
+     control with its own size rule keeps it; the rest lift Marquee's own
+     36px controls and the segmented pickers the app's phone rule exempts. */
+  :where(:root[data-layout='marquee']) button {
+    min-height: 44px;
+  }
+
+  :root[data-layout='marquee'] :is(.btn-accent, .btn-danger, .theme-picker button, .item-status .btn-link),
+  :root[data-layout='marquee'] :is(input:not([type]), input[type='search'], input[type='text'], input[type='password'], select),
+  :root[data-layout='marquee'] .global-search input,
+  :root[data-layout='marquee'] .display-settings > summary {
+    min-height: 44px;
+  }
+}
+
+/* ============================================================
+   Layout — the item page (rendering curator-item)
+   Header with poster, state and actions · the stepper · the current step ·
+   match · files and history tables.
+   ============================================================ */
+
+:root[data-layout='marquee'] .detail-head {
+  gap: 24px;
+  margin-bottom: 24px;
+  align-items: flex-start;
+}
+
+:root[data-layout='marquee'] .detail-poster {
+  width: 144px;
+  border-radius: 8px;
+}
+
+:root[data-layout='marquee'] .detail-poster.poster-fallback {
+  height: 216px;
+}
+
+:root[data-layout='marquee'] .detail-info {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+:root[data-layout='marquee'] .detail-info > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+:root[data-layout='marquee'] .detail-info h1 {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+:root[data-layout='marquee'] .detail-info h1 .muted {
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+:root[data-layout='marquee'] .detail-facts {
+  gap: 12px;
+  font-size: 13px;
+}
+
+:root[data-layout='marquee'] .detail-overview {
+  line-height: 1.6;
+}
+
+:root[data-layout='marquee'] .fact-grid {
+  gap: 8px 24px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+:root[data-layout='marquee'] .fact-label {
+  color: var(--text-3, var(--text-muted));
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+}
+
+:root[data-layout='marquee'] .detail-actions {
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* ---- Where it stands: the stepper card, then the current-step card ----
+   The panel loses its own chrome; the stepper becomes the first card and the
+   rest of the panel's rows join into the second, in the order they have. */
+:root[data-layout='marquee'] .panel.item-status {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+:root[data-layout='marquee'] .item-status > * {
+  margin: 0;
+  padding: 8px 20px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-block: 0;
+}
+
+:root[data-layout='marquee'] .item-status > .item-status-h {
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+  border-radius: 12px 12px 0 0;
+}
+
+:root[data-layout='marquee'] .item-status > :last-child {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0 0 12px 12px;
+}
+
+:root[data-layout='marquee'] .item-status > .item-track {
+  order: -1;
+  margin-bottom: 24px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow-x: auto;
+}
+
+/* A track that ends the panel leaves the card above it unclosed. */
+:root[data-layout='marquee'] .item-status > :nth-last-child(2):has(+ .item-track) {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0 0 12px 12px;
+}
+
+:root[data-layout='marquee'] .item-status-h h2 {
+  font-size: 16px;
+}
+
+:root[data-layout='marquee'] .item-status-title {
+  font-size: 16px;
+}
+
+:root[data-layout='marquee'] .item-status .s-active {
+  --c: var(--accent-text, var(--accent));
+}
+
+/* The stepper (contract §5): done is an accent-outlined check, the current
+   step an accent fill with a ring, later steps a neutral outline; waiting and
+   failed keep their status colour. Each has a label and a time or state. */
+:root[data-layout='marquee'] .item-track {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(104px, 1fr);
+  grid-template-columns: none;
+  gap: 0;
+}
+
+:root[data-layout='marquee'] .item-track li {
+  position: relative;
+  border-top: 0;
+  padding: 0 8px 0 0;
+  gap: 4px;
+  align-content: start;
+}
+
+:root[data-layout='marquee'] .item-track li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: 36px;
+  right: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border);
+}
+
+:root[data-layout='marquee'] .item-track li.s-done:not(:last-child)::after {
+  background: var(--accent-text, var(--accent));
+}
+
+:root[data-layout='marquee'] .item-track .st {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+:root[data-layout='marquee'] .item-track .st i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--c);
+  color: var(--c);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+:root[data-layout='marquee'] .item-track .s-done {
+  --c: var(--accent-text, var(--accent));
+}
+
+:root[data-layout='marquee'] .item-track .s-active .st i {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+:root[data-layout='marquee'] .item-track .s-active .st {
+  color: var(--accent-text, var(--accent));
+}
+
+:root[data-layout='marquee'] .item-track .s-todo .st i {
+  color: transparent;
+}
+
+:root[data-layout='marquee'] .item-track .s-todo .st {
+  color: var(--text-muted);
+}
+
+:root[data-layout='marquee'] .item-track .when,
+:root[data-layout='marquee'] .item-track .det {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Narrow: the same steps, vertical, the connector running down. */
+@media (max-width: 720px) {
+  :root[data-layout='marquee'] .item-track {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :root[data-layout='marquee'] .item-track li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    padding: 0 0 16px 40px;
+    border-left: 0;
+  }
+
+  :root[data-layout='marquee'] .item-track li:not(:last-child)::after {
+    top: 32px;
+    bottom: 0;
+    left: 13px;
+    right: auto;
+    width: 2px;
+    height: auto;
+  }
+
+  :root[data-layout='marquee'] .item-track .st {
+    flex-direction: row;
+    align-items: center;
+    margin-left: -40px;
+    gap: 12px;
+  }
+
+  :root[data-layout='marquee'] .item-track .when {
+    align-self: center;
+  }
+
+  :root[data-layout='marquee'] .item-track .det {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The current step's progress, numbers and reason. */
+:root[data-layout='marquee'] .item-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+
+:root[data-layout='marquee'] .item-numbers {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+:root[data-layout='marquee'] .item-numbers b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+:root[data-layout='marquee'] .item-callout {
+  border-radius: 8px;
+  padding: 12px 16px;
+}
+
+:root[data-layout='marquee'] .item-status .btn-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 500;
+  background: var(--bg-raised);
+}
+
+:root[data-layout='marquee'] .item-attempts summary {
+  font-size: 13px;
+}
+
+/* Earlier attempts read as the rendering's history table: time, then event. */
+:root[data-layout='marquee'] .item-att {
+  gap: 0;
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+:root[data-layout='marquee'] .item-att-row {
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-layout='marquee'] .item-att-row + .item-att-row {
+  border-top: 1px solid var(--border);
+}
+
+/* Section headers inside item panels. */
+:root[data-layout='marquee'] .item-section-summary h2 {
+  font-size: 16px;
+}

@@ -9,6 +9,9 @@ import {
 import { ApiError, type MonarrClient } from '../api'
 import { formatBytes, formatRelative } from '../format'
 import { queueBadge } from '../queueState'
+import { queueStatusKind } from '../statusVocabulary'
+import { StatusBadge } from '../components/StatusBadge'
+import { useMarquee } from '../navigation-context'
 import { AppScreen, Badge, Button, Chip, Header, InlineError, LoadingState, MessageState, Panel, Wordmark } from '../components/UI'
 import { useTheme } from '../theme'
 import { useResource } from '../useResource'
@@ -368,6 +371,8 @@ function ActivityRow({ item, view, selected, selectionDisabled, busy, onSelect, 
     : !download.stage && download.state === 'downloading' ? download.progress : null
   const progress = fraction === null ? null : Math.round(Math.max(0, Math.min(1, fraction)) * 100)
   const badge = queueBadge(download)
+  const badgeLabel = view === 'progress' && download.stageDetail ? download.stageDetail : badge.label
+  const marquee = useMarquee()
   const deletion = item.operation?.action === 'delete' ? item.operation : undefined
   const actions = item.actions ?? []
   const assignFolder = download.mediaItemId > 0 && /assign.{0,30}(library )?folder|no library folder assigned/i.test(
@@ -383,7 +388,9 @@ function ActivityRow({ item, view, selected, selectionDisabled, busy, onSelect, 
       </Pressable>}
       <Text numberOfLines={3} accessibilityRole={download.mediaItemId > 0 ? 'link' : undefined}
         onPress={download.mediaItemId > 0 ? onOpen : undefined} style={[styles.title, { flex: 1, color: theme.text }]}>{item.title}</Text>
-      {view !== 'attention' && <Badge label={view === 'progress' && download.stageDetail ? download.stageDetail : badge.label} tone={badge.tone} />}
+      {view !== 'attention' && (marquee
+        ? <StatusBadge kind={queueStatusKind(download)} detail={badgeLabel} />
+        : <Badge label={badgeLabel} tone={badge.tone} />)}
     </View>
     {download.title !== item.title && <Text numberOfLines={2} style={[styles.meta, { color: theme.muted }]}>{download.title}</Text>}
     {(item.reason || view === 'attention') && <Text style={[styles.meta, { color: theme.muted }]}>{item.reason || 'This job needs attention.'}</Text>}

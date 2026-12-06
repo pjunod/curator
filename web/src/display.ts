@@ -1,5 +1,5 @@
 export type Appearance = 'auto' | 'light' | 'dark'
-export type LayoutId = 'classic' | 'plex' | 'theater'
+export type LayoutId = 'classic' | 'plex' | 'theater' | 'marquee'
 export type PaletteId =
   | 'classic'
   | 'terminal'
@@ -15,6 +15,7 @@ export type PaletteId =
   | 'redline'
   | 'panovic'
   | 'copper'
+  | 'marquee'
 
 export interface DisplaySettings {
   appearance: Appearance
@@ -26,6 +27,7 @@ export const LAYOUTS: ReadonlyArray<{ id: LayoutId; name: string }> = [
   { id: 'classic', name: 'Classic' },
   { id: 'plex', name: 'Plex' },
   { id: 'theater', name: 'Theater' },
+  { id: 'marquee', name: 'Marquee' },
 ]
 
 export const PALETTES: ReadonlyArray<{ id: PaletteId; name: string; darkOnly?: boolean }> = [
@@ -43,6 +45,7 @@ export const PALETTES: ReadonlyArray<{ id: PaletteId; name: string; darkOnly?: b
   { id: 'redline', name: 'Redline', darkOnly: true },
   { id: 'panovic', name: 'Burnt Pumpkin', darkOnly: true },
   { id: 'copper', name: 'Copper', darkOnly: true },
+  { id: 'marquee', name: 'Marquee' },
 ]
 
 export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {

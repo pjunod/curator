@@ -1,7 +1,12 @@
 import { useLayoutEffect } from 'react'
 
 /** Fixed or sticky shell bars that cover page content when stuck. */
-export const VIEWPORT_CHROME = '.mobile-top, .mobile-tabs, [data-layout="theater"] .sidebar'
+export const VIEWPORT_CHROME =
+  '.mobile-top, .mobile-tabs, [data-layout="theater"] .sidebar, [data-layout="marquee"] .sidebar nav'
+
+/** Bars that sit on the bottom edge when fixed: the phone tabs, and Marquee's
+ * destinations, which its stylesheet turns into a bottom bar under 840px. */
+const BOTTOM_BARS = '.mobile-tabs, [data-layout="marquee"] .sidebar nav'
 
 /**
  * How much of the viewport's top and bottom edges the shell's bars cover.
@@ -14,9 +19,12 @@ export function viewportChromeInsets(): { top: number; bottom: number } {
   document.querySelectorAll<HTMLElement>(VIEWPORT_CHROME).forEach((bar) => {
     const style = getComputedStyle(bar)
     if (style.position !== 'fixed' && style.position !== 'sticky') return
+    // A bar taller than it is wide is a rail down the side (Marquee's icon
+    // rail); it covers neither edge.
+    if (bar.offsetHeight > bar.offsetWidth) return
     // Computed 'top' on fixed bottom tabs is a resolved pixel value, even
     // though the stylesheet specifies only bottom: 0.
-    if (bar.matches('.mobile-tabs') && style.position === 'fixed') {
+    if (bar.matches(BOTTOM_BARS) && style.position === 'fixed') {
       bottom = Math.max(bottom, bar.offsetHeight + (parseFloat(style.bottom) || 0))
     } else {
       top = Math.max(top, bar.offsetHeight + (parseFloat(style.top) || 0))

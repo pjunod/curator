@@ -130,6 +130,19 @@ Terminal, noirr, Amber, Giallo, Silver, Void, VHS, Paper, and Tide, each with
 light and dark appearances where the design supports both. Void and VHS stay
 dark by design.
 
+**Marquee** is a trial of the suite's shared design, offered as both a layout
+and a color scheme; choose either or both, and choose anything else to switch
+back. The Marquee layout keeps every destination in its usual order and
+changes only the container: a sidebar with icons on wide windows, an icon
+rail with short labels from 840 to 1199 px (search and Display sit in a strip
+above the page), a bottom bar carrying every destination from 768 to 839 px
+(search and Display stay in the strip), and the phone bar with **More** below
+768 px. Under 840 px its buttons and fields are at least 44 px tall and wide
+tables scroll inside their card. On an item
+page it shows the pipeline as a stepper card above a card for the current
+step, with earlier attempts as a table. The Marquee color scheme is neutral
+grey-blue with a teal accent, in light and dark.
+
 The choice is remembered per browser. Switching layouts restyles the current
 page in place, so open forms, fetched data, and the current route remain where
 they were.
@@ -392,10 +405,26 @@ and root folders, configuring indexers, clients, and notifiers, or managing
 login, pairing, and API keys under Access.
 
 **More → Display** keeps four independent preferences on this device.
-**Layout** offers Classic, Plex, and Theater; Classic preserves the previous
-native navigation, Plex emphasizes the bottom bar on phones and pins a rail on
-tablets, and Theater moves navigation into a top deck. **Color scheme** offers
-the same ten schemes as the web UI. **Appearance** defaults to Auto, follows
+**Layout** offers Classic, Plex, Theater, and Marquee; Classic preserves the
+previous native navigation, Plex emphasizes the bottom bar on phones and pins a
+rail on tablets, and Theater moves navigation into a top deck. **Color scheme**
+offers the same schemes as the web UI, including Marquee.
+
+**Marquee** is a trial design you can switch to and back from at any time;
+choosing another layout or color scheme restores it exactly, with no restart.
+The Marquee layout puts the five destinations, in the same order, in a
+floating pill bar at the bottom of the phone (the selected one is raised and
+tinted teal) and in a side rail on screens 720 points and wider. Activity rows
+and the title page's **Where it stands** panel show status as an icon, a word
+and a colour — Queued, Running, Paused, Completed, Stalled, or Failed — with the
+row's own detail after it (for example *Running · downloading*); a Runner hold
+reads Paused, and a hold past Runner's deadline reads Stalled. The title page
+draws its stages as a stepper: done steps are an outlined check, the current
+step a filled teal dot, later steps an empty circle. Cards, buttons and badges
+use Marquee's shapes, and compact buttons grow to the 44-point touch size. The
+Marquee color scheme is a blue-tinted neutral with a teal accent, in light and
+dark; it follows **Appearance** like the other two-mode schemes. Layout and
+color scheme stay independent, so either can be used without the other. **Appearance** defaults to Auto, follows
 the device's light or dark setting, and uses dark when the device reports no
 preference; Void and VHS stay dark. **Item size** changes Library tiles and
 Discover results between Small, Medium, and Large, with Medium preserving the
