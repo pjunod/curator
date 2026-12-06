@@ -66,7 +66,8 @@ Per the repository rules these run once, after the adversarial review.
 - [x] Task W — web: registries, shell at three widths, item page, tables and settings in the Marquee language, 8 display tests and 70 contrast cases. Rendered in Chrome at 1440, 1000 and 390 px, dark and light.
 - [x] Task M — mobile: registries, tokens, floating tab pill, tablet rail, status badges on Activity, stepper on item status. Typecheck and 213 tests pass. Not run on a device or simulator.
 - [x] Integration, `VERSION` 0.56.0, static renderings under `docs/renderings/marquee/`.
-- [ ] Adversarial review and corrections.
+- [x] Adversarial review (Fable 5.2, verified against `3a18f57`): one must-fix, five should-fix; listed under Review findings.
+- [ ] Review corrections (branch `claude/marquee-fixes`).
 - [ ] Final gates, merge, cleanup.
 
 ## Decisions
@@ -98,6 +99,32 @@ Per the repository rules these run once, after the adversarial review.
   earlier attempts are drawn as that table.
 - Built from the contract with no rendering: the web shell at all three
   widths, library, System and Settings; every mobile screen.
+- On tablets the mobile app uses the existing rail for every screen 720 pt
+  and wider, not the contract's top tab pill that converts to a sidebar; the
+  app has no such container and adding one is a new navigation stack.
+
+## Review findings
+
+Fable 5.2, adversarial, against `3a18f57`. The reviewer ran both test
+suites, compared 216 screenshot pairs of base against head across nine pages,
+six display combinations and four widths, and compared the built CSS rule by
+rule: with Marquee never selected, nothing differs.
+
+1. **Must fix — switching to or from Marquee between 768 and 839 px remounted
+   the page.** The shell hook swapped the root element, so typed form input,
+   scroll position and focus were lost. `web/src/router.tsx`,
+   `web/src/useIsMobile.ts`.
+2. Marquee lowered phone buttons from 40 to 36 px (`web/src/marquee.css`).
+3. Marquee's phone shell at 768–839 px lacked the phone table rules; System
+   side-scrolled by 4 px at 800 px.
+4. No test covered the shell hook or the Marquee shell.
+5. Mobile's badge contrast fix was keyed to the layout, not the palette;
+   Marquee light under another layout measured 4.49:1 and 4.46:1.
+6. Web info pills used the accent colour, not the contract's `info`.
+
+Nits: a contrast test titled "every palette" that looped over four; the
+stepper's ring rendering as a solid disc; the rail's height on short windows;
+missing `--ok-soft` and `--error-soft`; no exact-value assertion on web.
 
 ## Execution log
 
