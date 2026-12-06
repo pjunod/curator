@@ -402,10 +402,26 @@ and root folders, configuring indexers, clients, and notifiers, or managing
 login, pairing, and API keys under Access.
 
 **More → Display** keeps four independent preferences on this device.
-**Layout** offers Classic, Plex, and Theater; Classic preserves the previous
-native navigation, Plex emphasizes the bottom bar on phones and pins a rail on
-tablets, and Theater moves navigation into a top deck. **Color scheme** offers
-the same ten schemes as the web UI. **Appearance** defaults to Auto, follows
+**Layout** offers Classic, Plex, Theater, and Marquee; Classic preserves the
+previous native navigation, Plex emphasizes the bottom bar on phones and pins a
+rail on tablets, and Theater moves navigation into a top deck. **Color scheme**
+offers the same schemes as the web UI, including Marquee.
+
+**Marquee** is a trial design you can switch to and back from at any time;
+choosing another layout or color scheme restores it exactly, with no restart.
+The Marquee layout puts the five destinations, in the same order, in a
+floating pill bar at the bottom of the phone (the selected one is raised and
+tinted teal) and in a side rail on screens 720 points and wider. Activity rows
+and the title page's **Where it stands** panel show status as an icon, a word
+and a colour — Queued, Running, Paused, Completed, Stalled, or Failed — with the
+row's own detail after it (for example *Running · downloading*); a Runner hold
+reads Paused, and a hold past Runner's deadline reads Stalled. The title page
+draws its stages as a stepper: done steps are an outlined check, the current
+step a filled teal dot, later steps an empty circle. Cards, buttons and badges
+use Marquee's shapes, and compact buttons grow to the 44-point touch size. The
+Marquee color scheme is a blue-tinted neutral with a teal accent, in light and
+dark; it follows **Appearance** like the other two-mode schemes. Layout and
+color scheme stay independent, so either can be used without the other. **Appearance** defaults to Auto, follows
 the device's light or dark setting, and uses dark when the device reports no
 preference; Void and VHS stay dark. **Item size** changes Library tiles and
 Discover results between Small, Medium, and Large, with Medium preserving the

@@ -6,6 +6,9 @@ import { ACTION_LABELS, REMATCH_STATE, noticeBelongsTo, STAGE_NAMES, STATE_ICON,
 import { useTheme, type Theme } from '../theme'
 import type { ItemStatus, ReleaseSearchScope, StatusAction, StatusCinema, StatusEpisode, StatusOffload, StatusRematch, StatusStage, StatusState } from '../types'
 import { Button, Panel, SectionTitle } from './UI'
+import { StatusBadge, statusColor } from './StatusBadge'
+import { useMarquee } from '../navigation-context'
+import { STATUS_VOCABULARY, stageStatusKind } from '../statusVocabulary'
 
 // "Where it stands" on the phone: the same GET /library/{id}/status the web
 // panel reads, polled every 2 s while a download moves and every 30 s
@@ -61,6 +64,7 @@ export function ItemStatusPanel({ client, id, kind, onInteractiveSearch, onOpenA
   onOpenActivity?: () => void
 }) {
   const theme = useTheme()
+  const marquee = useMarquee()
   const status = useStatus(() => client.getItemStatus(id), `item-${id}`)
   // Collapsed is decided on the first answer and then only by the viewer: a
   // background poll never folds the panel away.
@@ -83,8 +87,9 @@ export function ItemStatusPanel({ client, id, kind, onInteractiveSearch, onOpenA
           </Pressable>
         ) : (
           <>
+            {marquee ? <StatusBadge kind={stageStatusKind(s.headline.state)} /> : null}
             <Text style={[styles.title, { color: theme.text }]}>
-              <Text style={{ color: stateColor(theme, s.headline.state) }}>{STATE_ICON[s.headline.state]} </Text>
+              {marquee ? null : <Text style={{ color: stateColor(theme, s.headline.state) }}>{STATE_ICON[s.headline.state]} </Text>}
               {s.headline.title}
               {s.headline.at ? <Text style={{ color: theme.muted }}> · {fmtWhen(s.headline.at)}</Text> : null}
             </Text>
@@ -203,6 +208,8 @@ function OffloadingFiles({ client, o, onChanged }: { client: MonarrClient; o?: S
 
 function Track({ stages }: { stages: StatusStage[] }) {
   const theme = useTheme()
+  const marquee = useMarquee()
+  if (marquee) return <Stepper stages={stages} />
   return (
     <View style={styles.track} accessibilityLabel="Stages">
       {stages.map((st) => (
@@ -217,6 +224,43 @@ function Track({ stages }: { stages: StatusStage[] }) {
           {st.detail ? <Text style={[styles.small, { color: theme.muted }]}>{st.detail}</Text> : null}
         </View>
       ))}
+    </View>
+  )
+}
+
+// The Marquee stepper (contract §5): a done step is an accent-outlined
+// check, the current step an accent fill with a ring, a later step a neutral
+// outline; waiting and failed steps keep their status icon and colour. Each
+// step keeps its label and its timestamp or state line.
+function Stepper({ stages }: { stages: StatusStage[] }) {
+  const theme = useTheme()
+  return (
+    <View style={styles.track} accessibilityLabel="Stages">
+      {stages.map((st, index) => {
+        const kind = stageStatusKind(st.state)
+        const outline = st.state === 'todo' ? theme.border : st.state === 'done' || st.state === 'active' ? theme.accentText : statusColor(theme, STATUS_VOCABULARY[kind].role)
+        const marker = st.state === 'active'
+          ? { backgroundColor: theme.accent, borderColor: theme.accentSoft, borderWidth: 4 }
+          : { borderColor: outline }
+        const when = st.at ? fmtWhen(st.at) : st.state === 'active' ? 'now' : ''
+        return (
+          <View key={st.key} style={styles.step} accessible accessibilityLabel={`${STAGE_NAMES[st.key]}, ${STATUS_VOCABULARY[kind].label}${when ? `, ${when}` : ''}${st.detail ? `. ${st.detail}` : ''}`}>
+            <View style={styles.stepRail}>
+              <View style={[styles.stepMarker, marker]}>
+                {st.state === 'todo' || st.state === 'active' ? null : <Text allowFontScaling={false} style={[styles.stepGlyph, { color: outline }]}>{STATE_ICON[st.state]}</Text>}
+              </View>
+              {index < stages.length - 1 ? <View style={[styles.stepLine, { backgroundColor: theme.border }]} /> : null}
+            </View>
+            <View style={styles.stepBody}>
+              <View style={styles.stageHead}>
+                <Text style={[styles.stageName, { color: st.state === 'todo' ? theme.muted : theme.text }]}>{STAGE_NAMES[st.key]}</Text>
+                <Text style={[styles.small, { color: theme.muted }]}>{when}</Text>
+              </View>
+              {st.detail ? <Text style={[styles.small, { color: theme.muted }]}>{st.detail}</Text> : null}
+            </View>
+          </View>
+        )
+      })}
     </View>
   )
 }
@@ -379,6 +423,12 @@ const styles = StyleSheet.create({
   season: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8, gap: 4 },
   ep: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4, flexWrap: 'wrap' },
   pips: { flexDirection: 'row', gap: 3, width: 120 },
+  step: { flexDirection: 'row', gap: 10 },
+  stepRail: { width: 24, alignItems: 'center' },
+  stepMarker: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  stepGlyph: { fontSize: 12, fontWeight: '700', lineHeight: 14 },
+  stepLine: { width: 2, flex: 1, minHeight: 8, marginVertical: 2 },
+  stepBody: { flex: 1, paddingBottom: 10, paddingTop: 2 },
   pip: { height: 6, flex: 1, borderRadius: 3 },
   say: { flexBasis: '100%', paddingLeft: 52 },
 })

@@ -27,7 +27,7 @@ Monarr data or metadata provider keys live on the phone.
 - Automatic first-run Wi-Fi discovery over DNS-SD and camera-based pairing by
   QR.
 - Confirmed bulk clearing for retained failures under Activity → Failed.
-- Per-device Classic/Plex/Theater layout, ten color schemes, independent
+- Per-device Classic/Plex/Theater/Marquee layout, color schemes, independent
   Auto/Light/Dark appearance, and Small/Medium/Large item-size choices.
 - One saved server address and API key. The API key is stored with Android
   Keystore or iOS Keychain through Expo SecureStore.
@@ -87,11 +87,14 @@ Metro are offline. Xcode and `expo run:ios` default to Debug; a Debug build is
 only for active development and will stop at the splash screen with “No script
 URL provided” whenever Metro is not running.
 
-Under **More → Display**, Layout switches among Classic, Plex, and Theater.
-Classic is the native navigation the app shipped before this selector. Plex
-uses a stronger bottom bar on phones and a pinned rail on tablets; Theater
-moves primary navigation into a top deck. Color scheme offers Classic,
-Terminal, noirr, Amber, Giallo, Silver, Void, VHS, Paper, and Tide. Appearance
+Under **More → Display**, Layout switches among Classic, Plex, Theater, and
+Marquee. Classic is the native navigation the app shipped before this
+selector. Plex uses a stronger bottom bar on phones and a pinned rail on
+tablets; Theater moves primary navigation into a top deck; Marquee (a trial of
+[the Marquee design](../docs/MARQUEE_DESIGN_CONTRACT.md)) uses a floating pill
+tab bar on phones, the Plex rail path on tablets, and the suite status
+vocabulary on Activity and the item status panel. Color scheme offers Classic,
+Terminal, noirr, Amber, Giallo, Silver, Void, VHS, Paper, Tide, and Marquee. Appearance
 starts on Auto, follows the device's light/dark setting, and resolves an
 unspecified system setting to dark; Void and VHS always stay dark. Item size
 still changes both Library tiles and Discover results, with Medium preserving
