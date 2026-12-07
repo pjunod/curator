@@ -644,7 +644,10 @@ func (s *Service) adoptOne(ctx context.Context, p Proposal) error {
 		OLID:         win.OLID,
 		RootFolderID: p.RootFolderID,
 		Monitored:    true,
-		Monitor:      "none", // adopting is not a request to go download things
+		// Adopting is not a request to download what already aired, so those
+		// seasons stay as the folder holds them. A season that begins after
+		// adoption is the show continuing, and that is wanted (ADR 0010 §6).
+		Monitor: "new_seasons",
 	}
 	item, err := s.Add(ctx, req)
 	if errors.Is(err, ErrAlreadyExists) {

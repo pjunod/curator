@@ -117,6 +117,24 @@ These are different situations and should behave differently:
 The distinction is whether the root has been adopted before, which is one
 boolean on the root.
 
+### 6. An adopted series wants the seasons that begin after adoption
+
+*Amended 2026-12-07.* Adoption creates a series in the **New seasons**
+monitoring mode, not **Manual selection**. Adopting says "these files are this
+show"; it is not a request to download what had already aired, so every season
+with an episode aired before the adoption date stays unselected. A season that
+begins after adoption is the show continuing, and is wanted.
+
+Before series monitoring was stored (v0.34, migration 0036) adoption applied
+manual selection once and the migration then labelled those series *All
+episodes*. A season that was known but empty at adoption kept its unchecked
+flag, its episodes inherited it as they aired, and the season was never
+acquired while seasons announced after the upgrade were. Migration 0094
+repairs that cohort once, raise-only: series still on *All episodes* with no
+recorded boundary and every pre-adoption episode unselected move to New
+seasons from their adoption date, and their later seasons with no files that
+are not offloaded (ADR 0028) are selected. Nothing is unselected.
+
 ## Consequences
 
 - Adoption becomes the feature ADR 0005 described. That ADR needs no

@@ -26,6 +26,12 @@ search for new seasons, including the reported South Park season 29 case.
 - Existing checkbox choices are retained during upgrade; an already-disabled
   season is repaired by applying the desired policy or selecting that season.
 - No deployment or live downloads are part of this change.
+- *0.57.0 (2026-12-07):* the repair above never reached series adopted before
+  0.34, whose flags came from adoption's one-shot manual selection but were
+  labelled All episodes. A season known but empty at adoption stayed unticked
+  as it aired (The Gilded Age season 4). Adoption now stores New seasons, and
+  migration 0094 moves that cohort to New seasons from its add date and ticks
+  later file-less, non-offloaded seasons, raise-only (ADR 0010 §6).
 
 The pinned sqlc generator requires Go 1.26 or newer; code generation uses
 automatic toolchain selection. Application verification remains on the
