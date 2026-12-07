@@ -26,6 +26,15 @@ export function matchesPresence(m: MediaItemSummary, p: Presence): boolean {
 export const validPresence = (v: unknown): v is Presence => PRESENCES.some((p) => p.key === v)
 
 /**
+ * Episodes of a season that have aired, have no file and are not offloaded:
+ * what an unmonitored season is leaving behind. `today` is the UTC date,
+ * the same clock the server compares air dates on.
+ */
+export function airedMissing(s: { episodes: { airDate?: string; hasFile: boolean; offloaded?: boolean }[] }, today: string): number {
+  return s.episodes.filter((e) => !e.hasFile && !e.offloaded && !!e.airDate && e.airDate <= today).length
+}
+
+/**
  * What is offloaded inside a season. The season's own flag only means "new
  * episodes inherit it"; each episode's flag says what is offloaded, so a
  * re-acquired episode of a flagged season is wanted again. `fully`: nothing in

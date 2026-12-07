@@ -1165,9 +1165,24 @@ func (s *Service) enqueueItemSeasons(ctx context.Context, item domain.MediaItem)
 			copies = append(copies, cp.ID)
 		}
 	}
+	today := time.Now().UTC().Format(time.DateOnly)
 	for _, copyID := range copies {
 		for _, season := range item.Seasons {
-			if !season.Monitored || season.FullyOffloaded() {
+			if season.FullyOffloaded() {
+				continue
+			}
+			if !season.Monitored {
+				// Not searched, and said so once: an unticked season with
+				// aired episodes missing is the usual reason a show "won't
+				// download", and leaving it out made the answer "no eligible
+				// targets" instead of naming the season.
+				if copyID == 0 && season.Number > 0 && airedMissing(season, today) > 0 {
+					out.Targets = append(out.Targets, AutoSearchTarget{
+						WantableID: fmt.Sprintf("season:%d:%d", item.ID, season.Number),
+						Label:      fmt.Sprintf("%s season %d", item.Title, season.Number),
+						Skipped:    SkipUnmonitored,
+					})
+				}
 				continue
 			}
 			p := seasonCheckpoint{ItemID: item.ID, CopyID: copyID, Season: season.Number}
@@ -1193,6 +1208,18 @@ func (s *Service) enqueueItemSeasons(ctx context.Context, item domain.MediaItem)
 		}
 	}
 	return out, nil
+}
+
+// airedMissing counts a season's episodes that have aired by today (UTC),
+// have no file and are not offloaded.
+func airedMissing(season domain.Season, today string) int {
+	n := 0
+	for _, e := range season.Episodes {
+		if !e.HasFile && !e.Offloaded() && e.AirDate != "" && e.AirDate <= today {
+			n++
+		}
+	}
+	return n
 }
 
 func discoveryFingerprint(pack domain.SeasonWantable, profile quality.Profile, targets []domain.EpisodeWantable) string {

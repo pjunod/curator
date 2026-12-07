@@ -251,6 +251,39 @@ func TestProjectionSeries(t *testing.T) {
 	})
 }
 
+// A season announced with no episodes says so instead of "0 of 0", and an
+// unticked season with aired episodes missing is counted and named: those are
+// the two rows that looked broken on an adopted show (ADR 0010 §6).
+func TestProjectionSeasonsWithNothingToAcquire(t *testing.T) {
+	f := projSeries()
+	f.item.Seasons = append(f.item.Seasons,
+		domain.Season{Number: 3, Monitored: false, Episodes: []domain.Episode{
+			{ID: 31, SeasonNumber: 3, EpisodeNumber: 1, AirDate: "2026-11-01"},
+			{ID: 32, SeasonNumber: 3, EpisodeNumber: 2, AirDate: "2026-11-08", OffloadedAt: 1},
+			{ID: 33, SeasonNumber: 3, EpisodeNumber: 3, AirDate: "2026-12-20"}, // not aired
+		}},
+		domain.Season{Number: 4, Monitored: true},
+		domain.Season{Number: 0, Monitored: false, Episodes: []domain.Episode{{ID: 1, SeasonNumber: 0, EpisodeNumber: 1, AirDate: "2022-01-01"}}},
+	)
+	st := f.project(-1)
+	by := map[int]StatusSeason{}
+	for _, s := range st.Seasons {
+		by[s.Season] = s
+	}
+	if s := by[4]; s.Known != 0 || s.NotMonitored != 0 || s.Summary != "no episodes announced yet" {
+		t.Errorf("empty season = %+v", s)
+	}
+	if s := by[3]; s.Known != 3 || s.NotMonitored != 1 || s.Episodes != 0 || !strings.Contains(s.Summary, "1 episode aired, not monitored") {
+		t.Errorf("unticked season = %+v", s)
+	}
+	if s := by[1]; s.NotMonitored != 1 || !strings.Contains(s.Summary, "1 episode aired, not monitored") {
+		t.Errorf("unticked episode in a ticked season = %+v", s)
+	}
+	if s := by[0]; s.NotMonitored != 0 {
+		t.Errorf("specials are unselected by design and not flagged: %+v", s)
+	}
+}
+
 func TestProjectionOpenRematchBlock(t *testing.T) {
 	cin := []RematchCinema{{Directory: "/lib/Dune (1984)", Status: "ok", VisibleAt: 0,
 		Warnings: []string{"cinema still has /old/Dune.mkv", "cinema kept the record of /x.mkv: pinned"}}}

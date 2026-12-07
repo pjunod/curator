@@ -53,7 +53,7 @@ import { ImportFileDialog } from '../ImportFileDialog'
 import { RematchDialog } from '../RematchDialog'
 import { OffloadDialog, OffloadOperations } from '../OffloadDialog'
 import { ItemStatusPanel } from '../ItemStatusPanel'
-import { seasonOffload } from '../libraryPresence'
+import { airedMissing, seasonOffload } from '../libraryPresence'
 import { ReleaseSearch } from './ReleaseSearch'
 import { Pager, PageSizePicker, clampPage, sliceForPage } from '../Pager'
 import { mapReplacementObservationsByFileID } from '../replacementObservations'
@@ -1430,8 +1430,10 @@ export function MediaDetailPage() {
     },
   })
 
-  // First season only: a later season arrives unmonitored. "Monitor and search"
-  // ticks it and searches, in one click, and says what happened.
+  // An unmonitored season that should be acquired — a later season under First
+  // season only, or any unticked season with aired episodes missing.
+  // "Monitor and search" ticks it and searches, in one click, and says what
+  // happened.
   const monitorAndSearch = useMutation({
     mutationFn: async (v: { season: number; label: string }) => {
       await setSeasonMonitored(Number(id), v.season, true)
@@ -1792,6 +1794,9 @@ export function MediaDetailPage() {
               // The season flag only means "new episodes inherit it"; what is offloaded is
               // each episode's own flag (a re-acquired episode of a flagged season is wanted).
               const { episodes: episodesOffloaded, fully: seasonOffloaded } = seasonOffload(s)
+              // An unticked season with aired episodes missing is never acquired;
+              // offer the one-click fix instead of leaving it to be noticed.
+              const missingAired = s.number > 0 && !s.monitored ? airedMissing(s, new Date().toISOString().slice(0, 10)) : 0
               return (
                 <div key={s.number} className="season" id={`season-${s.number}`} style={{scrollMarginTop:100}}>
                   <div className="season-head">
@@ -1823,7 +1828,7 @@ export function MediaDetailPage() {
                       </span>{' '}
                       {label}{' '}
                       <span className="muted">
-                        {have}/{s.episodes.length} on disk{s.monitored ? '' : ' · unmonitored'}
+                        {have}/{s.episodes.length} on disk{s.monitored ? '' : missingAired > 0 ? ` · unmonitored, ${missingAired} aired missing` : ' · unmonitored'}
                       </span>
                       {seasonOffloaded && <> <span className="pill pill-warning">offloaded</span></>}
                     </button>
@@ -1831,7 +1836,7 @@ export function MediaDetailPage() {
                       <button className="btn-accent" disabled={reacq.isPending} onClick={() => reacq.mutate({ request: { scope: 'season', season: s.number }, label })}>Re-acquire</button>
                     ) : (
                       <>
-                        {m.monitor === 'first_season' && !s.monitored && s.number > 0 && (
+                        {((m.monitor === 'first_season' && !s.monitored && s.number > 0) || missingAired > 0) && (
                           <button className="btn-accent" disabled={monitorAndSearch.isPending} title="Monitor this season and search for it now"
                             onClick={() => monitorAndSearch.mutate({ season: s.number, label })}>
                             {monitorAndSearch.isPending ? 'Searching…' : 'Monitor and search'}

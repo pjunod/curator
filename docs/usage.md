@@ -1219,7 +1219,13 @@ known date on or before today. Pausing a series does not change its policy:
 seasons discovered while paused are ready when you resume.
 
 Existing libraries keep their current checkboxes after upgrading and default
-to All episodes for newly discovered seasons. To repair an already unchecked
+to All episodes for newly discovered seasons. A series adopted from disk uses
+New seasons: what had aired when it was adopted stays as the folder holds it,
+and seasons that begin later are acquired. Series adopted before 0.57.0 whose
+pre-adoption seasons were all unchecked are moved to New seasons once, and
+their later seasons with no files are selected (nothing is unchecked). The
+status panel lists an unchecked season that has aired episodes missing, and
+**Auto search** names it when it is the reason nothing was searched. To repair an already unchecked
 season, select it or apply All episodes / Latest and future seasons in Edit,
 then use **Auto search**. Metadata refresh runs every 12 hours; **Refresh
 metadata** fetches newly announced seasons immediately. RSS checks releases
