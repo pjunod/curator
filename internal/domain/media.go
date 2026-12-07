@@ -282,6 +282,22 @@ func (s Season) FullyOffloaded() bool {
 // Offloaded reports whether a movie is offloaded.
 func (m MediaItem) Offloaded() bool { return m.OffloadedAt != 0 }
 
+// PolicyWantsSeason reports whether the series' stored monitoring mode
+// selects season number: the rule a newly discovered season is ticked by.
+// Specials are never selected by policy.
+func (m MediaItem) PolicyWantsSeason(number int) bool {
+	if number == 0 || m.Monitor == "none" {
+		return false
+	}
+	switch m.Monitor {
+	case "first_season":
+		return number == m.MonitorSeason
+	case "latest", "new_seasons":
+		return number >= m.MonitorSeason
+	}
+	return true
+}
+
 // RootKind is what a root folder holds. It is MediaKind plus KindMixed,
 // which is a property of folders and never of items — hence a distinct type
 // rather than a fourth MediaKind (ADR 0009).

@@ -280,11 +280,24 @@ function Seasons({ client, id, s, onInteractiveSearch, onOpenActivity }: {
     <View style={styles.seasons}>
       {(s.seasons ?? []).map((sn) => (
         <View key={sn.season} style={[styles.season, { borderTopColor: theme.border }]}>
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === sn.season }}
-            accessibilityLabel={`Where it stands for ${sn.season === 0 ? 'specials' : `season ${sn.season}`}: ${sn.summary}`} onPress={() => setOpen(open === sn.season ? null : sn.season)}>
-            <Text style={[styles.stageName, { color: theme.text }]}>{sn.season === 0 ? 'Specials' : `Season ${sn.season}`}</Text>
-            <Text style={[styles.small, { color: theme.muted }]}>{sn.summary}</Text>
-          </Pressable>
+          {sn.known === 0 ? (
+            // Announced with no episodes: nothing to open, so not a button.
+            <View>
+              <Text style={[styles.stageName, { color: theme.text }]}>{sn.season === 0 ? 'Specials' : `Season ${sn.season}`}</Text>
+              <Text style={[styles.small, { color: theme.muted }]}>{sn.summary}</Text>
+            </View>
+          ) : (
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === sn.season }}
+              accessibilityLabel={`Where it stands for ${sn.season === 0 ? 'specials' : `season ${sn.season}`}: ${sn.summary}`} onPress={() => setOpen(open === sn.season ? null : sn.season)}>
+              <Text style={[styles.stageName, { color: theme.text }]}>{sn.season === 0 ? 'Specials' : `Season ${sn.season}`}</Text>
+              <Text style={[styles.small, { color: theme.muted }]}>{sn.summary}</Text>
+            </Pressable>
+          )}
+          {sn.notMonitored > 0 ? (
+            <Text style={[styles.small, { color: theme.muted }]}>
+              Curator will not acquire {sn.notMonitored === 1 ? 'this aired episode' : `these ${sn.notMonitored} aired episodes`} while season {sn.season} is unticked. Turn it on under Seasons, then Auto search.
+            </Text>
+          ) : null}
           {sn.download ? (
             <Text style={[styles.small, { color: theme.text }]}>Season pack in runner: {sn.download.release} · {downloadLine(sn.download)}</Text>
           ) : null}

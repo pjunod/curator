@@ -2415,6 +2415,10 @@ export interface StatusAttempt {
 export interface StatusSeason {
   season: number
   episodes: number
+  /** Every episode the metadata lists; 0 = announced with none yet. */
+  known: number
+  /** Aired, no file, not offloaded, and not selected: nothing will acquire these. */
+  notMonitored: number
   inCinema: number
   onDisk: number
   active: boolean

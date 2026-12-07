@@ -40,6 +40,7 @@ import {
   rescanManualEntry,
   setEpisodeMonitored,
   setSeasonMonitored,
+  getItemStatus,
   reacquire,
   updateLibraryItem,
   updateMediaCopy,
@@ -54,6 +55,7 @@ import { RematchDialog } from '../RematchDialog'
 import { OffloadDialog, OffloadOperations } from '../OffloadDialog'
 import { ItemStatusPanel } from '../ItemStatusPanel'
 import { seasonOffload } from '../libraryPresence'
+import { statusPollMs } from '../itemStatus'
 import { ReleaseSearch } from './ReleaseSearch'
 import { Pager, PageSizePicker, clampPage, sliceForPage } from '../Pager'
 import { mapReplacementObservationsByFileID } from '../replacementObservations'
@@ -1284,6 +1286,15 @@ export function MediaDetailPage() {
     queryKey: ['library-item', id],
     queryFn: () => getLibraryItem(Number(id)),
   })
+  // The status panel's own query (same key, one request): which unticked
+  // seasons the series' mode selects but that have aired episodes missing.
+  // The server decides that, so the Seasons list and the panel agree.
+  const itemStatus = useQuery({
+    queryKey: ['item-status', Number(id)],
+    queryFn: () => getItemStatus(Number(id)),
+    refetchInterval: (q) => statusPollMs(q.state.data),
+    enabled: item.data?.kind === 'series',
+  })
   const seasonMatch=/^#?season-(\d+)$/.exec(location.hash)
   const requestedSeason=seasonMatch?Number(seasonMatch[1]):undefined
   const seasonReady=requestedSeason!==undefined&&item.data?.seasons.some(season=>season.number===requestedSeason)
@@ -1430,8 +1441,10 @@ export function MediaDetailPage() {
     },
   })
 
-  // First season only: a later season arrives unmonitored. "Monitor and search"
-  // ticks it and searches, in one click, and says what happened.
+  // An unmonitored season that should be acquired — a later season under First
+  // season only, or any unticked season with aired episodes missing.
+  // "Monitor and search" ticks it and searches, in one click, and says what
+  // happened.
   const monitorAndSearch = useMutation({
     mutationFn: async (v: { season: number; label: string }) => {
       await setSeasonMonitored(Number(id), v.season, true)
@@ -1440,6 +1453,7 @@ export function MediaDetailPage() {
     onSuccess: (res, v) => {
       setAutoMsg(`${v.label} monitored. ${describeAutoSearch(res)}`)
       void qc.invalidateQueries({ queryKey: ['library-item', id] })
+      void qc.invalidateQueries({ queryKey: ['item-status'] })
       void qc.invalidateQueries({ queryKey: ['library'] })
       void qc.invalidateQueries({ queryKey: ['wanted'] })
     },
@@ -1792,6 +1806,9 @@ export function MediaDetailPage() {
               // The season flag only means "new episodes inherit it"; what is offloaded is
               // each episode's own flag (a re-acquired episode of a flagged season is wanted).
               const { episodes: episodesOffloaded, fully: seasonOffloaded } = seasonOffload(s)
+              // An unticked season with aired episodes missing is never acquired;
+              // offer the one-click fix instead of leaving it to be noticed.
+              const missingAired = s.monitored ? 0 : itemStatus.data?.seasons?.find((st) => st.season === s.number)?.notMonitored ?? 0
               return (
                 <div key={s.number} className="season" id={`season-${s.number}`} style={{scrollMarginTop:100}}>
                   <div className="season-head">
@@ -1823,7 +1840,7 @@ export function MediaDetailPage() {
                       </span>{' '}
                       {label}{' '}
                       <span className="muted">
-                        {have}/{s.episodes.length} on disk{s.monitored ? '' : ' · unmonitored'}
+                        {have}/{s.episodes.length} on disk{s.monitored ? '' : missingAired > 0 ? ` · unmonitored, ${missingAired} aired missing` : ' · unmonitored'}
                       </span>
                       {seasonOffloaded && <> <span className="pill pill-warning">offloaded</span></>}
                     </button>
@@ -1831,7 +1848,7 @@ export function MediaDetailPage() {
                       <button className="btn-accent" disabled={reacq.isPending} onClick={() => reacq.mutate({ request: { scope: 'season', season: s.number }, label })}>Re-acquire</button>
                     ) : (
                       <>
-                        {m.monitor === 'first_season' && !s.monitored && s.number > 0 && (
+                        {!s.monitored && s.number > 0 && (m.monitor === 'first_season' || missingAired > 0) && (
                           <button className="btn-accent" disabled={monitorAndSearch.isPending} title="Monitor this season and search for it now"
                             onClick={() => monitorAndSearch.mutate({ season: s.number, label })}>
                             {monitorAndSearch.isPending ? 'Searching…' : 'Monitor and search'}

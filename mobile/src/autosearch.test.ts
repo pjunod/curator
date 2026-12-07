@@ -131,3 +131,19 @@ describe('describeAutoSearch with unsearched indexers', () => {
     expect(mixed).toContain('1 other season comparison was completed too recently')
   })
 })
+
+describe('describeAutoSearch with an unticked season', () => {
+  const unticked = target({ wantableId: 'season:136:4', label: 'The Gilded Age season 4', skipped: 'unmonitored' })
+
+  it('names the season instead of blaming series monitoring', () => {
+    const msg = describeAutoSearch(result([unticked]))
+    expect(msg).toContain('The Gilded Age season 4 has aired episodes missing but is not monitored')
+    expect(msg).not.toContain('Turn monitoring on')
+  })
+
+  it('keeps the recent-comparison answer and adds the season', () => {
+    const msg = describeAutoSearch(result([target({ skipped: 'compared_recently' }), unticked]))
+    expect(msg).toContain('compared moments ago')
+    expect(msg).toContain('The Gilded Age season 4')
+  })
+})

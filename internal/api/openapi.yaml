@@ -6786,10 +6786,12 @@ components:
 
     StatusSeason:
       type: object
-      required: [season, episodes, inCinema, onDisk, active, summary]
+      required: [season, episodes, known, notMonitored, inCinema, onDisk, active, summary]
       properties:
         season: { type: integer }
         episodes: { type: integer }
+        known: { type: integer, description: Every episode the metadata lists; 0 means announced with none yet. }
+        notMonitored: { type: integer, description: Regular episodes that have aired with no file and are not offloaded or selected. }
         inCinema: { type: integer }
         onDisk: { type: integer }
         active: { type: boolean }

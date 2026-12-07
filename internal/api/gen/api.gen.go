@@ -5471,9 +5471,15 @@ type StatusSeason struct {
 	Download *StatusDownload `json:"download,omitempty"`
 	Episodes int             `json:"episodes"`
 	InCinema int             `json:"inCinema"`
-	OnDisk   int             `json:"onDisk"`
-	Season   int             `json:"season"`
-	Summary  string          `json:"summary"`
+
+	// Known Every episode the metadata lists; 0 means announced with none yet.
+	Known int `json:"known"`
+
+	// NotMonitored Regular episodes that have aired with no file and are not offloaded or selected.
+	NotMonitored int    `json:"notMonitored"`
+	OnDisk       int    `json:"onDisk"`
+	Season       int    `json:"season"`
+	Summary      string `json:"summary"`
 }
 
 // StatusStage defines model for StatusStage.

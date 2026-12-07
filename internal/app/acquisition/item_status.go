@@ -141,14 +141,24 @@ type StatusEpisode struct {
 
 // StatusSeason is one season's summary over its monitored, aired episodes;
 // its season-pack download is shown here once, not on every episode.
+//
+// Known counts every episode the metadata lists, so a season announced with
+// none yet (Known 0) reads as that rather than as an empty track.
+// NotMonitored counts aired episodes with no file, not offloaded, in a season
+// that is unticked although the series' monitoring mode selects it (see
+// untickedWantedSeason): nothing will acquire them until the season is
+// ticked, and the panel says so instead of a bare "0 of 0". A season the
+// mode leaves out on purpose is not counted.
 type StatusSeason struct {
-	Season   int             `json:"season"`
-	Episodes int             `json:"episodes"`
-	InCinema int             `json:"inCinema"`
-	OnDisk   int             `json:"onDisk"`
-	Active   bool            `json:"active"`
-	Summary  string          `json:"summary"`
-	Download *StatusDownload `json:"download,omitempty"`
+	Season       int             `json:"season"`
+	Episodes     int             `json:"episodes"`
+	Known        int             `json:"known"`
+	NotMonitored int             `json:"notMonitored"`
+	InCinema     int             `json:"inCinema"`
+	OnDisk       int             `json:"onDisk"`
+	Active       bool            `json:"active"`
+	Summary      string          `json:"summary"`
+	Download     *StatusDownload `json:"download,omitempty"`
 }
 
 // ItemStatus is GET /library/{id}/status.
@@ -1094,7 +1104,8 @@ func episodeSummary(st []StatusStage, inPack bool) (string, int64) {
 // episode's strip.
 func (f statusFacts) season(sn domain.Season, episodes bool) (StatusSeason, []StatusEpisode) {
 	today := f.now.Format("2006-01-02")
-	sum := StatusSeason{Season: sn.Number}
+	sum := StatusSeason{Season: sn.Number, Known: len(sn.Episodes)}
+	untickedWanted := untickedWantedSeason(f.item, sn)
 	var pack *sqlite.Download
 	inPack := 0
 	var eps []StatusEpisode
@@ -1112,6 +1123,9 @@ func (f statusFacts) season(sn domain.Season, episodes bool) (StatusSeason, []St
 				}
 			}
 		}
+		if untickedWanted && !e.Offloaded() && len(f.epFiles[e.ID]) == 0 && e.AirDate != "" && e.AirDate <= today {
+			sum.NotMonitored++
+		}
 		if !counted(e, len(f.epFiles[e.ID]), today) {
 			continue
 		}
@@ -1124,8 +1138,14 @@ func (f statusFacts) season(sn domain.Season, episodes bool) (StatusSeason, []St
 		}
 	}
 	sum.Summary = fmt.Sprintf("%d of %d in cinema", sum.InCinema, sum.Episodes)
+	if sum.Known == 0 {
+		sum.Summary = "no episodes announced yet"
+	}
 	if inPack > 0 {
 		sum.Summary += fmt.Sprintf(" · %d in one season pack", inPack)
+	}
+	if sum.NotMonitored > 0 {
+		sum.Summary += fmt.Sprintf(" · %s aired, not monitored", plural(sum.NotMonitored, "episode"))
 	}
 	sum.Download = f.statusDownload(pack)
 	return sum, eps

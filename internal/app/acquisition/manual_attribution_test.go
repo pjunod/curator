@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -532,5 +533,33 @@ func TestFreshManualRequestDuringExpiredSeasonEpochIsImmediatelyEligible(t *test
 	next, err := db.ClaimInteractiveJob(ctx, "reserved", nil, time.Hour)
 	if err != nil || next.ID != job.ID {
 		t.Fatalf("fresh request was parked: %+v %v", next, err)
+	}
+}
+
+// An unticked season with aired episodes missing is not searched, and the
+// outcome says so by name instead of returning no targets at all.
+func TestSeriesAutoSearchNamesAnUntickedSeasonWithAiredEpisodes(t *testing.T) {
+	ctx := context.Background()
+	svc, db, itemID, _ := seriesFixture(t)
+	if _, err := db.W.ExecContext(ctx, `UPDATE seasons SET monitored = 0 WHERE media_item_id = ? AND number > 0`, itemID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.W.ExecContext(ctx, `UPDATE episodes SET monitored = 0 WHERE media_item_id = ?`, itemID); err != nil {
+		t.Fatal(err)
+	}
+	out, err := svc.AutoSearchItem(ctx, itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Targets) == 0 {
+		t.Fatal("an unticked season with aired episodes missing must be reported")
+	}
+	for _, tg := range out.Targets {
+		if tg.Skipped != SkipUnmonitored || !strings.HasPrefix(tg.WantableID, fmt.Sprintf("season:%d:", itemID)) {
+			t.Fatalf("target = %+v, want an unmonitored season", tg)
+		}
+	}
+	if n, _ := seasonJobManual(t, db); n != 0 {
+		t.Fatalf("queued %d season jobs for unticked seasons", n)
 	}
 }

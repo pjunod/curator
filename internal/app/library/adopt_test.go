@@ -789,3 +789,78 @@ func TestMissingListReportsTheCurrentPath(t *testing.T) {
 		t.Fatalf("want the current path %q reported, got %+v", moved, after.MissingItems)
 	}
 }
+
+// seasonsProvider answers GetSeries with seasons, so adoption has aired and
+// unaired ones to decide between.
+type seasonsProvider struct {
+	adoptProvider
+	seasons []domain.Season
+}
+
+func (p seasonsProvider) GetSeries(ctx context.Context, id int64) (domain.MediaItem, error) {
+	item, err := p.adoptProvider.GetSeries(ctx, id)
+	item.Seasons = p.seasons
+	return item, err
+}
+
+// Adopting a folder is not a request to download what already aired, but the
+// show continuing is wanted: the series is stored as New seasons, so a season
+// known but empty at adoption is acquired when it airs (ADR 0010 §6).
+func TestAdoptedSeriesWantsSeasonsThatBeginLater(t *testing.T) {
+	svc, _, _ := newService(t)
+	svc.meta = seasonsProvider{
+		adoptProvider: adoptProvider{series: []ports.SearchResult{series(10, "The Gilded Age", 2022)}},
+		seasons: []domain.Season{
+			{Number: 1, Episodes: []domain.Episode{{SeasonNumber: 1, EpisodeNumber: 1, AirDate: "2022-01-24"}}},
+			{Number: 2, Episodes: []domain.Episode{{SeasonNumber: 2, EpisodeNumber: 1, AirDate: "2023-10-29"}}},
+			{Number: 3},
+		},
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	folder := filepath.Join(root, "The Gilded Age")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddRootFolder(ctx, root, domain.RootKindOf(domain.KindSeries)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AdoptOne(ctx, folder, series(10, "The Gilded Age", 2022), false); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := svc.List(ctx, domain.KindSeries)
+	if len(items) != 1 {
+		t.Fatalf("want one adopted series, got %+v", items)
+	}
+	item, err := svc.Get(ctx, items[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Monitor != "new_seasons" || item.MonitorSeason != 3 {
+		t.Fatalf("adopted policy = %q from season %d, want new_seasons from 3", item.Monitor, item.MonitorSeason)
+	}
+	for _, sn := range item.Seasons {
+		if want := sn.Number == 3; sn.Monitored != want {
+			t.Errorf("season %d monitored = %v, want %v", sn.Number, sn.Monitored, want)
+		}
+	}
+
+	// Season 3 airs: its episodes arrive selected, as the season is.
+	svc.meta = seasonsProvider{
+		adoptProvider: adoptProvider{series: []ports.SearchResult{series(10, "The Gilded Age", 2022)}},
+		seasons: []domain.Season{
+			{Number: 1, Episodes: []domain.Episode{{SeasonNumber: 1, EpisodeNumber: 1, AirDate: "2022-01-24"}}},
+			{Number: 2, Episodes: []domain.Episode{{SeasonNumber: 2, EpisodeNumber: 1, AirDate: "2023-10-29"}}},
+			{Number: 3, Episodes: []domain.Episode{{SeasonNumber: 3, EpisodeNumber: 1, AirDate: "2026-11-01"}}},
+		},
+	}
+	got, err := svc.RefreshItem(ctx, item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sn := range got.Seasons {
+		if sn.Number == 3 && (!sn.Monitored || len(sn.Episodes) != 1 || !sn.Episodes[0].Monitored) {
+			t.Fatalf("season begun after adoption = %+v, want it and its episode selected", sn)
+		}
+	}
+}

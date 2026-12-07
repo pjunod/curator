@@ -619,7 +619,7 @@ export interface StatusDownload {
   rateBps?: number; etaSeconds?: number; stage?: string; stageSince?: number; episodes?: number
 }
 export interface StatusCinema { deliveryId: number; notifierId: number; status: string; waitingOn?: string; visibleAt?: number; itemIds?: number[]; error?: string; warnings?: string[] }
-export interface StatusSeason { season: number; episodes: number; inCinema: number; onDisk: number; active: boolean; summary: string; download?: StatusDownload }
+export interface StatusSeason { season: number; episodes: number; known: number; notMonitored: number; inCinema: number; onDisk: number; active: boolean; summary: string; download?: StatusDownload }
 export interface StatusEpisode {
   episodeId: number; season: number; episode: number; title?: string; wantableId: string; summary: string; at?: number
   inPack: boolean; downloadId?: number; cinema?: StatusCinema; stages: StatusStage[]
