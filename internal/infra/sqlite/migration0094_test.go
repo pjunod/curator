@@ -37,6 +37,10 @@ func TestMigration0094RaisesSeasonsThatBeganAfterAdoption(t *testing.T) {
 		exec(`INSERT INTO media_items(id,kind,title,sort_title,added_at,updated_at,monitor_since,offloaded_at) VALUES(?,'series','S','s',?,?,?,?)`,
 			id, added, added, since, offloaded)
 	}
+	adopted := func(id int64, since string) {
+		item(id, since, 0)
+		exec(`UPDATE media_items SET monitor='none', origin='adopted' WHERE id=?`, id)
+	}
 	season := func(item int64, n, mon int, offloaded int64) {
 		exec(`INSERT INTO seasons(media_item_id,number,monitored,offloaded_at) VALUES(?,?,?,?)`, item, n, mon, offloaded)
 	}
@@ -94,6 +98,20 @@ func TestMigration0094RaisesSeasonsThatBeganAfterAdoption(t *testing.T) {
 	episode(4, 1, 1, "2022-01-01", 0, false)
 	season(4, 2, 0, 0)
 	episode(4, 2, 1, "2026-11-01", 0, false)
+
+	// 5: adopted between 0036 and this release, stored as 'none'.
+	adopted(5, "2026-07-24")
+	season(5, 1, 0, 0)
+	episode(5, 1, 1, "2022-01-01", 0, true)
+	season(5, 2, 0, 0)
+	episode(5, 2, 1, "2026-11-01", 0, false)
+
+	// 6: adopted, but a person later chose Manual selection in Edit.
+	adopted(6, "2026-09-01")
+	season(6, 1, 0, 0)
+	episode(6, 1, 1, "2022-01-01", 0, true)
+	season(6, 2, 0, 0)
+	episode(6, 2, 1, "2026-11-01", 0, false)
 
 	if err := goose.UpToContext(ctx, db.W, "migrations", 94); err != nil {
 		t.Fatal(err)
@@ -162,6 +180,12 @@ func TestMigration0094RaisesSeasonsThatBeganAfterAdoption(t *testing.T) {
 	}
 	if mode, since, _ := policy(4); mode != "all" || since != "2026-07-24" || seasonMon(4, 2) {
 		t.Errorf("series 4 changed: %q %q", mode, since)
+	}
+	if mode, since, boundary := policy(5); mode != "new_seasons" || since != "2026-07-24" || boundary != 2 || !seasonMon(5, 2) || !episodeMons(5, 2)[0] || seasonMon(5, 1) {
+		t.Errorf("series adopted as 'none' = %q %q %d", mode, since, boundary)
+	}
+	if mode, _, _ := policy(6); mode != "none" || seasonMon(6, 2) {
+		t.Errorf("a later Manual selection was overridden: %q", mode)
 	}
 	if !episodeMons(2, 1)[0] {
 		t.Error("a checked episode was cleared")

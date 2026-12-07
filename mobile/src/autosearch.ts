@@ -23,8 +23,16 @@ export function describeAutoSearch(res: AutoSearchResult, now: Date = new Date()
   // compared again; saying "queued" for it would be a button that lies.
   const compared = res.targets.filter(t => t.skipped === 'compared_recently')
   const repeat = compared.length ? ` ${compared.length} other season comparison${compared.length === 1 ? ' was' : 's were'} completed too recently to repeat.` : ''
-  if (queued.length) return `Queued ${queued.length} season comparison${queued.length === 1 ? '' : 's'} — search progress appears in System Jobs; selected releases appear in Activity after bounded comparison.${repeat}`
-  if (compared.length && compared.length === res.targets.length) {
+  // An unticked season with aired episodes missing: the server reports it so
+  // the answer names the season instead of "no eligible targets".
+  const unticked = res.targets.filter(t => t.skipped === 'unmonitored' && t.wantableId.startsWith('season:'))
+  const untickedNote = unticked.length
+    ? ` ${unticked.map(t => t.label).join(', ')} ${unticked.length === 1 ? 'has' : 'have'} aired episodes missing but ${unticked.length === 1 ? 'is' : 'are'} not monitored — turn the season on under Seasons, then Auto search again.`
+    : ''
+  if (queued.length) return `Queued ${queued.length} season comparison${queued.length === 1 ? '' : 's'} — search progress appears in System Jobs; selected releases appear in Activity after bounded comparison.${repeat}${untickedNote}`
+  if (unticked.length && unticked.length === res.targets.length) return `Not searched.${untickedNote}`
+  if (compared.length && compared.length + unticked.length === res.targets.length) {
+    if (unticked.length) return `Not searched — the monitored seasons were compared moments ago.${untickedNote}`
     return 'Not searched — this was compared moments ago and what is wanted has not changed. The result is in Activity and System Jobs; try again in ten minutes, or use Interactive search now.'
   }
   if (res.grabbed > 0) {

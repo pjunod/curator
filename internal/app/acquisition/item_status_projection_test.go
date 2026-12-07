@@ -252,35 +252,46 @@ func TestProjectionSeries(t *testing.T) {
 }
 
 // A season announced with no episodes says so instead of "0 of 0", and an
-// unticked season with aired episodes missing is counted and named: those are
-// the two rows that looked broken on an adopted show (ADR 0010 §6).
+// unticked season the series' mode selects, with aired episodes missing, is
+// counted and named: the two rows that looked broken on an adopted show
+// (ADR 0010 §6). What the mode or a person leaves out on purpose is not.
 func TestProjectionSeasonsWithNothingToAcquire(t *testing.T) {
-	f := projSeries()
-	f.item.Seasons = append(f.item.Seasons,
-		domain.Season{Number: 3, Monitored: false, Episodes: []domain.Episode{
-			{ID: 31, SeasonNumber: 3, EpisodeNumber: 1, AirDate: "2026-11-01"},
-			{ID: 32, SeasonNumber: 3, EpisodeNumber: 2, AirDate: "2026-11-08", OffloadedAt: 1},
-			{ID: 33, SeasonNumber: 3, EpisodeNumber: 3, AirDate: "2026-12-20"}, // not aired
-		}},
-		domain.Season{Number: 4, Monitored: true},
-		domain.Season{Number: 0, Monitored: false, Episodes: []domain.Episode{{ID: 1, SeasonNumber: 0, EpisodeNumber: 1, AirDate: "2022-01-01"}}},
-	)
-	st := f.project(-1)
-	by := map[int]StatusSeason{}
-	for _, s := range st.Seasons {
-		by[s.Season] = s
+	build := func(mode string, monitorSeason int, monitored bool) map[int]StatusSeason {
+		f := projSeries()
+		f.item.Monitor, f.item.MonitorSeason, f.item.Monitored = mode, monitorSeason, monitored
+		f.item.Seasons = append(f.item.Seasons,
+			domain.Season{Number: 3, Monitored: false, Episodes: []domain.Episode{
+				{ID: 31, SeasonNumber: 3, EpisodeNumber: 1, AirDate: "2026-11-01"},
+				{ID: 32, SeasonNumber: 3, EpisodeNumber: 2, AirDate: "2026-11-08", OffloadedAt: 1},
+				{ID: 33, SeasonNumber: 3, EpisodeNumber: 3, AirDate: "2026-12-20"}, // not aired
+			}},
+			domain.Season{Number: 4, Monitored: true},
+			domain.Season{Number: 0, Monitored: false, Episodes: []domain.Episode{{ID: 1, SeasonNumber: 0, EpisodeNumber: 1, AirDate: "2022-01-01"}}},
+		)
+		by := map[int]StatusSeason{}
+		for _, s := range f.project(-1).Seasons {
+			by[s.Season] = s
+		}
+		return by
 	}
+	by := build("all", 0, true)
 	if s := by[4]; s.Known != 0 || s.NotMonitored != 0 || s.Summary != "no episodes announced yet" {
 		t.Errorf("empty season = %+v", s)
 	}
 	if s := by[3]; s.Known != 3 || s.NotMonitored != 1 || s.Episodes != 0 || !strings.Contains(s.Summary, "1 episode aired, not monitored") {
-		t.Errorf("unticked season = %+v", s)
+		t.Errorf("unticked season the mode selects = %+v", s)
 	}
-	if s := by[1]; s.NotMonitored != 1 || !strings.Contains(s.Summary, "1 episode aired, not monitored") {
-		t.Errorf("unticked episode in a ticked season = %+v", s)
+	if s := by[1]; s.NotMonitored != 0 || strings.Contains(s.Summary, "not monitored") {
+		t.Errorf("an unticked episode in a ticked season is a person's choice: %+v", s)
 	}
 	if s := by[0]; s.NotMonitored != 0 {
 		t.Errorf("specials are unselected by design and not flagged: %+v", s)
+	}
+	if s := build("new_seasons", 4, true)[3]; s.NotMonitored != 0 {
+		t.Errorf("a season New seasons leaves out is not flagged: %+v", s)
+	}
+	if s := build("all", 0, false)[3]; s.NotMonitored != 0 {
+		t.Errorf("a paused series is not flagged season by season: %+v", s)
 	}
 }
 

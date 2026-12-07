@@ -295,7 +295,7 @@ function Seasons({ client, id, s, onInteractiveSearch, onOpenActivity }: {
           )}
           {sn.notMonitored > 0 ? (
             <Text style={[styles.small, { color: theme.muted }]}>
-              Curator will not acquire {sn.notMonitored === 1 ? 'this aired episode' : `these ${sn.notMonitored} aired episodes`} while season {sn.season} is unticked. Tick it under Seasons, then Auto search.
+              Curator will not acquire {sn.notMonitored === 1 ? 'this aired episode' : `these ${sn.notMonitored} aired episodes`} while season {sn.season} is unticked. Turn it on under Seasons, then Auto search.
             </Text>
           ) : null}
           {sn.download ? (

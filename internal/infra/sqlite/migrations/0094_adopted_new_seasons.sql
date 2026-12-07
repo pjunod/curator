@@ -8,40 +8,45 @@
 -- inherited it as they aired, and it was never acquired, while seasons
 -- announced after the upgrade arrived checked under 'all'.
 --
--- The cohort is identified by that signature, not by origin (0080 recorded
--- every legacy row as 'user'): a series still on 'all' with no boundary, not
--- offloaded, with at least one episode aired before it was added and none of
--- those episodes or their seasons checked. Such a series becomes
--- 'new_seasons' from its add date, with the boundary applyMonitorPreset
--- computes (one past the highest season that began before that date).
+-- Two cohorts, both moved to 'new_seasons' from their add date with the
+-- boundary applyMonitorPreset computes (one past the highest season that
+-- began before that date):
 --
--- Raise only: a season at or past the boundary is checked, with its
--- episodes, when no episode of it has a file and neither it nor the episode
--- is offloaded (ADR 0028). Nothing is ever unchecked; seasons below the
--- boundary are untouched.
+-- 1. Adopted before 0036. Identified by signature, not by origin (0080
+--    recorded every legacy row as 'user'): still on 'all' with no boundary,
+--    at least one episode aired before it was added, and none of those
+--    episodes or their seasons checked.
+-- 2. Adopted from 0036 until this release, when adoption stored 'none': origin
+--    'adopted' (recorded since 0080) and a monitor_since equal to the add
+--    date. A person who later chose Manual selection in Edit moved
+--    monitor_since to that day, so that choice is left alone.
+--
+-- Offloaded series are skipped (ADR 0028).
 CREATE TEMP TABLE adopted_new_seasons AS
 SELECT m.id AS media_item_id,
        date(m.added_at / 1000, 'unixepoch') AS since,
-       1 + (SELECT MAX(e.season_number) FROM episodes e
-             WHERE e.media_item_id = m.id AND e.season_number > 0
-               AND e.air_date != '' AND e.air_date < date(m.added_at / 1000, 'unixepoch')) AS boundary
+       COALESCE(1 + (SELECT MAX(e.season_number) FROM episodes e
+                      WHERE e.media_item_id = m.id AND e.season_number > 0
+                        AND e.air_date != '' AND e.air_date < date(m.added_at / 1000, 'unixepoch')), 0) AS boundary
   FROM media_items m
- WHERE m.kind = 'series' AND m.monitor = 'all' AND m.monitor_since = ''
-   AND m.offloaded_at = 0
-   AND EXISTS (SELECT 1 FROM episodes e
-                WHERE e.media_item_id = m.id AND e.season_number > 0
-                  AND e.air_date != '' AND e.air_date < date(m.added_at / 1000, 'unixepoch'))
-   AND NOT EXISTS (SELECT 1 FROM episodes e
-                     JOIN seasons s ON s.media_item_id = e.media_item_id AND s.number = e.season_number
-                    WHERE e.media_item_id = m.id AND e.season_number > 0
-                      AND e.air_date != '' AND e.air_date < date(m.added_at / 1000, 'unixepoch')
-                      AND (e.monitored = 1 OR s.monitored = 1));
+ WHERE m.kind = 'series' AND m.offloaded_at = 0
+   AND ((m.monitor = 'all' AND m.monitor_since = ''
+         AND EXISTS (SELECT 1 FROM episodes e
+                      WHERE e.media_item_id = m.id AND e.season_number > 0
+                        AND e.air_date != '' AND e.air_date < date(m.added_at / 1000, 'unixepoch'))
+         AND NOT EXISTS (SELECT 1 FROM episodes e
+                           JOIN seasons s ON s.media_item_id = e.media_item_id AND s.number = e.season_number
+                          WHERE e.media_item_id = m.id AND e.season_number > 0
+                            AND e.air_date != '' AND e.air_date < date(m.added_at / 1000, 'unixepoch')
+                            AND (e.monitored = 1 OR s.monitored = 1)))
+     OR (m.monitor = 'none' AND m.origin = 'adopted'
+         AND m.monitor_since = date(m.added_at / 1000, 'unixepoch')));
 
 CREATE TEMP TABLE adopted_new_season_rows AS
 SELECT s.media_item_id, s.number
   FROM seasons s
   JOIN adopted_new_seasons a ON a.media_item_id = s.media_item_id
- WHERE s.number >= a.boundary AND s.offloaded_at = 0
+ WHERE s.number > 0 AND s.number >= a.boundary AND s.offloaded_at = 0
    AND NOT EXISTS (SELECT 1 FROM episodes e
                      JOIN media_file_episodes l ON l.episode_id = e.id
                     WHERE e.media_item_id = s.media_item_id AND e.season_number = s.number);

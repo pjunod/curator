@@ -129,11 +129,21 @@ Before series monitoring was stored (v0.34, migration 0036) adoption applied
 manual selection once and the migration then labelled those series *All
 episodes*. A season that was known but empty at adoption kept its unchecked
 flag, its episodes inherited it as they aired, and the season was never
-acquired while seasons announced after the upgrade were. Migration 0094
-repairs that cohort once, raise-only: series still on *All episodes* with no
-recorded boundary and every pre-adoption episode unselected move to New
-seasons from their adoption date, and their later seasons with no files that
-are not offloaded (ADR 0028) are selected. Nothing is unselected.
+acquired while seasons announced after the upgrade were. From 0036 until
+this amendment adoption stored manual selection, so later seasons were never
+selected at all. Migration 0094 repairs both cohorts once, raise-only: series
+still on *All episodes* with no recorded boundary and every pre-adoption
+episode unselected, and adopted series still on manual selection from their
+adoption date, move to New seasons from that date; their later seasons with
+no files that are not offloaded (ADR 0028) are selected. Nothing is
+unselected. The migration cannot tell an inherited unchecked flag from one a
+person set by hand, so a later file-less season someone unchecked on such a
+series is selected again; the dry run against the live library found four
+series affected.
+
+A season already airing at adoption counts as begun, as New seasons defines
+it, so its remaining episodes stay unselected. The status panel and Auto
+search flag an unselected season only when the series' mode selects it.
 
 ## Consequences
 

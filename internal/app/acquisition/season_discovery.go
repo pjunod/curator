@@ -1176,7 +1176,7 @@ func (s *Service) enqueueItemSeasons(ctx context.Context, item domain.MediaItem)
 				// aired episodes missing is the usual reason a show "won't
 				// download", and leaving it out made the answer "no eligible
 				// targets" instead of naming the season.
-				if copyID == 0 && season.Number > 0 && airedMissing(season, today) > 0 {
+				if copyID == 0 && untickedWantedSeason(item, season) && airedMissing(season, today) > 0 {
 					out.Targets = append(out.Targets, AutoSearchTarget{
 						WantableID: fmt.Sprintf("season:%d:%d", item.ID, season.Number),
 						Label:      fmt.Sprintf("%s season %d", item.Title, season.Number),
@@ -1208,6 +1208,17 @@ func (s *Service) enqueueItemSeasons(ctx context.Context, item domain.MediaItem)
 		}
 	}
 	return out, nil
+}
+
+// untickedWantedSeason: a regular season the series' monitoring mode selects
+// but that is unticked, on a series that is not paused and not offloaded.
+// Its aired episodes will never be acquired, and nothing chose that: the
+// case the status panel and auto search name (ADR 0010 §6). A season the
+// mode leaves out (New seasons, Latest, First season only, Manual) is a
+// choice and is not flagged.
+func untickedWantedSeason(item domain.MediaItem, season domain.Season) bool {
+	return item.Monitored && !item.Offloaded() && season.Number > 0 && !season.Monitored &&
+		!season.Offloaded() && item.PolicyWantsSeason(season.Number)
 }
 
 // airedMissing counts a season's episodes that have aired by today (UTC),
