@@ -81,11 +81,13 @@ func (f offloadFixture) start(t *testing.T, req OffloadRequest, p OffloadPreview
 func (f offloadFixture) wait(t *testing.T, id string) OffloadStatus {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
+	var last OffloadStatus
 	for time.Now().Before(deadline) {
 		st, err := f.svc.GetOffload(context.Background(), id)
 		if err != nil {
 			t.Fatal(err)
 		}
+		last = st
 		switch st.State {
 		case "complete", "cancelled", "failed", "needs_review":
 			time.Sleep(20 * time.Millisecond) // the goroutine releases the lease just after
@@ -93,7 +95,7 @@ func (f offloadFixture) wait(t *testing.T, id string) OffloadStatus {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("offload %s did not finish", id)
+	t.Fatalf("offload %s did not finish: %+v", id, last)
 	return OffloadStatus{}
 }
 
@@ -607,7 +609,7 @@ func TestOffloadSerialisesWithReacquireAndFencesDownloads(t *testing.T) {
 	f := newOffloadFixture(t)
 	ctx := context.Background()
 	m, _, _ := f.movieWithFiles(t)
-	unlock, err := f.svc.reserveItem(ctx, m.ID)
+	unlock, err := f.svc.reserveItem(ctx, m.ID, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

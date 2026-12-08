@@ -716,9 +716,7 @@ func (s *Service) activateQueuedOffload(ctx context.Context, op sqlite.OffloadOp
 	if why := s.offloadMountProblem(stored.Roots); why != "" {
 		return false, s.db.SetQueuedOffloadReason(ctx, op.ID, "Waiting for the library share: "+why)
 	}
-	reserveCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	unlock, err := s.reserveItem(reserveCtx, op.ItemID)
-	cancel()
+	unlock, err := s.reserveItem(ctx, op.ItemID, 100*time.Millisecond)
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			return false, s.db.SetQueuedOffloadReason(ctx, op.ID, "Waiting for acquisition work on this title")
@@ -766,11 +764,18 @@ func newOffloadID() string {
 // reserveItem takes the per-copy acquisition reservation of every copy of the
 // item, in ascending copy order, so an automatic grab, a Re-acquire and an
 // Offload of the item never interleave.
-func (s *Service) reserveItem(ctx context.Context, itemID int64) (func(), error) {
+//
+// wait bounds only the time spent behind another holder of a reservation.
+// The copies are read first, under ctx alone: a deadline that also covered
+// the read made a slow database look like a busy title, and an Offload told
+// its title was busy waits for the next worker tick.
+func (s *Service) reserveItem(ctx context.Context, itemID int64, wait time.Duration) (func(), error) {
 	copies, err := s.db.ListMediaCopies(ctx, itemID)
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	ids := []int64{0}
 	for _, c := range copies {
 		ids = append(ids, c.ID)

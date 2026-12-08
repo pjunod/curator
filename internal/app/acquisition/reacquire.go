@@ -173,9 +173,7 @@ func (s *Service) Reacquire(ctx context.Context, req ReacquireRequest) (Reacquir
 	}
 	// Serialised with Offload, and with an automatic grab, on the item's
 	// per-copy reservations. Bounded: a held title is answered, not awaited.
-	rctx, stop := context.WithTimeout(ctx, reacquireReserveWait)
-	unlock, err := s.reserveItem(rctx, req.ItemID)
-	stop()
+	unlock, err := s.reserveItem(ctx, req.ItemID, reacquireReserveWait)
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			res, serr := s.reacquireState(ctx, sc)

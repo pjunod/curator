@@ -35,6 +35,15 @@ func (r *acquisitionReservations) acquire(ctx context.Context, w domain.Wantable
 	}
 	r.mu.Unlock()
 
+	// A free reservation is taken whatever the context says. select picks
+	// at random among ready cases, so a caller whose deadline ran out on the
+	// way here (a slow read on a loaded host) would otherwise be refused an
+	// uncontended reservation half the time, and told the title was busy.
+	select {
+	case <-lock:
+		return func() { lock <- struct{}{} }, nil
+	default:
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()

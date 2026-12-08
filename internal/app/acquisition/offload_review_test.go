@@ -31,7 +31,7 @@ func TestReacquireRechecksForAnOffloadAfterReserving(t *testing.T) {
 	f := newOffloadFixture(t)
 	ctx := context.Background()
 	id := f.offloadedMovie(t)
-	unlock, err := f.svc.reserveItem(ctx, id)
+	unlock, err := f.svc.reserveItem(ctx, id, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestReacquireAnswersInsteadOfHangingWhenTheTitleIsHeld(t *testing.T) {
 	old := reacquireReserveWait
 	reacquireReserveWait = 50 * time.Millisecond
 	t.Cleanup(func() { reacquireReserveWait = old })
-	unlock, err := f.svc.reserveItem(ctx, id)
+	unlock, err := f.svc.reserveItem(ctx, id, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
