@@ -46,3 +46,44 @@ supplements failed receipts from one bounded recent history page, requiring
 both the job ID and transfer token. History supplies only measurements; the
 receipt retains outcome and blame authority. Unavailable measurements retain
 the conservative full-release bandwidth charge.
+
+## Addendum — one slow indexer does not hold a comparison; open searches are visible (0.58.3, 2026-12-08)
+
+**Back-off degrades a scope.** A season comparison used to wait until every
+indexer had answered. An indexer that asked to slow down (429, `RetryAt`,
+its stored retry delay) therefore held the decision until it recovered, and
+because a started comparison holds the one admission slot, every other
+season search queued behind it. Now, once every scope still open is waiting
+more than two minutes on a provider back-off and another indexer (not one
+of those waiting: excluding a scope drops its indexer's evidence) has
+answered the season query in full, those scopes are excluded as degraded
+(reason "provider back-off until …; decided without it", keeping their
+`RetryAt`) and the comparison decides on what came back. Failures and auth
+errors already degraded a scope; this only adds back-off. While no indexer has
+answered, or the wait is under two minutes, it still waits.
+
+An indexer whose request allowance (this install's own daily budget) runs
+out mid-comparison is excluded the same way, by the owner's decision on
+2026-12-08: admission already avoids opening work the allowance cannot
+finish, so running out mid-way is an interruption, and the upgrade path
+covers a worse pick. Its reason reads "request allowance used up until …".
+
+**Follow-up.** A comparison that decided without an indexer ends its epoch
+as incomplete, as before, but wakes when the excluded indexer can next be
+asked (clamped to one hour to a day) instead of a flat day. The follow-up
+re-reads what is wanted: if every target met the profile, it has nothing to
+do; otherwise the late indexer's releases compete through the normal
+upgrade path. Accepted cost: an episode grabbed below target may be
+downloaded twice, and singles grabbed now can be duplicated by a pack found
+later (as for any incomplete discovery).
+
+**Open searches are a read-only projection.** The item page and Activity →
+Searches read queued and leased `acquisition.season` jobs: the payload
+checkpoint (`started`, `scopes`, `releases`, `manual`, `trigger`) and the
+deferral reason the queue stores on the row. Reasons map to stable codes
+(`provider_backoff`, `allowance_spent`, `behind_comparison`, `capacity`,
+`active_downloads`, `indexer_retry`, `library_changed`, `restarting`,
+`regrab`, `promoted`, `next_epoch`); a test fails if a deferral reason in the
+code has no code. These payload fields and codes are now a contract. The
+admission rule is unchanged: a started comparison holds the slot; a manual
+one waits only behind open manual ones, an automatic one behind any.

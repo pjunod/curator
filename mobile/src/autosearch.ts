@@ -1,4 +1,5 @@
 import type { AutoSearchResult, AutoSearchTarget } from './types'
+import { fmtNextTry } from './itemStatus'
 
 // Kept in step with web/src/autosearch.ts: the same result must read the
 // same way on the phone as in the browser.
@@ -17,7 +18,7 @@ import type { AutoSearchResult, AutoSearchTarget } from './types'
 // The funnel is what makes the difference diagnosable: releases seen →
 // releases that matched this target → releases the profile would accept.
 // Whichever step went to zero first is the answer.
-export function describeAutoSearch(res: AutoSearchResult, now: Date = new Date()): string {
+export function describeAutoSearch(res: AutoSearchResult, now: Date = new Date(), formatTime: (ms: number) => string = (ms) => fmtNextTry(ms, now)): string {
   const queued = res.targets.filter(t => t.skipped === 'queued')
   // A season whose comparison just completed with nothing new to want is not
   // compared again; saying "queued" for it would be a button that lies.
@@ -29,11 +30,16 @@ export function describeAutoSearch(res: AutoSearchResult, now: Date = new Date()
   const untickedNote = unticked.length
     ? ` ${unticked.map(t => t.label).join(', ')} ${unticked.length === 1 ? 'has' : 'have'} aired episodes missing but ${unticked.length === 1 ? 'is' : 'are'} not monitored — turn the season on under Seasons, then Auto search again.`
     : ''
-  if (queued.length) return `Queued ${queued.length} season comparison${queued.length === 1 ? '' : 's'} — search progress appears in System Jobs; selected releases appear in Activity after bounded comparison.${repeat}${untickedNote}`
+  if (queued.length) {
+    const fresh = queued.filter(t => !t.alreadyOpen)
+    const open = queued.filter(t => t.alreadyOpen)
+    const parts = [...(fresh.length ? [queuedSentence(fresh)] : []), ...open.map(t => alreadyOpenSentence(t, formatTime))]
+    return `${parts.join(' ')}${repeat}${untickedNote}`
+  }
   if (unticked.length && unticked.length === res.targets.length) return `Not searched.${untickedNote}`
   if (compared.length && compared.length + unticked.length === res.targets.length) {
     if (unticked.length) return `Not searched — the monitored seasons were compared moments ago.${untickedNote}`
-    return 'Not searched — this was compared moments ago and what is wanted has not changed. The result is in Activity and System Jobs; try again in ten minutes, or use Interactive search now.'
+    return 'Not searched again: this was searched moments ago and nothing has changed. Try again in ten minutes, or use Interactive search.'
   }
   if (res.grabbed > 0) {
     const got = res.targets.filter((t) => t.grabbed)
@@ -125,4 +131,26 @@ function sum(ts: AutoSearchTarget[], f: (t: AutoSearchTarget) => number): number
 function label(ts: AutoSearchTarget[]): string {
   const only = ts.length === 1 ? ts[0] : undefined
   return only ? only.label : `any of the ${ts.length} targets searched`
+}
+
+// seasonLabel names a season from its open search ("Season 4", "Specials"),
+// falling back to the target's own label when the server sent no search.
+function seasonLabel(t: AutoSearchTarget): string {
+  if (!t.search) return t.label
+  return t.search.season === 0 ? 'Specials' : `Season ${t.search.season}`
+}
+
+function queuedSentence(fresh: AutoSearchTarget[]): string {
+  const only = fresh.length === 1 ? fresh[0] : undefined
+  if (only) return `Queued the ${seasonLabel(only)} search. Follow it under Where it stands, or in Activity → Searches.`
+  return `Queued ${fresh.length} season searches. Follow them under Where it stands, or in Activity → Searches.`
+}
+
+function alreadyOpenSentence(t: AutoSearchTarget, formatTime: (ms: number) => string): string {
+  const name = seasonLabel(t)
+  const s = t.search
+  if (!s) return `${name} is already being searched.`
+  if (s.state === 'comparing') return `${name} is already being searched — comparing releases now.`
+  if (s.state === 'queued') return `${name} is already being searched${s.position ? ` — #${s.position} in line` : ' — in line'}.`
+  return `${name} is already being searched. It's ${s.detail}${s.nextAt ? `, next try ${formatTime(s.nextAt)}` : ''}.`
 }

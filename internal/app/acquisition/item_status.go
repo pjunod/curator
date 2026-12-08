@@ -68,10 +68,13 @@ const (
 
 // StatusStage is one of the six stages.
 type StatusStage struct {
-	Key     string   `json:"key"`
-	State   string   `json:"state"`
-	At      int64    `json:"at,omitempty"` // Unix ms; 0 = no time to show
-	Detail  string   `json:"detail,omitempty"`
+	Key    string `json:"key"`
+	State  string `json:"state"`
+	At     int64  `json:"at,omitempty"` // Unix ms; 0 = no time to show
+	Detail string `json:"detail,omitempty"`
+	// NextAt is when a waiting stage next tries (Unix ms); the client says
+	// "next try 8:38 PM". Times never go in Detail.
+	NextAt  int64    `json:"nextAt,omitempty"`
 	Actions []string `json:"actions,omitempty"`
 }
 
@@ -122,6 +125,7 @@ type StatusHeadline struct {
 	Title  string `json:"title"`
 	Detail string `json:"detail,omitempty"`
 	At     int64  `json:"at,omitempty"`
+	NextAt int64  `json:"nextAt,omitempty"`
 }
 
 // StatusEpisode is one episode's strip, with what its actions work on.
@@ -159,6 +163,8 @@ type StatusSeason struct {
 	Active       bool            `json:"active"`
 	Summary      string          `json:"summary"`
 	Download     *StatusDownload `json:"download,omitempty"`
+	// Search is the season's open comparison, if one is queued or running.
+	Search *OpenSearch `json:"search,omitempty"`
 }
 
 // ItemStatus is GET /library/{id}/status.
@@ -192,6 +198,7 @@ type statusFacts struct {
 	pubFiles   map[int64][]sqlite.PublicationFile
 	deliveries []sqlite.Delivery // newest first
 	imported   time.Time         // the last "imported" history event
+	open       []OpenSearch      // the item's open season comparisons
 
 	byDownload map[int64][]int  // download id → delivery indexes
 	byPath     map[string][]int // expected path → delivery indexes
@@ -264,6 +271,11 @@ func (s *Service) statusFacts(ctx context.Context, itemID int64, season int) (st
 	}
 	if f.imported, err = s.db.LastHistoryAt(ctx, itemID, "imported"); err != nil {
 		return f, err
+	}
+	if f.item.Kind == domain.KindSeries {
+		if f.open, err = s.OpenSearches(ctx, itemID); err != nil {
+			return f, err
+		}
 	}
 	if f.rematch, err = s.rematchFacts(ctx, itemID, f.item); err != nil {
 		return f, err
@@ -1074,6 +1086,22 @@ func (f statusFacts) episode(e domain.Episode) (StatusEpisode, *sqlite.Download)
 	out := StatusEpisode{EpisodeID: e.ID, Season: e.SeasonNumber, Episode: e.EpisodeNumber, Title: e.Title, WantableID: epWant,
 		Stages: t.stages, Cinema: t.cinema, DownloadID: dlID(dl), InPack: dl != nil && f.dlEps[dl.ID] > 1}
 	out.Summary, out.At = episodeSummary(t.stages, out.InPack)
+	if o := openSearchFor(f.open, 0, e.SeasonNumber); o != nil && dl == nil && e.Monitored {
+		// An open comparison is newer than any search record: it is what
+		// is happening now, not "not searched".
+		// Only for an episode with nothing on disk: whether one on disk is
+		// in this comparison (below target, or a deep one) is not known here.
+		st := &out.Stages[0]
+		if len(files) == 0 {
+			state := StatusWaiting
+			if o.State == SearchComparing {
+				state = StatusActive
+			}
+			*st = StatusStage{Key: StageSearched, State: state, Detail: o.stageDetail(), NextAt: o.NextAt,
+				Actions: []string{ActionInteractiveSearch}}
+			out.Summary, out.At = o.summaryNote(), 0
+		}
+	}
 	return out, dl
 }
 
@@ -1147,6 +1175,10 @@ func (f statusFacts) season(sn domain.Season, episodes bool) (StatusSeason, []St
 	if sum.NotMonitored > 0 {
 		sum.Summary += fmt.Sprintf(" · %s aired, not monitored", plural(sum.NotMonitored, "episode"))
 	}
+	if o := openSearchFor(f.open, 0, sn.Number); o != nil {
+		sum.Search = o
+		sum.Summary += " · " + o.summaryNote()
+	}
 	sum.Download = f.statusDownload(pack)
 	return sum, eps
 }
@@ -1184,6 +1216,15 @@ func seriesHeadline(seasons []StatusSeason) StatusHeadline {
 	case total > 0 && in == total:
 		h.State = StatusDone
 	}
+	if h.Detail == "" {
+		for _, s := range seasons {
+			if s.Search != nil {
+				h.Detail = seasonLabel(s.Season) + " " + s.Search.summaryNote()
+				h.NextAt = s.Search.NextAt
+				break
+			}
+		}
+	}
 	return h
 }
 
@@ -1214,6 +1255,10 @@ func (s *Service) CancelAndBlocklist(ctx context.Context, id int64) error {
 // ErrNothingToConfirm: the item has no files, or no notifier reports to
 // Cinema.
 var ErrNothingToConfirm = errors.New("nothing to confirm")
+
+// ErrNoCinema: no enabled Cinema notifier reports imports, so there is
+// nobody to ask. It is an ErrNothingToConfirm.
+var ErrNoCinema = fmt.Errorf("%w: no enabled cinema notifier with import notifications on", ErrNothingToConfirm)
 
 // ConfirmInCinema asks Cinema to scan the item's folders (or one episode's)
 // with its current files as the expected files, through the same outbox an
@@ -1271,7 +1316,7 @@ func (s *Service) ConfirmInCinema(ctx context.Context, itemID, episodeID int64) 
 		}
 	}
 	if len(subs) == 0 {
-		return 0, fmt.Errorf("%w: no enabled cinema notifier with import notifications on", ErrNothingToConfirm)
+		return 0, ErrNoCinema
 	}
 	if err := s.db.EnqueueDeliveries(ctx, subs); err != nil {
 		return 0, err
