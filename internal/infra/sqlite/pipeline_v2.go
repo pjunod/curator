@@ -1497,6 +1497,10 @@ func (d *DB) ExistingPublicationPaths(ctx context.Context) (map[string]bool, err
 		}
 		paths = append(paths, p)
 	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
