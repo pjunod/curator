@@ -56,6 +56,8 @@ import { OffloadDialog, OffloadOperations } from '../OffloadDialog'
 import { ItemStatusPanel } from '../ItemStatusPanel'
 import { seasonOffload } from '../libraryPresence'
 import { statusPollMs } from '../itemStatus'
+import { airedYears } from '../airedYears'
+import { iso } from '../calendar'
 import { ReleaseSearch } from './ReleaseSearch'
 import { Pager, PageSizePicker, clampPage, sliceForPage } from '../Pager'
 import { mapReplacementObservationsByFileID } from '../replacementObservations'
@@ -1528,7 +1530,7 @@ export function MediaDetailPage() {
         )}
         <div className="detail-info">
           <h1>
-            {m.title} <span className="muted">({m.year || '—'})</span>
+            {m.title} <span className="muted title-years">({airedYears(m, iso(new Date())) || '—'})</span>
           </h1>
           <div className="detail-facts muted">
             <span className="pill pill-neutral">

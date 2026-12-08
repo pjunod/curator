@@ -47,7 +47,7 @@ both the job ID and transfer token. History supplies only measurements; the
 receipt retains outcome and blame authority. Unavailable measurements retain
 the conservative full-release bandwidth charge.
 
-## Addendum — one slow indexer does not hold a comparison; open searches are visible (0.57.2, 2026-12-08)
+## Addendum — one slow indexer does not hold a comparison; open searches are visible (0.58.2, 2026-12-08)
 
 **Back-off degrades a scope.** A season comparison used to wait until every
 indexer had answered. An indexer that asked to slow down (429, `RetryAt`,
