@@ -71,3 +71,8 @@
 .storage-link.plain { color:inherit; font-size:inherit; text-align:left; }
 .activity-head-inline { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
 .activity-head-inline p { margin:0; }
+/* The global field min-width (240px) is for forms, not table cells. */
+.after-watching-unit,.library-stores-row select { min-width:0; width:auto; max-width:100%; }
+.after-watching-unit { border:0; background:none; color:var(--text-muted); padding:0 2px; }
+.after-watching-row select:not(.after-watching-unit) { min-width:0; width:100%; }
+.after-watching input[type='number'] { background:var(--bg-raised); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:4px 8px; font:inherit; font-size:12px; }
