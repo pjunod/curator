@@ -389,7 +389,7 @@ restart, and publications left in Resolve for their subtitles and `.nfo`s.
     and cleanup status. Committed placement and Cinema notification continue
     through the existing outbox.
 
-## Addendum — the Cinema confirmation sweep (0.58.2, 2026-12-08)
+## Addendum — the Cinema confirmation sweep (0.58.3, 2026-12-08)
 
 The outbox gains an unattended writer. Files that never had a scan request
 (imported before sub-deliveries were recorded, adopted by a scan, added by
