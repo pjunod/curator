@@ -62,7 +62,8 @@ func TestMonitorNeedsConsecutiveSamplesBothWays(t *testing.T) {
 		t.Fatal("a fast mount is ok")
 	}
 	// Two slow samples are not yet saturation; the third is.
-	if step(400) != StateOK || step(400) != StateOK {
+	first, second := step(400), step(400)
+	if first != StateOK || second != StateOK {
 		t.Fatal("state moved before three consecutive samples")
 	}
 	if step(400) != StateSaturated {

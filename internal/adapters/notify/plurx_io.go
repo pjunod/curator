@@ -36,7 +36,7 @@ func (p *Plurx) SystemIO(ctx context.Context) ([]byte, error) {
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, fmt.Errorf("this Cinema does not report disk activity yet (404); it needs a release with GET /api/v1/system/io")
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("Cinema returned %d: %s", resp.StatusCode, summarize(raw))
+		return nil, fmt.Errorf("cinema returned %d: %s", resp.StatusCode, summarize(raw))
 	}
 	return raw, nil
 }

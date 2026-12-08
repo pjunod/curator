@@ -183,7 +183,7 @@ func TestPlanAfterWatchingEpisodes(t *testing.T) {
 			rule:    rule("episodes", 0, "anyone"),
 			watches: watchAll("alice", 1, 1, 3),
 			want:    []string{"S01E02", "S01E03"},
-		},		{
+		}, {
 			// Keep the last 2 counts episodes still here: with E04 and E05
 			// offloaded already, E02 and E03 stay and only E01 goes.
 			name: "an already offloaded episode is not one of the N kept",
