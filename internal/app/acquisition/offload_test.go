@@ -481,7 +481,14 @@ func TestOffloadWaitsWhileTheShareIsNotMounted(t *testing.T) {
 	if err := os.Rename(hidden, f.root.Path); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	// The waiting attempt records its state before it exits; re-driving while
+	// it is still registered is a no-op, so wait for it rather than a guess.
+	for deadline := time.Now().Add(10 * time.Second); f.svc.offloadRunning(op.ID); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the waiting attempt never exited")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	f.svc.driveOffloads(ctx)
 	st = f.wait(t, op.ID)
 	if st.State != "complete" {
