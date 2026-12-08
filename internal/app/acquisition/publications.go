@@ -1284,19 +1284,33 @@ func (s *Service) publicationManaged(ctx context.Context, downloadID int64, path
 	return false
 }
 
-// isPublicationDirectory reports whether dir is pub's own directory, not one
-// containing it or inside it, compared on storage paths as publicationClaiming
-// matches them: a row keeps its writer's spelling, and a symlinked or
-// bind-mounted completed root gives one directory several.
-func (s *Service) isPublicationDirectory(ctx context.Context, pub sqlite.Publication, dir string) (bool, error) {
-	if filepath.Clean(pub.Path) == filepath.Clean(dir) {
+// publicationDirKey is a publication directory's identity: its parent's
+// storage path (symlinked and bind-mounted ancestors resolved, as
+// storagePath does) with its own name kept. A row keeps its writer's
+// spelling and a symlinked or bind-mounted completed root gives one directory
+// several; this key is the same for all of them. A directory that is itself
+// a link keys as that link, never as its target, so a link's target is never
+// taken for the publication.
+func publicationDirKey(path string, roots []string) string {
+	path = filepath.Clean(path)
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(storagePath(parent, roots), filepath.Base(path))
+}
+
+// samePublicationDirectory reports whether a and b name one publication
+// directory (publicationDirKey).
+func (s *Service) samePublicationDirectory(ctx context.Context, a, b string) (bool, error) {
+	if filepath.Clean(a) == filepath.Clean(b) {
 		return true, nil
 	}
 	roots, err := s.completedRoots(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	return storagePath(filepath.Clean(pub.Path), roots) == storagePath(filepath.Clean(dir), roots), nil
+	return publicationDirKey(a, roots) == publicationDirKey(b, roots), nil
 }
 
 // publicationClaiming finds the publication that claims path: its own

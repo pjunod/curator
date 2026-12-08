@@ -496,6 +496,13 @@ func scanPublication(row interface{ Scan(...any) error }) (Publication, error) {
 }
 
 func insertPublicationTx(ctx context.Context, tx *sql.Tx, p PublicationWrite, now int64) (int64, error) {
+	// A directory already recorded under another spelling is that row: the
+	// write attaches to it (or is refused by it) as to an exact match.
+	if twin, err := publicationTwinPath(ctx, tx, p.Path); err != nil {
+		return 0, err
+	} else if twin != "" {
+		p.Path = twin
+	}
 	if p.Cohort == "" {
 		p.Cohort = "live"
 	}
@@ -571,6 +578,21 @@ func insertPublicationTx(ctx context.Context, tx *sql.Tx, p PublicationWrite, no
 	return id, nil
 }
 
+// publicationTwinPath is the recorded spelling of path's directory when a
+// row holds it under another one, "" when none does or path itself is
+// recorded.
+func publicationTwinPath(ctx context.Context, tx *sql.Tx, path string) (string, error) {
+	var exact bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM publications WHERE path=?)`, path).Scan(&exact); err != nil || exact {
+		return "", err
+	}
+	twin, ok, err := publicationTwin(ctx, tx, path)
+	if err != nil || !ok {
+		return "", err
+	}
+	return twin.Path, nil
+}
+
 // RecordOrphanPublication records, in one write, a committed Runner
 // publication Curator has no download row for: the publication (live, no
 // row), each manifest file discarded{rejected} with reason, and the state
@@ -585,6 +607,11 @@ func (d *DB) RecordOrphanPublication(ctx context.Context, p PublicationWrite, fi
 		return 0, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if twin, err := publicationTwinPath(ctx, tx, p.Path); err != nil {
+		return 0, false, err
+	} else if twin != "" {
+		p.Path = twin
+	}
 	var existing int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM publications WHERE path=?`, p.Path).Scan(&existing); err != nil {
 		return 0, false, err
@@ -648,21 +675,31 @@ func (d *DB) GetPublication(ctx context.Context, id int64) (Publication, error) 
 // spelling either side has it: a row is recorded as its writer spelled it (a
 // Runner path through the client's mappings, or a completed-root scan, which
 // resolves its roots), and one directory reached through a symlinked ancestor
-// has both. The exact spelling wins; otherwise a row whose resolved spelling
-// (publicationPath) is the directory's. Only rows ending in the directory's
-// own name can be it, so the fallback reads the filesystem for those alone.
+// has both. The exact spelling wins; otherwise its twin (publicationTwin).
 func (d *DB) PublicationByPath(ctx context.Context, path string) (Publication, bool, error) {
 	p, err := scanPublication(d.R.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM publications WHERE path=?`, path))
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return p, err == nil, err
 	}
+	return publicationTwin(ctx, d.R, path)
+}
+
+// publicationTwin finds the publication recorded under another spelling of
+// path's directory: the row whose resolved spelling (publicationPath) is
+// path's, a live one before a removed one. Only rows ending in the
+// directory's own name can be it (compared as bytes, a trailing separator
+// allowed), so the filesystem is read for those alone.
+func publicationTwin(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, path string) (Publication, bool, error) {
 	want := publicationPath(path)
-	if want == "" || !filepath.IsAbs(want) {
+	if !filepath.IsAbs(want) || filepath.Dir(want) == want {
 		return Publication{}, false, nil
 	}
 	suffix := string(filepath.Separator) + filepath.Base(want)
-	rows, err := d.R.QueryContext(ctx, `SELECT `+publicationColumns+` FROM publications
-		WHERE length(CAST(path AS BLOB)) > ? AND substr(CAST(path AS BLOB), -?) = CAST(? AS BLOB) ORDER BY id`, len(suffix), len(suffix), suffix)
+	rows, err := q.QueryContext(ctx, `SELECT `+publicationColumns+` FROM publications
+		WHERE substr(CAST(path AS BLOB), -?) = CAST(? AS BLOB) OR substr(CAST(path AS BLOB), -?) = CAST(? AS BLOB)
+		ORDER BY state='removed', id`, len(suffix), suffix, len(suffix)+1, suffix+string(filepath.Separator))
 	if err != nil {
 		return Publication{}, false, err
 	}

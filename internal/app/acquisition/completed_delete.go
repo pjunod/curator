@@ -265,7 +265,7 @@ func (s *Service) publicationWholeDeletable(ctx context.Context, dir string) (*s
 	if err != nil || !ok {
 		return nil, err
 	}
-	if own, err := s.isPublicationDirectory(ctx, pub, dir); err != nil || !own {
+	if own, err := s.samePublicationDirectory(ctx, pub.Path, dir); err != nil || !own {
 		return nil, err
 	}
 	if pub.State == "discovered" || pub.State == "importing" || pub.State == "removed" {

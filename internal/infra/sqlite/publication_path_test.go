@@ -58,11 +58,9 @@ func TestPublicationPathIsOneIdentityAcrossAliases(t *testing.T) {
 	if _, ok, err := db.PublicationByPath(ctx, filepath.Join(filepath.Dir(real), "Show.S01E01")); err != nil || ok {
 		t.Fatalf("a namesake elsewhere matched (%v)", err)
 	}
-	// The exact spelling wins over a resolved twin.
-	twin, err := db.InsertPublication(ctx, PublicationWrite{Kind: "completed", Path: filepath.Join(real, "Show.S01E01"), Cohort: "historical", Source: "none"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The exact spelling wins over a resolved twin (a pair recorded before
+	// writes found their twin).
+	twin := insertRaw(t, db, filepath.Join(real, "Show.S01E01"), "imported")
 	if p, _, _ := db.PublicationByPath(ctx, filepath.Join(real, "Show.S01E01")); p.ID != twin {
 		t.Fatalf("exact spelling returned publication %d, want %d", p.ID, twin)
 	}
@@ -89,4 +87,59 @@ func TestPublicationPathKeepsALinkedDirectoryItself(t *testing.T) {
 	if got := publicationPath("relative/path"); got != "relative/path" {
 		t.Fatalf("relative path = %s, want it untouched", got)
 	}
+}
+
+// A write in one spelling of a directory already recorded in another is that
+// row: an orphan is not recorded beside it, a second write returns it, a live
+// twin is found before a removed one, and a row stored with a trailing
+// separator is a twin too.
+func TestPublicationWritesFindTheirTwin(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	real, alias := aliasedRoot(t)
+	id, err := db.InsertPublication(ctx, PublicationWrite{Kind: "completed", Path: filepath.Join(real, "Old.Payload"), Cohort: "historical", Source: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, inserted, err := db.RecordOrphanPublication(ctx, PublicationWrite{Kind: "completed", Path: filepath.Join(alias, "Old.Payload")}, nil, "test"); err != nil || inserted {
+		t.Fatalf("orphan in the alias spelling inserted=%v (%v), want the recorded twin", inserted, err)
+	}
+	if again, err := db.InsertPublication(ctx, PublicationWrite{Kind: "completed", Path: filepath.Join(alias, "Old.Payload"), Cohort: "historical", Source: "none"}); err != nil || again != id {
+		t.Fatalf("insert in the alias spelling = %d (%v), want publication %d", again, err, id)
+	}
+	if n := countRows(t, db, `SELECT COUNT(*) FROM publications`); n != 1 {
+		t.Fatalf("publications = %d, want 1", n)
+	}
+
+	removed := insertRaw(t, db, filepath.Join(alias, "Twice"), "removed")
+	live := insertRaw(t, db, filepath.Join(real, "Twice")+"/", "imported")
+	if p, ok, err := db.PublicationByPath(ctx, filepath.Join(alias, "Twice")); err != nil || !ok || p.ID != removed {
+		t.Fatalf("exact spelling = %d %v %v, want the exact row %d", p.ID, ok, err, removed)
+	}
+	other := filepath.Join(filepath.Dir(alias), "alias2")
+	if err := os.Symlink(real, other); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok, err := db.PublicationByPath(ctx, filepath.Join(other, "Twice")); err != nil || !ok || p.ID != live {
+		t.Fatalf("twin = %d %v %v, want the live row %d (stored with a trailing separator)", p.ID, ok, err, live)
+	}
+}
+
+func insertRaw(t *testing.T, db *DB, path, state string) int64 {
+	t.Helper()
+	res, err := db.W.ExecContext(context.Background(), `INSERT INTO publications (kind, path, state, cohort, discovered_at, updated_at) VALUES ('completed', ?, ?, 'live', 1, 1)`, path, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	return id
+}
+
+func countRows(t *testing.T, db *DB, query string) int {
+	t.Helper()
+	var n int
+	if err := db.R.QueryRowContext(context.Background(), query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
