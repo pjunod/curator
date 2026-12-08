@@ -183,8 +183,8 @@ func TestSeasonComparisonDecidesWithoutABackedOffIndexer(t *testing.T) {
 	}
 }
 
-// What still waits: nobody has answered yet, a back-off within the grace,
-// and this install's own spent request allowance.
+// What still waits: nobody has answered yet, or a wait within the grace. A
+// spent request allowance is excluded like a back-off.
 func TestSeasonComparisonStillWaitsWhenItCannotDecide(t *testing.T) {
 	now := time.Now()
 	answered := discoveryScope{IndexerID: 1, Complete: true}
@@ -199,8 +199,9 @@ func TestSeasonComparisonStillWaitsWhenItCannotDecide(t *testing.T) {
 		{"another answered, long back-off", []discoveryScope{answered, {IndexerID: 2}}, scopeWait{at: backoff.At, err: backoff}, true},
 		{"nobody answered", []discoveryScope{{IndexerID: 1, Degraded: true, Complete: true}, {IndexerID: 2}}, scopeWait{at: backoff.At, err: backoff}, false},
 		{"only a cut-short answer", []discoveryScope{cutShort, {IndexerID: 2}}, scopeWait{at: backoff.At, err: backoff}, false},
+		{"only the waiting indexer answered", []discoveryScope{answered, {IndexerID: 1, EpisodeID: 7}}, scopeWait{at: backoff.At, err: backoff}, false},
 		{"back-off within the grace", []discoveryScope{answered, {IndexerID: 2}}, scopeWait{at: now.Add(time.Minute), err: backoff}, false},
-		{"own allowance spent", []discoveryScope{answered, {IndexerID: 2}}, scopeWait{at: backoff.At, err: &sqlite.BudgetDeferred{At: backoff.At, Reason: "indexer search request allowance exhausted"}}, false},
+		{"own allowance spent", []discoveryScope{answered, {IndexerID: 2}}, scopeWait{at: backoff.At, err: &sqlite.BudgetDeferred{At: backoff.At, Reason: "indexer search request allowance exhausted"}}, true},
 	}
 	for _, c := range cases {
 		p := seasonCheckpoint{Scopes: c.scopes}

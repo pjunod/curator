@@ -875,17 +875,10 @@ type scopeWait struct {
 	err error
 }
 
-// excludeStalledScopes decides whether a comparison can go on without the
-// indexers it is waiting for. It can when every open scope waits longer
-// than stallGrace on a provider back-off (not a spent request allowance)
-// and some indexer has answered the season query in full. Those scopes are
-// then excluded as degraded, keeping their wake time for the follow-up. One
-// indexer that asked us to slow down no longer holds the decision, or the
-// admission slot every other season waits on.
 // nextEpochWake is when an incomplete comparison's follow-up runs: a day
-// later, or sooner when an indexer was left out only for backing off, once
-// it can be asked again (never sooner than an hour). Indexers degraded by
-// failures keep the day-long epoch.
+// later, or sooner when an indexer was left out only because it could not
+// be asked yet, once it can be (never sooner than an hour). Indexers
+// degraded by failures keep the day-long epoch.
 func nextEpochWake(scopes []discoveryScope, now time.Time) time.Time {
 	wake := now.Add(24 * time.Hour)
 	for _, sc := range scopes {
@@ -903,23 +896,36 @@ func nextEpochWake(scopes []discoveryScope, now time.Time) time.Time {
 	return wake
 }
 
+// excludeStalledScopes decides whether a comparison can go on without the
+// indexers it is waiting for. It can when every open scope waits longer
+// than stallGrace (a provider back-off, or its request allowance used up)
+// and some indexer has answered the season query in full. Those scopes are
+// then excluded as degraded, keeping their wake time for the follow-up. One
+// indexer that cannot be asked now no longer holds the decision, or the
+// admission slot every other season waits on.
 func excludeStalledScopes(p *seasonCheckpoint, waits map[int]scopeWait, now time.Time) bool {
-	answered := false
+	// Excluding a scope excludes its indexer's evidence altogether, so the
+	// answer to decide on must come from an indexer that is not waiting.
+	stalled := map[int64]bool{}
 	for i, sc := range p.Scopes {
-		if sc.EpisodeID == 0 && sc.Complete && !sc.Degraded && len(sc.Reasons) == 0 {
-			// Answered in full: a scope cut short (pages, checkpoint size)
-			// is incomplete evidence, not an answer to decide on.
-			answered = true
-		}
 		if sc.Complete || sc.Degraded {
 			continue
 		}
 		w, ok := waits[i]
-		if !ok || w.at.Sub(now) <= stallGrace || allowanceSpent(w.err) {
+		if !ok || w.at.Sub(now) <= stallGrace {
 			return false
 		}
+		stalled[sc.IndexerID] = true
 	}
-	if !answered {
+	answered := false
+	for _, sc := range p.Scopes {
+		// Answered in full: a scope cut short (pages, checkpoint size) is
+		// incomplete evidence, not an answer to decide on.
+		if sc.EpisodeID == 0 && sc.Complete && !sc.Degraded && len(sc.Reasons) == 0 && !stalled[sc.IndexerID] {
+			answered = true
+		}
+	}
+	if !answered || len(stalled) == 0 {
 		return false
 	}
 	for i := range p.Scopes {
@@ -929,13 +935,18 @@ func excludeStalledScopes(p *seasonCheckpoint, waits map[int]scopeWait, now time
 		}
 		w := waits[i]
 		sc.Degraded, sc.Complete, sc.RetryAt, sc.ExcludedUntil = true, true, w.at, w.at
-		sc.Reasons = append(sc.Reasons, "provider back-off until "+w.at.UTC().Format(time.RFC3339)+"; decided without it")
+		why := "provider back-off"
+		if allowanceSpent(w.err) {
+			why = "request allowance used up"
+		}
+		sc.Reasons = append(sc.Reasons, why+" until "+w.at.UTC().Format(time.RFC3339)+"; decided without it")
 	}
 	return true
 }
 
-// allowanceSpent reports a wait for this install's own request allowance,
-// which still holds a comparison: admission only opens work that fits it.
+// allowanceSpent reports a wait for this install's own request allowance.
+// It is excluded like a back-off (the owner's decision, 2026-12-08); only
+// the recorded reason differs.
 func allowanceSpent(err error) bool {
 	var d *sqlite.BudgetDeferred
 	return errors.As(err, &d) && strings.Contains(d.Reason, "request allowance exhausted")

@@ -54,16 +54,19 @@ indexer had answered. An indexer that asked to slow down (429, `RetryAt`,
 its stored retry delay) therefore held the decision until it recovered, and
 because a started comparison holds the one admission slot, every other
 season search queued behind it. Now, once every scope still open is waiting
-more than two minutes on a provider back-off and at least one indexer has
+more than two minutes on a provider back-off and another indexer (not one
+of those waiting: excluding a scope drops its indexer's evidence) has
 answered the season query in full, those scopes are excluded as degraded
 (reason "provider back-off until …; decided without it", keeping their
 `RetryAt`) and the comparison decides on what came back. Failures and auth
 errors already degraded a scope; this only adds back-off. While no indexer has
 answered, or the wait is under two minutes, it still waits.
 
-This install's own spent request allowance still holds a comparison:
-admission only opens work the allowance can finish. Whether to treat it like
-back-off is an open question for the owner (effort ask A-4730867F).
+An indexer whose request allowance (this install's own daily budget) runs
+out mid-comparison is excluded the same way, by the owner's decision on
+2026-12-08: admission already avoids opening work the allowance cannot
+finish, so running out mid-way is an interruption, and the upgrade path
+covers a worse pick. Its reason reads "request allowance used up until …".
 
 **Follow-up.** A comparison that decided without an indexer ends its epoch
 as incomplete, as before, but wakes when the excluded indexer can next be

@@ -477,8 +477,10 @@ partial policy with that explicit reason. Do not manufacture partial searches
 by opening more feasible jobs than can finish. Provider failures, advertised
 truncation, and RetryAt delays remain genuine partial-search causes. If manual
 borrowing or an unexpected latency overrun defeats a prior reservation, pause
-and refresh/requeue the affected complete comparison; do not automatically
-convert the scheduler's interruption into permission to dispatch singles.
+and refresh/requeue the affected complete comparison. Amended 2026-12-08 (ADR
+0024 addendum, owner's decision): once another indexer has answered the season
+query in full, an indexer whose allowance ran out is excluded and the
+comparison decides on what came back, as for a provider back-off.
 
 Use season-wide planning for mixed missing/upgrade scopes, but spend individual
 fallback on holes first. Opportunistic upgrades in returned season results

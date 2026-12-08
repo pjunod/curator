@@ -701,8 +701,9 @@ comparing releases, waiting for an indexer that asked Curator to slow down
 "not searched", and the season line says the same. Activity → Searches lists
 every open season search with who asked, why it waits, how many indexers
 have answered, and the next try. A season search no longer waits for an
-indexer that is backing off once another indexer has answered: it decides on
-what came back and looks again when that indexer returns.
+indexer that is backing off, or whose request allowance ran out, once another
+indexer has answered: it decides on what came back and looks again when that
+indexer returns.
 Every action shows its result in the panel. Once something is on disk, a later
 search that finds nothing (or is skipped) shows as detail on **Searched**, not
 as a step backwards, and a failed upgrade grab is listed under earlier attempts
