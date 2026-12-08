@@ -850,6 +850,11 @@ label.inline {
   font-size: 24px;
 }
 
+/* "(2016 – present)" breaks as a unit, never mid-range. */
+.detail-info h1 .title-years {
+  white-space: nowrap;
+}
+
 .detail-facts {
   display: flex;
   gap: 14px;
