@@ -1,5 +1,10 @@
 # Monarr — Project Status
 
+## Folder review follows the scan · 0.58.1
+
+The folder review list keeps only folders the latest scan still finds unmatched, so a deleted folder no longer lingers after a rescan.
+An Offload queued behind other work on its title now starts as soon as that work lets go, instead of waiting up to 30 seconds for the next background pass.
+
 ## Archived import diagnostics · 0.53.3
 
 System excludes archived cleanup from held and overdue import counts. Storage shows retained bytes and links to the job in History.

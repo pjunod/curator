@@ -495,6 +495,8 @@ existing collection and run **Scan disk** (Library page):
   minutes after the scan rather than blocking it.
 - Folders nobody claims are listed as **unmatched**, each with a
   **Match…** button that pre-fills the add search.
+  The folder review list follows the latest scan: a folder you delete or
+  rename drops off it at the next scan, even if it was waiting for review.
 - Unavailable folders are reported only for entries with recorded media.
   Titles awaiting their first download are not problems. File records are
   retained while a whole folder is unavailable, preserving the evidence for
