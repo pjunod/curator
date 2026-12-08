@@ -87,3 +87,39 @@ deferral reason the queue stores on the row. Reasons map to stable codes
 code has no code. These payload fields and codes are now a contract. The
 admission rule is unchanged: a started comparison holds the slot; a manual
 one waits only behind open manual ones, an automatic one behind any.
+
+## Addendum — a waiting comparison lets the admission slot go (0.58.4, 2026-12-08)
+
+**Why.** The 0.58.3 addendum lets a comparison decide without an indexer
+that is backing off, but only once another indexer has answered. When every
+indexer is backing off, or none has answered yet, the comparison still
+waits, and because a started comparison held the single admission slot while
+it waited, every other season search queued behind it for hours (field
+report 2026-12-08: The Gilded Age S4 waited on a backed-off indexer with
+about 36 season searches behind it). The slot exists so that one season's
+discovery runs at a time, not so that a comparison can reserve the queue
+while it is not running.
+
+**Release.** A started comparison whose step ends deferred more than five
+minutes ahead sets `slotReleased` in its checkpoint. Its evidence (`started`,
+`deadline`, `revision`, `scopes`, `releases`) is kept as it was. Admission
+counts only started comparisons that have not released the slot, so the
+next season is admitted. Shorter waits (an indexer retry, the two-minute
+stall grace, the one-minute admission wait) keep the slot, so a comparison
+about to go on is not overtaken.
+
+**Resume.** When a released comparison runs again it first re-acquires the
+slot: if another comparison holds it (same allowance rule: a manual one
+waits only behind manual holders), it defers a minute with "waiting for
+admitted season comparison" and keeps its checkpoint; otherwise it clears
+`slotReleased` and carries on from its checkpoint. A holder never yields to
+a resumer, so the two cannot livelock, and at most one comparison per
+allowance class holds the slot at any time. The capacity check that gated
+the first admission is not repeated: it was paid when the comparison
+started, and its 24-hour deadline still applies (a resumer past it refreshes
+as before).
+
+**Contract.** `slotReleased` joins the payload fields the open-searches
+projection reads; it is omitted when false. The admission rule in the
+0.58.3 addendum now reads: a started comparison holds the slot unless it has
+released it.

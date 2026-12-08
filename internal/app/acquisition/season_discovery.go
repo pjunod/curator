@@ -78,6 +78,11 @@ type seasonCheckpoint struct {
 	Releases           []ports.Release  `json:"releases"`
 	Stage              string           `json:"stage"`
 	CooldownUntil      time.Time        `json:"cooldownUntil"`
+	// SlotReleased marks a started comparison that deferred for longer than
+	// slotReleaseAfter. It keeps its evidence (Started, Scopes, Releases) but
+	// no longer holds the admission slot; when it runs again it re-acquires
+	// the slot before going on, or waits behind the comparison holding it.
+	SlotReleased bool `json:"slotReleased,omitempty"`
 }
 
 func seasonJobKey(item, copy int64, season int) string {
@@ -449,7 +454,62 @@ func (s *Service) handleSeasonSearch(ctx context.Context, j domain.Job) error {
 		}
 		return &sqlite.BudgetDeferred{At: time.Now(), Reason: "a failed grab asked for a fresh comparison"}
 	}
+	if errors.As(err, &deferred) && time.Until(deferred.At) > slotReleaseAfter {
+		if e := s.releaseAdmissionSlot(ctx, j); e != nil {
+			return e
+		}
+	}
 	return err
+}
+
+// slotReleaseAfter is how long a started comparison may wait before it lets
+// the admission slot go. Shorter waits (an indexer retry, the stall grace)
+// keep it, so a comparison about to go on is not overtaken.
+const slotReleaseAfter = 5 * time.Minute
+
+// releaseAdmissionSlot lets a started comparison that is deferring for a
+// long time stop holding the single admission slot, keeping its checkpoint.
+// Without it a comparison waiting hours on a backed-off indexer held every
+// other season search in the queue (ADR 0024 addendum, 2026-12-08).
+func (s *Service) releaseAdmissionSlot(ctx context.Context, j domain.Job) error {
+	fresh, err := s.db.GetJob(ctx, j.ID)
+	if err != nil {
+		return err
+	}
+	var p seasonCheckpoint
+	if err = json.Unmarshal([]byte(fresh.Payload), &p); err != nil {
+		return err
+	}
+	if p.Started.IsZero() || p.SlotReleased {
+		return nil
+	}
+	p.SlotReleased = true
+	return s.saveSeasonCheckpoint(ctx, j, p)
+}
+
+// openSeasonComparisons counts the comparisons other than this job that hold
+// the admission slot: started, not released, and (for a replacement) whose
+// origin still authorizes it. "Open" is per allowance. An unattended
+// comparison parked on the spent automatic share holds its slot for hours; a
+// manual one draws on a different pool and waiting behind it would make the
+// button a no-op in exactly the state it is pressed in.
+func (s *Service) openSeasonComparisons(ctx context.Context, jobID int64, manual bool) (int, error) {
+	class := ""
+	if manual {
+		class = ` AND COALESCE(json_extract(payload,'$.manual'),0)=1`
+	}
+	var open int
+	err := s.db.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE kind=? AND id!=? AND state IN ('queued','leased')
+		AND COALESCE(json_extract(payload,'$.started'),'0001-01-01T00:00:00Z')!='0001-01-01T00:00:00Z'
+		AND COALESCE(json_extract(payload,'$.slotReleased'),0)=0
+		AND (json_type(payload,'$.replacementOrigin') IS NULL OR EXISTS (
+			SELECT 1 FROM downloads origin
+			WHERE origin.id=json_extract(jobs.payload,'$.replacementOrigin.downloadId')
+				AND origin.generation_key=json_extract(jobs.payload,'$.replacementOrigin.generationKey')
+				AND NOT EXISTS (SELECT 1 FROM download_dispositions x
+					WHERE x.download_id=origin.id AND x.generation_key=origin.generation_key)
+		))`+class, SeasonSearchJobKind, jobID).Scan(&open)
+	return open, err
 }
 
 func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
@@ -507,25 +567,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 	if p.Started.IsZero() {
 		// Completion-first admission: unopened work has no evidence clock. A single
 		// open comparison is conservative and never creates partial via rotation.
-		var open int
-		//
-		// "Open" is per allowance. An unattended comparison parked on the
-		// spent automatic share holds its slot for hours; a manual one draws
-		// on a different pool and waiting behind it would make the button a
-		// no-op in exactly the state it is pressed in.
-		class := ""
-		if p.Manual {
-			class = ` AND COALESCE(json_extract(payload,'$.manual'),0)=1`
-		}
-		err = s.db.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE kind=? AND id!=? AND state IN ('queued','leased')
-			AND COALESCE(json_extract(payload,'$.started'),'0001-01-01T00:00:00Z')!='0001-01-01T00:00:00Z'
-			AND (json_type(payload,'$.replacementOrigin') IS NULL OR EXISTS (
-				SELECT 1 FROM downloads origin
-				WHERE origin.id=json_extract(jobs.payload,'$.replacementOrigin.downloadId')
-					AND origin.generation_key=json_extract(jobs.payload,'$.replacementOrigin.generationKey')
-					AND NOT EXISTS (SELECT 1 FROM download_dispositions x
-						WHERE x.download_id=origin.id AND x.generation_key=origin.generation_key)
-			))`+class, SeasonSearchJobKind, j.ID).Scan(&open)
+		open, err := s.openSeasonComparisons(ctx, j.ID, p.Manual)
 		if err != nil {
 			return err
 		}
@@ -568,9 +610,25 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 			}
 		}
 		p.Started = now
+		p.SlotReleased = false
 		p.Deadline = now.Add(24 * time.Hour)
 		p.Revision = revision
 		p.Stage = "season"
+		if err = s.saveSeasonCheckpoint(ctx, j, p); err != nil {
+			return err
+		}
+	} else if p.SlotReleased {
+		// A comparison that let the slot go while it waited resumes with its
+		// evidence, but only once no other comparison holds the slot. The
+		// one holding it never yields to a resumer, so they cannot livelock.
+		open, err := s.openSeasonComparisons(ctx, j.ID, p.Manual)
+		if err != nil {
+			return err
+		}
+		if open > 0 {
+			return &sqlite.BudgetDeferred{At: now.Add(time.Minute), Reason: "waiting for admitted season comparison"}
+		}
+		p.SlotReleased = false
 		if err = s.saveSeasonCheckpoint(ctx, j, p); err != nil {
 			return err
 		}

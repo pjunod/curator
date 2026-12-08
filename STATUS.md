@@ -1,5 +1,10 @@
 # Monarr — Project Status
 
+## A waiting season search lets others go first · 0.58.4
+
+A season search that has to wait more than a few minutes, for instance because every indexer asked Curator to slow down, no longer holds up every other season search.
+The next one starts meanwhile, and the waiting one resumes from where it stopped once no other is running.
+
 ## One path per publication · 0.58.2
 
 A completed folder reached through a symlink is now one publication, whichever spelling found it. It used to be marked historical a second time, or missed when looked up under the other spelling.
