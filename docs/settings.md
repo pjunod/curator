@@ -154,7 +154,8 @@ Under the root folders, **Library stores** sets, per store:
 - **Device** — what kind of disk it is (USB disk, Disk, RAID pool, SSD).
   Click the store's name to give it a device id: stores with the same id are
   treated as one disk even on different filesystems (two shares of one USB
-  disk). Blank uses the filesystem.
+  disk). Blank uses the NFS export (`nas:/20T`, the id Cinema reports the same
+  disk under), else the filesystem.
 - **Free-space floor** — an import that would leave less than this waits
   instead (it is offered again every 15 seconds). Blank is automatic: the
   smaller of 100 GB and 2% of the store. Type a size such as `500 GB`.

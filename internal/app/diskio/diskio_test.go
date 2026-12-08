@@ -183,3 +183,13 @@ func TestPeerClaimsArePlacedByPathWhenTheirDeviceIsUnknown(t *testing.T) {
 		t.Fatalf("peer claim not placed on the Curator device: %+v", on)
 	}
 }
+
+// A mount's state carries its export, the id a peer mounting it reports.
+func TestMonitorKeepsTheExportSource(t *testing.T) {
+	m := NewMonitor()
+	m.Observe([]MountSample{{Device: "nas:/20T", MountPoint: "/mnt/20T"}}, time.Unix(1000, 0))
+	s, ok := m.For("/mnt/20T/tv")
+	if !ok || s.Source != "nas:/20T" {
+		t.Fatalf("source = %q (%v)", s.Source, ok)
+	}
+}

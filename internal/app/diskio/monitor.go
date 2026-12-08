@@ -136,7 +136,10 @@ func unescapeMount(s string) string {
 
 // MountState is the monitor's current view of one mount.
 type MountState struct {
-	MountPoint string    `json:"mountPoint"`
+	MountPoint string `json:"mountPoint"`
+	// Source is the NFS export ("nas:/20T"), the id a peer that mounts
+	// the same export reports it under.
+	Source     string    `json:"source,omitempty"`
 	State      State     `json:"state"`
 	LatencyMs  float64   `json:"latencyMs"`
 	ReadBps    float64   `json:"readBps"`
@@ -173,7 +176,7 @@ func (m *Monitor) Observe(samples []MountSample, now time.Time) {
 		t := m.mounts[s.MountPoint]
 		if t == nil {
 			m.mounts[s.MountPoint] = &mountTrack{prev: s, prevAt: now, lastOpAt: now, state: StateOK,
-				view: MountState{MountPoint: s.MountPoint, State: StateUnknown, ObservedAt: now}}
+				view: MountState{MountPoint: s.MountPoint, Source: s.Device, State: StateUnknown, ObservedAt: now}}
 			continue
 		}
 		t.step(s, now)

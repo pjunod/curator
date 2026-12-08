@@ -185,7 +185,11 @@ func (s *Service) RefreshStoreMap(ctx context.Context) error {
 		info.DeviceID = strings.TrimSpace(st.DeviceID)
 		info.DeviceDeclared = info.DeviceID != ""
 		if !info.DeviceDeclared {
-			if dev != "" {
+			// An NFS store is named by its export, as every app that mounts
+			// it sees it; a local one by its filesystem.
+			if nfs, ok := s.nfsMount(r.Path); ok && nfs.Source != "" {
+				info.DeviceID = nfs.Source
+			} else if dev != "" {
 				info.DeviceID = "fs:" + dev
 			} else {
 				info.DeviceID = fmt.Sprintf("store:%d", r.ID)
@@ -332,4 +336,15 @@ func (s *Service) SetStoreSettings(ctx context.Context, set sqlite.StoreSettings
 		return err
 	}
 	return s.RefreshStoreMap(ctx)
+}
+
+// nfsMount is the latency monitor's view of the NFS mount holding path.
+func (s *Service) nfsMount(path string) (diskio.MountState, bool) {
+	s.stores.mu.Lock()
+	mon := s.stores.monitor
+	s.stores.mu.Unlock()
+	if mon == nil {
+		return diskio.MountState{}, false
+	}
+	return mon.For(path)
 }

@@ -1024,7 +1024,9 @@ snake_case; this is the shape a peer serves too:
 - `class`: `playback > import > offload > scan`. A claim lives while its work
   runs; a reader drops one older than `ttl` seconds.
 - A peer claim is placed on a Curator device by `device_id`, else by the
-  peer device's store paths.
+  peer device's store paths. An undeclared NFS store's `device_id` is its
+  export as mounted (`nas:/20T`), so a peer that reports the export matches
+  directly. `started` and `generated_at` are RFC 3339 times.
 - `?include=peers` adds `peers: [{name, state: ok|unknown, fetched_at, error,
   devices, claims}]`, each claim with the `curator_device_id` it was placed on.
   Curator reads each enabled Cinema notifier's `/api/v1/system/io` every 30 s;

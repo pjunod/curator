@@ -25,7 +25,8 @@ work was running, waiting or done.
    the same rows for that title as *Storage activity*, with Re-acquire on a
    finished offload.
 2. **Each store has a device, a free-space floor and an import limit.** The
-   device is the store's filesystem (`fs:<st_dev>`) unless the owner declares
+   device is the store's NFS export (`nas:/20T`, as every app mounting it
+   names it), else its filesystem (`fs:<st_dev>`), unless the owner declares
    one, which joins stores that share a disk across filesystems. The floor
    defaults to the smaller of 100 GB and 2% of the store; the limit to 1 for a
    USB disk, 2 for a disk and the worker count otherwise. All three live on
