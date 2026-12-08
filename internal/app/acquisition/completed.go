@@ -330,7 +330,7 @@ func (s *Service) scanCompletedLocked(ctx context.Context) error {
 			// Inventory runs in the scheduler, not an HTTP request. Slow network
 			// storage must be allowed to finish; shutdown cancellation and the
 			// entry limit still bound work without discarding progress after 30s.
-			root.Entries, root.Bytes, err = scanCompletedRoot(ctx, path, receipts, remove, scanFences{storageReview: legacyPaths, publications: publications, unremoved: unremoved, discardable: discardable})
+			root.Entries, root.Bytes, err = scanCompletedRoot(ctx, path, receipts, remove, scanFences{storageReview: legacyPaths, publications: publications, roots: roots, unremoved: unremoved, discardable: discardable})
 			if err != nil {
 				root.Error = err.Error()
 			} else if info, err := os.Stat(path); err != nil || operationIdentity == nil || !os.SameFile(operationIdentity, info) {
@@ -380,6 +380,8 @@ func (s *Service) scanCompletedLocked(ctx context.Context) error {
 type scanFences struct {
 	storageReview []string
 	publications  map[string]sqlite.Publication
+	// roots are the completed roots, for publicationDirKey.
+	roots []string
 	// unremoved counts each publication's manifest files still on disk;
 	// discardable is the files an operator may discard (nil: list them all).
 	unremoved   map[int64]int
@@ -474,8 +476,11 @@ func scanCompletedSelection(ctx context.Context, root, selected string, receipts
 			// it and anything inside it: those bytes leave only by the
 			// per-file rule, whatever else fences them.
 			if pub, ok := publicationOverlapping(fences.publications, top); ok {
-				classifyPublication(&e, pub)
-				e.WholeDeletable = filepath.Clean(pub.Path) == filepath.Clean(top) && fences.unremoved != nil && fences.unremoved[pub.ID] == 0 &&
+				// Its own directory, by identity (publicationDirKey), not by
+				// how the row happens to spell it.
+				own := publicationDirKey(pub.Path, fences.roots) == publicationDirKey(top, fences.roots)
+				classifyPublication(&e, pub, own)
+				e.WholeDeletable = own && fences.unremoved != nil && fences.unremoved[pub.ID] == 0 &&
 					pub.State != "discovered" && pub.State != "importing" && (pub.Cohort == "live" || !pub.CleanupApprovedAt.IsZero())
 			}
 			entries = append(entries, e)
@@ -567,10 +572,12 @@ func classifyCompleted(e *CompletedEntry, remove map[int64]bool) {
 
 // classifyPublication explains a directory a publication claims: its files
 // leave only by their recorded outcome (contract section 3.4), so the entry
-// says which state holds it and why anything is still here.
-func classifyPublication(e *CompletedEntry, pub sqlite.Publication) {
+// says which state holds it and why anything is still here. own reports the
+// entry is the publication's own directory, not one containing it or inside
+// it (storage identity: the row keeps its writer's spelling).
+func classifyPublication(e *CompletedEntry, pub sqlite.Publication, own bool) {
 	e.DeliveryManaged = true
-	if filepath.Clean(e.Path) != filepath.Clean(pub.Path) {
+	if !own {
 		e.Status, e.Reason = "retained", "Contains or lies inside publication "+pub.Path+"; its files leave only by their recorded outcome"
 		return
 	}

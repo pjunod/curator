@@ -108,8 +108,8 @@ func TestLegacyReceiptStatusMapsByPrefix(t *testing.T) {
 func TestInventoryLabelsOnlyRecordOnlyPublicationsAsManifestless(t *testing.T) {
 	var live, record CompletedEntry
 	live.Path, record.Path = "/c/p", "/c/q"
-	classifyPublication(&live, sqlite.Publication{Path: "/c/p", DownloadID: 7, ManifestSource: "none", State: "imported", Cohort: "live"})
-	classifyPublication(&record, sqlite.Publication{Path: "/c/q", ManifestSource: "none", State: "import_failed", Cohort: "live"})
+	classifyPublication(&live, sqlite.Publication{Path: "/c/p", DownloadID: 7, ManifestSource: "none", State: "imported", Cohort: "live"}, true)
+	classifyPublication(&record, sqlite.Publication{Path: "/c/q", ManifestSource: "none", State: "import_failed", Cohort: "live"}, true)
 	if strings.Contains(live.Reason, "no manifest") {
 		t.Fatalf("live publication labelled manifestless: %q", live.Reason)
 	}

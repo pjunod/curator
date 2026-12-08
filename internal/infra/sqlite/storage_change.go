@@ -229,3 +229,23 @@ func (d *DB) AcceptCompletedStorageChange(ctx context.Context, root, expected, o
 	}
 	return tx.Commit()
 }
+
+// publicationPath is a publication directory's resolved spelling, the one a
+// completed-root scan yields (completedRoots resolves its roots): ancestors
+// reached through a symlink (/var on macOS, a linked downloads folder) are
+// resolved and the directory's own name is kept, so a directory that is
+// itself a link is identified as that link, not as its target. Rows keep the
+// spelling their writer gave (other tables join on it); this is what two
+// spellings are compared by. Bind-mount aliases are not resolved here:
+// storage identity (acquisition's storagePath) compares those.
+func publicationPath(path string) string {
+	if path == "" || !filepath.IsAbs(path) {
+		return path
+	}
+	path = filepath.Clean(path)
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(canonicalStorageReviewPath(parent), filepath.Base(path))
+}
