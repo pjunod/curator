@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Folder review follows the scan · 0.57.1
+
+The folder review list keeps only folders the latest scan still finds unmatched, so a deleted folder no longer lingers after a rescan.
+
 ## Archived import diagnostics · 0.53.3
 
 System excludes archived cleanup from held and overdue import counts. Storage shows retained bytes and links to the job in History.

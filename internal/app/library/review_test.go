@@ -271,3 +271,68 @@ func TestReviewQueuePersistsWhatAdoptionCouldNotResolve(t *testing.T) {
 		t.Errorf("counts.ambiguous = %d, want 1", page.Counts.Ambiguous)
 	}
 }
+
+// A folder the user deletes has to leave the review list once a rescan
+// stops finding it. An adoption run with nothing unmatched returns before it
+// rewrites the stored queue, so the queue still names the folder; the scan
+// is the one that looked at the disk, and it decides which folders are
+// outstanding. The folder that is still there keeps the candidates its
+// adoption run found.
+func TestReviewQueueForgetsAFolderTheUserDeleted(t *testing.T) {
+	svc, _, _ := newService(t)
+	svc.meta = adoptProvider{movies: []ports.SearchResult{
+		movie(1, "Dune", 2021), movie(2, "Dune", 1984),
+		movie(3, "Baby", 2020), movie(4, "Baby", 2007),
+	}}
+	ctx := context.Background()
+
+	root := t.TempDir()
+	dune := filepath.Join(root, "Dune")
+	baby := filepath.Join(root, "Baby (Manual copy 120a768c1b)")
+	for _, dir := range []string{dune, baby} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.AddRootFolder(ctx, root, domain.RootKindOf(domain.KindMovie)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunAdoption(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if page := svc.ReviewQueue(ctx, "", "", 0, 0); page.Total != 2 {
+		t.Fatalf("before deletion: total = %d, want both folders proposed", page.Total)
+	}
+
+	if err := os.Remove(baby); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page := svc.ReviewQueue(ctx, "", "", 0, 0)
+	if page.Total != 1 || page.Counts.Total != 1 || page.Items[0].Path != dune {
+		t.Fatalf("after deleting %s: got %+v, want only %s", baby, page.Items, dune)
+	}
+	if len(page.Items[0].Candidates) == 0 {
+		t.Errorf("the surviving folder lost its stored candidates: %+v", page.Items[0])
+	}
+
+	// The case the live instance hit: delete the last unmatched folder too,
+	// rescan, and let adoption run on an empty unmatched list.
+	if err := os.Remove(dune); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunAdoption(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if page := svc.ReviewQueue(ctx, "", "", 0, 0); page.Total != 0 || page.Counts.Total != 0 {
+		t.Fatalf("nothing is unmatched, yet the queue lists %+v", page.Items)
+	}
+}
