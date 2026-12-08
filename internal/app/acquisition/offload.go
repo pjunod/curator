@@ -716,9 +716,11 @@ func (s *Service) activateQueuedOffload(ctx context.Context, op sqlite.OffloadOp
 	if why := s.offloadMountProblem(stored.Roots); why != "" {
 		return false, s.db.SetQueuedOffloadReason(ctx, op.ID, "Waiting for the library share: "+why)
 	}
-	reserveCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	unlock, err := s.reserveItem(reserveCtx, op.ItemID)
-	cancel()
+	s.offloadWaits.add(op.ItemID, true) // before the attempt; see tryDriveOffload
+	unlock, err := s.reserveItem(ctx, op.ItemID, 100*time.Millisecond)
+	if err == nil || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+		s.offloadWaits.remove(op.ItemID, true)
+	}
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			return false, s.db.SetQueuedOffloadReason(ctx, op.ID, "Waiting for acquisition work on this title")
@@ -766,31 +768,42 @@ func newOffloadID() string {
 // reserveItem takes the per-copy acquisition reservation of every copy of the
 // item, in ascending copy order, so an automatic grab, a Re-acquire and an
 // Offload of the item never interleave.
-func (s *Service) reserveItem(ctx context.Context, itemID int64) (func(), error) {
+//
+// wait bounds only the time spent behind another holder of a reservation.
+// The copies are read first, under ctx alone: a deadline that also covered
+// the read made a slow database look like a busy title, and an Offload told
+// its title was busy waits for the next worker tick.
+func (s *Service) reserveItem(ctx context.Context, itemID int64, wait time.Duration) (func(), error) {
 	copies, err := s.db.ListMediaCopies(ctx, itemID)
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	ids := []int64{0}
 	for _, c := range copies {
 		ids = append(ids, c.ID)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	var unlocks []func()
+	var held []chan struct{}
 	for _, id := range ids {
-		unlock, err := s.reservations.acquire(ctx, domain.MovieWantable{Item: itemID, Copy: id})
+		lock, err := s.reservations.take(ctx, domain.MovieWantable{Item: itemID, Copy: id})
 		if err != nil {
-			for _, u := range unlocks {
-				u()
+			// Put back quietly: these were free a moment ago, so nobody is
+			// waiting on them, and notifying would wake an Offload waiting
+			// on this very attempt into the same failure.
+			for _, l := range held {
+				l <- struct{}{}
 			}
 			return nil, err
 		}
-		unlocks = append(unlocks, unlock)
+		held = append(held, lock)
 	}
 	return func() {
-		for i := len(unlocks) - 1; i >= 0; i-- {
-			unlocks[i]()
+		for i := len(held) - 1; i >= 0; i-- {
+			held[i] <- struct{}{}
 		}
+		s.reservations.notify(itemID)
 	}, nil
 }
 
@@ -845,6 +858,7 @@ func (s *Service) launchOffload(ctx context.Context, op sqlite.OffloadOperation,
 			delete(s.offloadVolumes, op.ID)
 			s.rematchMu.Unlock()
 			release()
+			s.offloadAttemptEnded(op.ItemID)
 			if ctx.Err() == nil {
 				s.dispatchOffloads(s.rematchBase())
 			}
@@ -910,7 +924,13 @@ func (s *Service) tryDriveOffload(ctx context.Context, op sqlite.OffloadOperatio
 	if err != nil {
 		return false
 	}
+	// Registered before the attempt, so a holder letting go at any moment
+	// from here on wakes this Offload rather than leaving it to the tick.
+	s.offloadWaits.add(op.ItemID, false)
 	leaseCtx, release, ok := s.tryLockImportTarget(workCtx, op.ItemID)
+	if ok {
+		s.offloadWaits.remove(op.ItemID, false)
+	}
 	if !ok {
 		releaseWork()
 		if op.State == "queued" {

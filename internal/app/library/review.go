@@ -66,17 +66,33 @@ func (s *Service) saveReviewQueue(ctx context.Context, proposals []Proposal) {
 }
 
 // loadReviewQueue returns every folder still awaiting a decision: the
-// persisted proposals, plus a bare entry for anything the last scan found
-// that they do not cover.
+// folders the last scan left unmatched, each described by its persisted
+// proposal when an adoption run made one and by a bare entry otherwise.
 //
-// The union is the point. These are two stores of one fact with different
-// update triggers — a scan rewrites the unmatched list, an adoption run
-// rewrites the queue — so treating the queue as authoritative whenever it
-// exists hid every folder found by a scan since the last adoption run. The
-// settings button counted the scan (four folders) and opened a window that
-// listed the queue (one), with nothing on screen to explain the difference
-// and no way to reach the other three but a button whose label said
-// "Match unmatched folders" and gave no hint it was load-bearing.
+// These are two stores of one fact with different update triggers — a scan
+// rewrites the unmatched list, adoption (a run, or a folder adopted by hand)
+// rewrites the queue — and the scan is the one that looks at the disk. Its
+// stored list is complete for every root it could read (UnmatchedTotal is
+// len(UnmatchedDirs), set at the source), so it decides
+// *which* folders are outstanding, and the stored queue only contributes
+// what it knows *about* them: the parse and any candidates a provider
+// search already found.
+//
+// Both halves of that rule were learned the hard way. Treating the stored
+// queue as authoritative whenever it existed hid every folder a scan found
+// after the last adoption run: the settings button counted the scan (four
+// folders) and opened a window listing the queue (one). Taking the union
+// instead kept every folder the queue had ever held: an adoption run with
+// nothing unmatched returns before it rewrites the queue, so a folder the
+// user deleted stayed on the review list after a rescan reported nothing
+// unmatched at all.
+//
+// A root that was unreadable during the scan lists nothing, so its folders
+// leave the list until a scan can read it again; they could not be adopted
+// meanwhile anyway, since adopting a folder checks it on disk.
+//
+// Without a scan report there is nothing to check the queue against, so
+// the stored proposals are returned as they are.
 func (s *Service) loadReviewQueue(ctx context.Context) []Proposal {
 	stored := s.storedReviewQueue(ctx)
 
@@ -85,16 +101,16 @@ func (s *Service) loadReviewQueue(ctx context.Context) []Proposal {
 		return stored
 	}
 
-	seen := make(map[string]bool, len(stored))
+	byPath := make(map[string]Proposal, len(stored))
 	for _, p := range stored {
-		seen[p.Path] = true
+		byPath[p.Path] = p
 	}
-	out := make([]Proposal, 0, len(stored)+len(report.UnmatchedDirs))
-	out = append(out, stored...)
+	out := make([]Proposal, 0, len(report.UnmatchedDirs))
 	for _, d := range report.UnmatchedDirs {
-		if seen[d.Path] {
+		if p, found := byPath[d.Path]; found {
 			// The stored proposal wins: it carries the parse and whatever
 			// candidates a provider search already found.
+			out = append(out, p)
 			continue
 		}
 		out = append(out, bareProposal(d))

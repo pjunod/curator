@@ -161,6 +161,7 @@ type Service struct {
 	rematchCtx        context.Context               // the importers' lifetime, once started
 	offloadVolumes    map[string][]string           // active Offloads and their volumes (guarded by rematchMu)
 	offloadDeferred   map[string]struct{}           // unfinished attempts until the next worker tick (guarded by rematchMu)
+	offloadWaits      offloadWaits                  // titles a queued Offload is waiting on, woken on release
 	db                *sqlite.DB
 	bus               *bus.Bus
 	log               *slog.Logger
@@ -243,7 +244,9 @@ func New(db *sqlite.DB, b *bus.Bus, log *slog.Logger, ni IndexerFactory, nc Clie
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{db: db, bus: b, log: log, newIndexer: ni, newClient: nc, searchTimeout: 30 * time.Second}
+	s := &Service{db: db, bus: b, log: log, newIndexer: ni, newClient: nc, searchTimeout: 30 * time.Second}
+	s.reservations.released = func(item int64) { s.titleFreed(item, false, true) }
+	return s
 }
 
 // noteContact records the outcome of one exchange with a client.

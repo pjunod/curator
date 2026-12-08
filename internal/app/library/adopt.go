@@ -728,7 +728,14 @@ func (s *Service) RunAdoption(ctx context.Context) (AdoptResult, error) {
 	if err != nil {
 		return AdoptResult{}, err
 	}
-	if !ok || len(report.UnmatchedDirs) == 0 {
+	if !ok {
+		return AdoptResult{Adopted: []Proposal{}, Review: []Proposal{}, Failures: []string{}}, nil
+	}
+	if len(report.UnmatchedDirs) == 0 {
+		// Nothing is unmatched, so nothing needs a human: say so in the
+		// stored queue too, rather than leave the last run's proposals for
+		// folders that have since been deleted or adopted.
+		s.saveReviewQueue(ctx, nil)
 		return AdoptResult{Adopted: []Proposal{}, Review: []Proposal{}, Failures: []string{}}, nil
 	}
 

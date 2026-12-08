@@ -81,11 +81,13 @@ func (f offloadFixture) start(t *testing.T, req OffloadRequest, p OffloadPreview
 func (f offloadFixture) wait(t *testing.T, id string) OffloadStatus {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
+	var last OffloadStatus
 	for time.Now().Before(deadline) {
 		st, err := f.svc.GetOffload(context.Background(), id)
 		if err != nil {
 			t.Fatal(err)
 		}
+		last = st
 		switch st.State {
 		case "complete", "cancelled", "failed", "needs_review":
 			time.Sleep(20 * time.Millisecond) // the goroutine releases the lease just after
@@ -93,7 +95,7 @@ func (f offloadFixture) wait(t *testing.T, id string) OffloadStatus {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("offload %s did not finish", id)
+	t.Fatalf("offload %s did not finish: %+v", id, last)
 	return OffloadStatus{}
 }
 
@@ -607,7 +609,7 @@ func TestOffloadSerialisesWithReacquireAndFencesDownloads(t *testing.T) {
 	f := newOffloadFixture(t)
 	ctx := context.Background()
 	m, _, _ := f.movieWithFiles(t)
-	unlock, err := f.svc.reserveItem(ctx, m.ID)
+	unlock, err := f.svc.reserveItem(ctx, m.ID, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -827,5 +829,76 @@ func TestQueuedOffloadKeepsSameTitleOrderAndRevalidatesFiles(t *testing.T) {
 	}
 	if got, err := os.ReadFile(paths[1]); err != nil || string(got) != "other" {
 		t.Fatalf("unreviewed replacement did not survive: %q, %v", got, err)
+	}
+}
+
+// An Offload that meets a busy title starts when the title is released, not
+// on the worker's next tick. The fixture runs no worker, so before the wake
+// these Offloads stayed queued for good; in production they waited up to
+// rematchDriveEvery after the work holding the title was done.
+func TestOffloadStartsWhenItsBusyTitleIsReleased(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hold func(f offloadFixture, item int64) func()
+	}{
+		{"publication authority", func(f offloadFixture, item int64) func() {
+			_, release := f.svc.lockImportTarget(context.Background(), item)
+			return release
+		}},
+		{"acquisition reservation", func(f offloadFixture, item int64) func() {
+			unlock, err := f.svc.reserveItem(context.Background(), item, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return unlock
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOffloadFixture(t)
+			m, _, _ := f.movieWithFiles(t)
+			req := OffloadRequest{ItemID: m.ID, Scope: "item"}
+			preview := f.preview(t, req)
+			release := tc.hold(f, m.ID)
+			op := f.start(t, req, preview)
+			time.Sleep(300 * time.Millisecond)
+			if st, err := f.svc.GetOffload(context.Background(), op.ID); err != nil || st.State != "queued" {
+				release()
+				t.Fatalf("the Offload ran while its title was held: %+v err=%v", st, err)
+			}
+			release()
+			if st := f.wait(t, op.ID); st.State != "complete" {
+				t.Fatalf("the Offload did not complete after the title was released: %+v", st)
+			}
+		})
+	}
+}
+
+// reserveItem gives back copies it took before finding a later one held
+// without telling anyone: they were free a moment ago, so nobody waits on
+// them, and a notice would wake an Offload waiting on this very attempt
+// into the same failure, every 100ms for as long as the grab lasts.
+func TestReserveItemRollbackDoesNotWakeWaiters(t *testing.T) {
+	f := newOffloadFixture(t)
+	ctx := context.Background()
+	m, _, _ := f.movieWithFiles(t)
+	copyID, err := f.db.AddMediaCopy(ctx, domain.MediaCopy{MediaItemID: m.ID, Name: "second", QualityProfileID: 1, Path: t.TempDir(), Monitored: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grab, err := f.svc.reservations.acquire(ctx, domain.MovieWantable{Item: m.ID, Copy: copyID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices int
+	f.svc.reservations.released = func(int64) { notices++ }
+	if _, err := f.svc.reserveItem(ctx, m.ID, 20*time.Millisecond); err == nil {
+		t.Fatal("reserveItem took a copy another grab holds")
+	}
+	if notices != 0 {
+		t.Fatalf("the rollback notified %d times", notices)
+	}
+	grab()
+	if notices != 1 {
+		t.Fatalf("the grab's release notified %d times, want 1", notices)
 	}
 }
