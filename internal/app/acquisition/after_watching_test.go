@@ -3,11 +3,13 @@ package acquisition
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pjunod/monarr/internal/app/diskio"
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
@@ -552,5 +554,74 @@ func TestRunAfterWatchingSettlesAnOpenRunWithNothingLeft(t *testing.T) {
 	}
 	if runs, err := db.ListAfterWatchingRuns(ctx, id, 0); err != nil || len(runs) != 0 {
 		t.Fatalf("no new run for an empty plan: %v %+v", err, runs)
+	}
+}
+
+// The hourly job: a watched episode past the kept one waits while its device
+// imports, then runs as an ordinary offload tied to its run, and a later pass
+// leaves a target that already has an offload alone.
+func TestRunAfterWatchingWaitsThenOffloads(t *testing.T) {
+	f := newOffloadFixture(t)
+	ctx := context.Background()
+	show := mustItem(t, f.db, f.show)
+	ep1, ep2 := show.Seasons[0].Episodes[0].ID, show.Seasons[0].Episodes[1].ID
+	f.file(t, show.ID, filepath.Join(show.Path, "Season 1", "e1.mkv"), "one", "", ep1)
+	f.file(t, show.ID, filepath.Join(show.Path, "Season 1", "e2.mkv"), "two", "", ep2)
+	// The files arrived an hour ago; both episodes were watched since.
+	if _, err := f.db.W.ExecContext(ctx, `UPDATE media_files SET added_at=? WHERE media_item_id=?`, time.Now().Add(-time.Hour).UnixMilli(), show.ID); err != nil {
+		t.Fatal(err)
+	}
+	for e := int64(1); e <= 2; e++ {
+		if err := f.db.RecordPlurxWatched(ctx, sqlite.PlurxWatch{MediaItemID: show.ID, Username: "paul", Season: 1, Episode: e, WatchedAt: time.Now().Add(-time.Duration(30-e) * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := sqlite.AfterWatchingRule{ItemID: show.ID, Mode: "episodes", Keep: 1, Watchers: "anyone", AcknowledgedAt: time.Now().UnixMilli()}
+	if err := f.db.PutAfterWatchingRule(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	reg := diskio.NewRegistry()
+	f.svc.SetDiskIO(reg, nil)
+	devices := f.svc.offloadDevices(ctx, []string{show.Path})
+	if len(devices) == 0 {
+		t.Fatal("the show's store has a device")
+	}
+	if p, err := f.svc.PlanAfterWatching(ctx, r, time.Now()); err != nil || len(p.Targets) != 1 {
+		t.Fatalf("plan: %+v %v", p, err)
+	}
+	if dest, err := f.db.ImportDestination(ctx, show.ID, 0); err != nil || len(f.svc.offloadDevices(ctx, []string{dest})) == 0 {
+		t.Fatalf("destination %q has no device: %v", dest, err)
+	}
+	release := reg.Hold(diskio.Claim{DeviceID: devices[0], Class: diskio.ClassImport, Kind: "import"})
+	if err := f.svc.RunAfterWatching(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.db.OpenAfterWatchingRun(ctx, show.ID)
+	if err != nil || run.State != "waiting" || !strings.Contains(run.Detail, "importing") || run.Targets != 1 {
+		t.Fatalf("waiting run: %+v %v", run, err)
+	}
+	release()
+
+	if err := f.svc.RunAfterWatching(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.OpenAfterWatchingRun(ctx, show.ID); !errors.Is(err, sqlite.ErrNotFound) {
+		t.Fatalf("the waiting run became the started one: %v", err)
+	}
+	ops, err := f.db.OffloadsForRun(ctx, run.ID)
+	if err != nil || len(ops) != 1 || ops[0].Scope != "episode" {
+		t.Fatalf("offloads for the run: %+v %v", ops, err)
+	}
+	f.wait(t, ops[0].ID)
+
+	// The target has its offload: another pass starts nothing new.
+	if err := f.svc.RunAfterWatching(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ops, _ := f.db.OffloadsForRun(ctx, run.ID); len(ops) != 1 {
+		t.Fatalf("a second pass added offloads: %+v", ops)
+	}
+	if runs, _ := f.db.ListAfterWatchingRuns(ctx, show.ID, 0); len(runs) != 1 {
+		t.Fatalf("runs = %+v", runs)
 	}
 }

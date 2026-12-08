@@ -209,3 +209,19 @@ func TestUnescapeMountDecodesATrailingEscape(t *testing.T) {
 		}
 	}
 }
+
+func TestWorsePrefersAnyKnownState(t *testing.T) {
+	for _, tc := range []struct{ a, b, want State }{
+		{"", StateOK, StateOK},
+		{StateUnknown, StateStrained, StateStrained},
+		{StateSaturated, "", StateSaturated},
+		{StateOK, StateUnknown, StateOK},
+		{StateOK, StateSaturated, StateSaturated},
+		{StateSaturated, StateStrained, StateSaturated},
+		{StateStrained, StateOK, StateStrained},
+	} {
+		if got := Worse(tc.a, tc.b); got != tc.want {
+			t.Errorf("Worse(%q, %q) = %q, want %q", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
