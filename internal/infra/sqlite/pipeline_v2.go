@@ -644,13 +644,39 @@ func (d *DB) GetPublication(ctx context.Context, id int64) (Publication, error) 
 	return p, err
 }
 
-// PublicationByPath reads the publication claiming a directory.
+// PublicationByPath reads the publication claiming a directory, in whatever
+// spelling either side has it: a row is recorded as its writer spelled it (a
+// Runner path through the client's mappings, or a completed-root scan, which
+// resolves its roots), and one directory reached through a symlinked ancestor
+// has both. The exact spelling wins; otherwise a row whose resolved spelling
+// (publicationPath) is the directory's. Only rows ending in the directory's
+// own name can be it, so the fallback reads the filesystem for those alone.
 func (d *DB) PublicationByPath(ctx context.Context, path string) (Publication, bool, error) {
 	p, err := scanPublication(d.R.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM publications WHERE path=?`, path))
-	if errors.Is(err, sql.ErrNoRows) {
-		return p, false, nil
+	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return p, err == nil, err
 	}
-	return p, err == nil, err
+	want := publicationPath(path)
+	if want == "" || !filepath.IsAbs(want) {
+		return Publication{}, false, nil
+	}
+	suffix := string(filepath.Separator) + filepath.Base(want)
+	rows, err := d.R.QueryContext(ctx, `SELECT `+publicationColumns+` FROM publications
+		WHERE length(CAST(path AS BLOB)) > ? AND substr(CAST(path AS BLOB), -?) = CAST(? AS BLOB) ORDER BY id`, len(suffix), len(suffix), suffix)
+	if err != nil {
+		return Publication{}, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		p, err := scanPublication(rows)
+		if err != nil {
+			return Publication{}, false, err
+		}
+		if publicationPath(p.Path) == want {
+			return p, true, nil
+		}
+	}
+	return Publication{}, false, rows.Err()
 }
 
 func (d *DB) publicationsWhere(ctx context.Context, where string, args ...any) ([]Publication, error) {
@@ -1415,22 +1441,48 @@ func (d *DB) CountOverdueDownloads(ctx context.Context, now time.Time) (int, err
 	return n, err
 }
 
-// ExistingPublicationPaths lists every path a publication claims.
+// ExistingPublicationPaths lists every directory a publication claims, each
+// in its recorded spelling and in its resolved one (publicationPath, the
+// spelling a completed-root scan yields), so a scan recognises a directory
+// recorded through a symlinked ancestor. Ancestors are resolved once per
+// parent directory.
 func (d *DB) ExistingPublicationPaths(ctx context.Context) (map[string]bool, error) {
 	rows, err := d.R.QueryContext(ctx, `SELECT path FROM publications`)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	out := map[string]bool{}
+	var paths []string
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
-		out[p] = true
+		paths = append(paths, p)
 	}
-	return out, rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	parents := map[string]string{}
+	for _, p := range paths {
+		out[p] = true
+		if !filepath.IsAbs(p) {
+			continue
+		}
+		clean := filepath.Clean(p)
+		dir := filepath.Dir(clean)
+		if dir == clean {
+			continue
+		}
+		resolved, ok := parents[dir]
+		if !ok {
+			resolved = canonicalStorageReviewPath(dir)
+			parents[dir] = resolved
+		}
+		out[filepath.Join(resolved, filepath.Base(clean))] = true
+	}
+	return out, nil
 }
 
 // CountHistoricalPublications counts the cohort awaiting the M7 review.

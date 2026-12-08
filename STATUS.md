@@ -1,5 +1,10 @@
 # Monarr — Project Status
 
+## One path per publication · 0.58.2
+
+A completed folder reached through a symlink is now one publication, whichever spelling found it. It used to be marked historical a second time, or missed when looked up under the other spelling.
+Such a publication can again be deleted whole from Storage once its files are gone.
+
 ## Folder review follows the scan · 0.58.1
 
 The folder review list keeps only folders the latest scan still finds unmatched, so a deleted folder no longer lingers after a rescan.

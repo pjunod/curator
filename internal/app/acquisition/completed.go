@@ -474,8 +474,12 @@ func scanCompletedSelection(ctx context.Context, root, selected string, receipts
 			// it and anything inside it: those bytes leave only by the
 			// per-file rule, whatever else fences them.
 			if pub, ok := publicationOverlapping(fences.publications, top); ok {
-				classifyPublication(&e, pub)
-				e.WholeDeletable = filepath.Clean(pub.Path) == filepath.Clean(top) && fences.unremoved != nil && fences.unremoved[pub.ID] == 0 &&
+				// Its own directory, by storage identity (the key the fence
+				// is held under), not by how the row happens to spell it.
+				exact, found := fences.publications[top]
+				own := found && exact.ID == pub.ID
+				classifyPublication(&e, pub, own)
+				e.WholeDeletable = own && fences.unremoved != nil && fences.unremoved[pub.ID] == 0 &&
 					pub.State != "discovered" && pub.State != "importing" && (pub.Cohort == "live" || !pub.CleanupApprovedAt.IsZero())
 			}
 			entries = append(entries, e)
@@ -567,10 +571,12 @@ func classifyCompleted(e *CompletedEntry, remove map[int64]bool) {
 
 // classifyPublication explains a directory a publication claims: its files
 // leave only by their recorded outcome (contract section 3.4), so the entry
-// says which state holds it and why anything is still here.
-func classifyPublication(e *CompletedEntry, pub sqlite.Publication) {
+// says which state holds it and why anything is still here. own reports the
+// entry is the publication's own directory, not one containing it or inside
+// it (storage identity: the row keeps its writer's spelling).
+func classifyPublication(e *CompletedEntry, pub sqlite.Publication, own bool) {
 	e.DeliveryManaged = true
-	if filepath.Clean(e.Path) != filepath.Clean(pub.Path) {
+	if !own {
 		e.Status, e.Reason = "retained", "Contains or lies inside publication "+pub.Path+"; its files leave only by their recorded outcome"
 		return
 	}

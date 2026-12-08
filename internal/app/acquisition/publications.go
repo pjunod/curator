@@ -1284,6 +1284,21 @@ func (s *Service) publicationManaged(ctx context.Context, downloadID int64, path
 	return false
 }
 
+// isPublicationDirectory reports whether dir is pub's own directory, not one
+// containing it or inside it, compared on storage paths as publicationClaiming
+// matches them: a row keeps its writer's spelling, and a symlinked or
+// bind-mounted completed root gives one directory several.
+func (s *Service) isPublicationDirectory(ctx context.Context, pub sqlite.Publication, dir string) (bool, error) {
+	if filepath.Clean(pub.Path) == filepath.Clean(dir) {
+		return true, nil
+	}
+	roots, err := s.completedRoots(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	return storagePath(filepath.Clean(pub.Path), roots) == storagePath(filepath.Clean(dir), roots), nil
+}
+
 // publicationClaiming finds the publication that claims path: its own
 // directory, a directory containing it, or one inside it (compared on
 // storage paths, so aliases of the completed roots match).
