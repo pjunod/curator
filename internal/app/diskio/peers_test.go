@@ -81,3 +81,40 @@ func TestPollPeersRecordsReportsFailuresAndAgesThemOut(t *testing.T) {
 		t.Fatalf("only the configured peer remains, fresh again: %+v", peers)
 	}
 }
+
+// Cinema's report as it ships (claude/hdr10plus-scan-progress): export ids,
+// RFC 3339 times, a null bytes_est and fields Curator does not use. A claim
+// is believed for as long as the report is fresh, however long ago its work
+// started.
+func TestPollPeersReadsCinemasShape(t *testing.T) {
+	r := NewRegistry()
+	now := time.Date(2026, 12, 8, 17, 0, 0, 0, time.UTC)
+	r.now = func() time.Time { return now }
+	report := `{"app":"cinema","generated_at":"2026-12-08T16:59:58Z","ttl_s":60,
+		"devices":[{"device_id":"nas:/20T","label":"20T","kind":"nfs","state":"saturated",
+			"stores":[{"path":"/mnt/20T","state":"saturated","node":"nuc3","latency_ms":310.5,"read_bps":1200000,"write_bps":0}]}],
+		"claims":[
+			{"app":"cinema","device_id":"nas:/20T","class":"scan","kind":"hdr10plus_generation","bytes_est":null,"started":"2026-12-08T16:10:00Z","ttl":60,"node":"nuc3","title":"Dune (2021)"},
+			{"app":"cinema","device_id":"nas:/20T","class":"playback","kind":"stream","bytes_est":null,"started":"2026-12-08T16:30:00Z","ttl":60,"title":"Breaking Bad S03E07"}]}`
+	pollOnce(t, r, []PeerSource{{Name: "Cinema", Fetch: func(context.Context) ([]byte, error) { return []byte(report), nil }}})
+
+	peers := r.Peers()
+	if len(peers) != 1 || peers[0].State != "ok" || peers[0].Report == nil {
+		t.Fatalf("peer: %+v", peers)
+	}
+	c := peers[0].Report.Claims[0]
+	if c.DeviceID != "nas:/20T" || c.Class != ClassScan || c.BytesEst != 0 || !c.Started.Equal(time.Date(2026, 12, 8, 16, 10, 0, 0, time.UTC)) {
+		t.Fatalf("scan claim: %+v", c)
+	}
+	// The playback outranks an offload on the export; the scan alone would not.
+	got, ok := r.Outranking("nas:/20T", ClassOffload)
+	if !ok || got.Class != ClassPlayback {
+		t.Fatalf("outranking = %+v, %v", got, ok)
+	}
+	if _, ok := r.Outranking("nas:/20T", ClassImport); !ok {
+		t.Fatal("playback outranks an import")
+	}
+	if _, ok := r.Outranking("nas:/8T", ClassOffload); ok {
+		t.Fatal("another device is not held")
+	}
+}
