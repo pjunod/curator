@@ -193,3 +193,19 @@ func TestMonitorKeepsTheExportSource(t *testing.T) {
 		t.Fatalf("source = %q (%v)", s.Source, ok)
 	}
 }
+
+// A mount point ending in an escape (a name ending in a space) still decodes:
+// the last octal digit is the string's last byte.
+func TestUnescapeMountDecodesATrailingEscape(t *testing.T) {
+	for in, want := range map[string]string{
+		`/mnt/My\040Media`: "/mnt/My Media",
+		`/mnt/media\040`:   "/mnt/media ",
+		`/mnt/media\04`:    `/mnt/media\04`,
+		`/mnt/a\134b`:      `/mnt/a\b`,
+		`/mnt/plain`:       "/mnt/plain",
+	} {
+		if got := unescapeMount(in); got != want {
+			t.Errorf("unescapeMount(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

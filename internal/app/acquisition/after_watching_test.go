@@ -19,7 +19,7 @@ var awBase = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 // awNow is the fixed evaluation time.
 var awNow = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
-const awFileSize = int64(1_000_000_000)
+const awFileSize = int64(1 << 30)
 
 // awShow builds a series in memory: episode SxxEyy has id xx*100+yy and,
 // unless shared, its own 1 GB file with the same id.
@@ -399,11 +399,11 @@ func TestAfterWatchingRangeAndSummaryStrings(t *testing.T) {
 			t.Errorf("seasonRange(%v) = %q, want %q", tc.seasons, got, tc.want)
 		}
 	}
-	one := AfterWatchingPlan{Targets: []AfterWatchingTarget{{}}, Episodes: 1, Bytes: 38_000_000_000}
+	one := AfterWatchingPlan{Targets: []AfterWatchingTarget{{}}, Episodes: 1, Bytes: 38 << 30}
 	if got := afterWatchingSummary(one, "episodes"); got != "Right now this removes 1 episode, 38 GB" {
 		t.Errorf("summary = %q", got)
 	}
-	many := AfterWatchingPlan{Targets: []AfterWatchingTarget{{}}, Episodes: 14, Bytes: 1_500_000_000}
+	many := AfterWatchingPlan{Targets: []AfterWatchingTarget{{}}, Episodes: 14, Bytes: 3 << 29}
 	if got := afterWatchingSummary(many, "episodes"); got != "Right now this removes 14 episodes, 1.5 GB" {
 		t.Errorf("summary = %q", got)
 	}
@@ -516,5 +516,41 @@ func TestPlanAfterWatchingSeasonsKeepWhatIsStillHere(t *testing.T) {
 	p := planAfterWatching(show.item, rule("seasons", 1, "anyone"), watches, awNow, emptyPlan())
 	if !slices.Equal(p.Seasons, []int{1}) {
 		t.Fatalf("seasons = %v, want [1]", p.Seasons)
+	}
+}
+
+// A run left "waiting" or "needs review" is over once the rule has nothing
+// left to start, so it leaves the lists instead of waiting forever.
+func TestRunAfterWatchingSettlesAnOpenRunWithNothingLeft(t *testing.T) {
+	svc, db, _ := setup(t, nil, &fakeClient{})
+	ctx := context.Background()
+	root, err := db.AddRootFolder(ctx, t.TempDir(), domain.KindMixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindSeries, Title: "Show", Path: root.Path + "/Show", RootFolderID: root.ID, QualityProfileID: 1,
+		Seasons: []domain.Season{{Number: 1, Episodes: []domain.Episode{{SeasonNumber: 1, EpisodeNumber: 1, Title: "Pilot"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := sqlite.AfterWatchingRule{ItemID: id, Mode: "episodes", Keep: 1, Watchers: "anyone", AcknowledgedAt: time.Now().UnixMilli()}
+	if err := db.PutAfterWatchingRule(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveAfterWatchingRun(ctx, sqlite.AfterWatchingRun{ItemID: id, State: "waiting", Mode: "episodes", Targets: 2, Detail: "Waiting on Media"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.runAfterWatchingRule(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.OpenAfterWatchingRun(ctx, id); !errors.Is(err, sqlite.ErrNotFound) {
+		t.Fatalf("the waiting run is settled: %v", err)
+	}
+	// With nothing open, nothing is recorded either.
+	if err := svc.runAfterWatchingRule(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := db.ListAfterWatchingRuns(ctx, id, 0); err != nil || len(runs) != 0 {
+		t.Fatalf("no new run for an empty plan: %v %+v", err, runs)
 	}
 }

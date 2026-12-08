@@ -143,7 +143,7 @@ export function AfterWatchingPanel({ itemId, title }: { itemId: number; title: s
       </span>
       {enabled && <button disabled={!plan || preview.isFetching} onClickCapture={focusActionTrigger} onClick={() => setPreviewing(true)}>Preview {unit}</button>}
       <button className="btn-soft" disabled={!dirty || save.isPending || (enabled && !valid)} onClickCapture={focusActionTrigger}
-        onClick={() => enabled && !saved ? setConfirming(true) : save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</button>
+        onClick={() => enabled ? setConfirming(true) : save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</button>
     </div>
     {previewing && plan && <ActionDialog title={`After watching · ${title}`} onClose={() => setPreviewing(false)}>
       <p>{plan.summary}. Nothing changes until you save; each pass rechecks what has been watched.</p>
@@ -153,13 +153,13 @@ export function AfterWatchingPanel({ itemId, title }: { itemId: number; title: s
           <span>{t.label}</span> <span className="muted small">{t.episodes.length > 1 && t.scope === 'season' ? `${t.episodes.length} episodes · ` : ''}{sizeText(t.bytes)}</span>
         </li>)}</ul>}
     </ActionDialog>}
-    {confirming && <ActionDialog title={`Turn on After watching for ${title}?`} onClose={() => setConfirming(false)}>
+    {confirming && <ActionDialog title={saved ? `Change After watching for ${title}?` : `Turn on After watching for ${title}?`} onClose={() => setConfirming(false)}>
       <p>Every hour Curator offloads watched {unit} older than the last {draft.keep}. Offloading deletes the files from this server; the {unit} stay in your library as offloaded and Re-acquire brings any back.</p>
       {plan && <p><strong>{plan.summary}.</strong></p>}
       {save.isPending && <p role="status">Saving…</p>}
       <div className="row-actions">
         <button disabled={save.isPending} onClick={() => setConfirming(false)}>Cancel</button>
-        <button className="btn-danger" disabled={save.isPending} onClick={() => save.mutate()}>Turn on and offload</button>
+        <button className="btn-danger" disabled={save.isPending} onClick={() => save.mutate()}>{saved ? 'Save and offload' : 'Turn on and offload'}</button>
       </div>
     </ActionDialog>}
   </section>

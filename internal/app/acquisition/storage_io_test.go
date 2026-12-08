@@ -58,12 +58,12 @@ func TestAutoConcurrencyAndFloor(t *testing.T) {
 		{nil, autoFloorCap},
 		{i64(0), autoFloorCap},
 		{i64(-1), autoFloorCap},
-		{i64(1_000_000_000_000), 20_000_000_000},         // 2% of 1 TB
-		{i64(20_000_000_000_000), autoFloorCap},          // 2% of 20 TB is above the cap
-		{i64(5_000_000_000_000), autoFloorCap},           // exactly the cap
-		{i64(100_000_000_000), 2_000_000_000},            // a small store gets a small floor
-		{i64(4_000_000_000_000), int64(80_000_000_000)},  // 2% of 4 TB
-		{i64(6_000_000_000_000), int64(100_000_000_000)}, // capped
+		{i64(1_000_000_000_000), 20_000_000_000},        // 2% of 1 TB
+		{i64(20_000_000_000_000), autoFloorCap},         // 2% of 20 TB is above the cap
+		{i64(5_368_709_120_000), autoFloorCap},          // exactly the cap
+		{i64(100_000_000_000), 2_000_000_000},           // a small store gets a small floor
+		{i64(4_000_000_000_000), int64(80_000_000_000)}, // 2% of 4 TB
+		{i64(6_000_000_000_000), autoFloorCap},          // capped
 	} {
 		if got := autoFloor(tc.total); got != tc.want {
 			t.Errorf("autoFloor(%v) = %d, want %d", tc.total, got, tc.want)
@@ -125,16 +125,16 @@ func TestDeviceLimit(t *testing.T) {
 
 func TestFloorRefusalCountsAdmittedImportsToTheSameStore(t *testing.T) {
 	s := newAdmissionService()
-	const gb = int64(1_000_000_000)
+	const gb = int64(1 << 30)
 	store := StoreInfo{RootID: 1, Name: "Media", FreeBytes: i64(150 * gb), FloorBytes: 100 * gb}
 	dest := importDest{store: store, device: "d", bytes: 40 * gb}
 
-	if why := s.floorRefusal(dest, 10); why != "" {
+	if why := s.floorRefusal(dest, 10, nil); why != "" {
 		t.Fatalf("110 GB left is above the 100 GB floor: %q", why)
 	}
 	// Another admitted import to the same store takes its share first.
 	s.importJobs[11] = &importTicket{rootID: 1, bytes: 20 * gb, admitted: true}
-	why := s.floorRefusal(dest, 10)
+	why := s.floorRefusal(dest, 10, nil)
 	if why != "Waiting on disk: Media is below its 100 GB free-space floor (150 GB free)" {
 		t.Fatalf("refusal = %q", why)
 	}
@@ -142,16 +142,16 @@ func TestFloorRefusalCountsAdmittedImportsToTheSameStore(t *testing.T) {
 	s.importJobs[11].admitted = false
 	s.importJobs[12] = &importTicket{rootID: 2, bytes: 100 * gb, admitted: true}
 	s.importJobs[10] = &importTicket{rootID: 1, bytes: 40 * gb, admitted: true}
-	if why := s.floorRefusal(dest, 10); why != "" {
+	if why := s.floorRefusal(dest, 10, nil); why != "" {
 		t.Fatalf("only other admitted imports to the same store count: %q", why)
 	}
 	// Exactly at the floor is admitted.
 	s.importJobs[11].admitted, s.importJobs[11].bytes = true, 10*gb
-	if why := s.floorRefusal(dest, 10); why != "" {
+	if why := s.floorRefusal(dest, 10, nil); why != "" {
 		t.Fatalf("landing exactly on the floor is admitted: %q", why)
 	}
 	s.importJobs[11].bytes++
-	if s.floorRefusal(dest, 10) == "" {
+	if s.floorRefusal(dest, 10, nil) == "" {
 		t.Fatal("one byte below the floor is refused")
 	}
 	for name, d := range map[string]importDest{
@@ -159,7 +159,7 @@ func TestFloorRefusalCountsAdmittedImportsToTheSameStore(t *testing.T) {
 		"no floor":                              {store: StoreInfo{RootID: 1, FreeBytes: i64(0)}, bytes: gb},
 		"unknown free space":                    {store: StoreInfo{RootID: 1, FloorBytes: 100 * gb}, bytes: gb},
 	} {
-		if why := s.floorRefusal(d, 10); why != "" {
+		if why := s.floorRefusal(d, 10, nil); why != "" {
 			t.Errorf("%s: refused %q", name, why)
 		}
 	}
@@ -312,7 +312,7 @@ func mkdir(t *testing.T, dir string) string {
 }
 
 func TestOffloadYield(t *testing.T) {
-	const gb = int64(1_000_000_000)
+	const gb = int64(1 << 30)
 	media := StoreInfo{RootID: 1, Name: "Media", DeviceID: "dev1", FreeBytes: i64(500 * gb), FloorBytes: 100 * gb}
 	full := StoreInfo{RootID: 2, Name: "Full", DeviceID: "dev2", FreeBytes: i64(10 * gb), FloorBytes: 100 * gb}
 	newSvc := func() (*Service, *diskio.Registry) {
@@ -418,7 +418,7 @@ func TestScopeLabelAndOffloadRow(t *testing.T) {
 	}
 	done := svc.offloadRow(ctx, sqlite.OffloadOperation{ID: "op1", ItemID: 9, State: "complete", Scope: "season",
 		Plan:   []byte(`{"title":"Show","kind":"series","request":{"scope":"season","season":3},"roots":["/mnt/media/Show"]}`),
-		Result: []byte(`{"files":3}`), FilesTotal: 2, BytesFreed: 2_500_000_000, CreatedAt: 10, UpdatedAt: 20}, storeOf)
+		Result: []byte(`{"files":3}`), FilesTotal: 2, BytesFreed: 5 << 29, CreatedAt: 10, UpdatedAt: 20}, storeOf)
 	if done.ID != "offload:op1" || done.Kind != "offload" || done.Title != "Show" || done.Action != "Offload" || done.Scope != "Season 3" ||
 		done.Store != "media" || done.State != "complete" || done.StateLabel != "Complete" || done.FinishedAt != 20 ||
 		done.Summary != "3 files · 2.5 GB freed" || !done.CanDismiss || done.CanCancel {
@@ -553,5 +553,134 @@ func TestStorageOperationRouting(t *testing.T) {
 		if err == nil || errors.Is(err, ErrStorageOperation) {
 			t.Errorf("cancel %q must reach its owner: %v", id, err)
 		}
+	}
+}
+
+// A finished import's bytes count against its store's floor until a
+// free-space reading taken after it lands; older entries age out.
+func TestFloorRefusalCountsFinishedImportsTheReadingPredates(t *testing.T) {
+	s := newAdmissionService()
+	const gb = int64(1 << 30)
+	read := time.Now().Add(-time.Minute)
+	store := StoreInfo{RootID: 1, Name: "Media", FreeBytes: i64(150 * gb), FloorBytes: 100 * gb, CheckedAt: read}
+	dest := importDest{store: store, device: "d", bytes: 40 * gb}
+	s.floorDone = []floorDone{{rootID: 1, bytes: 20 * gb, at: time.Now()}}
+	if why := s.floorRefusal(dest, 10, nil); why == "" {
+		t.Fatal("an import finished after the reading still holds its bytes")
+	}
+	// A reading taken after it already shows the space gone.
+	dest.store.CheckedAt = time.Now().Add(time.Second)
+	if why := s.floorRefusal(dest, 10, nil); why != "" {
+		t.Fatalf("a later reading includes the finished import: %q", why)
+	}
+	// Another store's finished import does not count; a stale one is pruned.
+	dest.store.CheckedAt = read
+	s.floorDone = []floorDone{{rootID: 2, bytes: 100 * gb, at: time.Now()}, {rootID: 1, bytes: 100 * gb, at: time.Now().Add(-10 * time.Minute)}}
+	if why := s.floorRefusal(dest, 10, nil); why != "" {
+		t.Fatalf("only recent imports to the same store count: %q", why)
+	}
+	if len(s.floorDone) != 1 {
+		t.Fatalf("stale entries are pruned: %+v", s.floorDone)
+	}
+	// admit marks the ticket in the same check.
+	tk := &importTicket{rootID: 1, bytes: 40 * gb}
+	s.importJobs[10] = tk
+	if why := s.floorRefusal(dest, 10, tk); why != "" || !tk.admitted {
+		t.Fatalf("a passing check admits: %q %v", why, tk.admitted)
+	}
+}
+
+// When a device's limit rises, a refresh promotes its parked jobs to idle
+// workers at once; a full queue returns them to the head of the line.
+func TestPromoteParkedWhenTheLimitRises(t *testing.T) {
+	s := newAdmissionService()
+	store := StoreInfo{RootID: 1, Name: "NAS", DeviceID: "nas", ImportConcurrency: 1}
+	withStores(s, store)
+	dest := importDest{store: store, device: "nas"}
+	mk := func(id int64) importJob {
+		tk := &importTicket{queued: true}
+		s.importJobs[id] = tk
+		return importJob{dl: sqlite.Download{ID: id}, ctx: context.Background(), ticket: tk}
+	}
+	if !s.admitToDevice(dest, mk(1)) || s.admitToDevice(dest, mk(2)) || s.admitToDevice(dest, mk(3)) || s.admitToDevice(dest, mk(4)) {
+		t.Fatal("limit 1: one runs, three park")
+	}
+	s.importCh = make(chan importJob, 1)
+	store.ImportConcurrency = 4
+	withStores(s, store)
+	s.promoteParked(context.Background())
+
+	got := <-s.importCh
+	if got.dl.ID != 2 || got.reserved != "nas" || s.ImportWait(2) != "" {
+		t.Fatalf("the first parked job goes to a worker with its slot: %+v", got)
+	}
+	s.importMu.Lock()
+	slot := s.deviceSlots["nas"]
+	active, parked := slot.active, len(slot.parked)
+	ids := []int64{}
+	for _, j := range slot.parked {
+		ids = append(ids, j.dl.ID)
+	}
+	s.importMu.Unlock()
+	if active != 2 || parked != 2 || !slices.Equal(ids, []int64{3, 4}) {
+		t.Fatalf("the queue held one: active %d, parked %v", active, ids)
+	}
+	// The worker runs it: its reserved slot is honoured, not taken twice.
+	if !s.admitToDevice(dest, got) {
+		t.Fatal("a promoted job runs on its reserved slot")
+	}
+	s.importMu.Lock()
+	active = s.deviceSlots["nas"].active
+	s.importMu.Unlock()
+	if active != 2 {
+		t.Fatalf("active = %d after the promoted job started", active)
+	}
+	// Finishing one promotes the rest as far as the queue allows.
+	s.importCh = make(chan importJob, 4)
+	next, more := s.releaseDevice("nas")
+	if !more || next.dl.ID != 3 {
+		t.Fatalf("job 3 runs next on the freed slot: %+v", next.dl)
+	}
+	if extra := <-s.importCh; extra.dl.ID != 4 || extra.reserved != "nas" {
+		t.Fatalf("job 4 goes to an idle worker: %+v", extra)
+	}
+}
+
+// A store whose share stops answering keeps its device and last reading,
+// so its slots, claims and floor still hold.
+func TestRefreshStoreMapKeepsTheLastReadingWhenAStoreDoesNotAnswer(t *testing.T) {
+	svc, db, _ := setup(t, nil, &fakeClient{})
+	ctx := context.Background()
+	dir := mkdir(t, filepath.Join(t.TempDir(), "Media"))
+	root, err := db.AddRootFolder(ctx, dir, domain.KindMixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshStoreMap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	find := func() StoreInfo {
+		for _, st := range svc.StoreMap(ctx) {
+			if st.RootID == root.ID {
+				return st
+			}
+		}
+		t.Fatal("store missing")
+		return StoreInfo{}
+	}
+	before := find()
+	if before.fsDev == "" || before.FreeBytes == nil {
+		t.Skip("this filesystem reports no device or free space")
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshStoreMap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := find()
+	if after.Error == "" || after.fsDev != before.fsDev || after.DeviceID != before.DeviceID ||
+		after.FreeBytes == nil || *after.FreeBytes != *before.FreeBytes || !after.CheckedAt.Equal(before.CheckedAt) {
+		t.Fatalf("an unreadable store keeps its last reading:\nbefore %+v\nafter  %+v", before, after)
 	}
 }

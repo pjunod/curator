@@ -28,7 +28,7 @@ const (
 	// autoFloorCap and autoFloorShare give the automatic free-space floor:
 	// the lesser of 100 GB and 2% of capacity, so a small store is not
 	// parked behind a floor larger than it is.
-	autoFloorCap   = int64(100_000_000_000)
+	autoFloorCap   = int64(100 << 30)
 	autoFloorShare = 0.02
 	statfsTimeout  = 5 * time.Second
 )
@@ -173,6 +173,12 @@ func (s *Service) RefreshStoreMap(ctx context.Context) error {
 	}
 	workers := importWorkerCount(envImportWorkers())
 	now := time.Now()
+	s.stores.mu.Lock()
+	previous := map[int64]StoreInfo{}
+	for _, st := range s.stores.stores {
+		previous[st.RootID] = st
+	}
+	s.stores.mu.Unlock()
 	out := make([]StoreInfo, 0, len(roots))
 	for _, r := range roots {
 		st := settings[r.ID]
@@ -181,6 +187,14 @@ func (s *Service) RefreshStoreMap(ctx context.Context) error {
 		info.FreeBytes, info.TotalBytes, info.fsDev = free, total, dev
 		if statErr != "" {
 			info.Error = statErr
+			// A slow or failed read is not a different disk with unknown
+			// room: keep the last good reading, so the device keeps its
+			// identity (its slots and claims) and its floor keeps holding.
+			if prev, ok := previous[r.ID]; ok && prev.fsDev != "" {
+				dev, info.fsDev = prev.fsDev, prev.fsDev
+				info.FreeBytes, info.TotalBytes = prev.FreeBytes, prev.TotalBytes
+				info.CheckedAt = prev.CheckedAt
+			}
 		}
 		info.DeviceID = strings.TrimSpace(st.DeviceID)
 		info.DeviceDeclared = info.DeviceID != ""
@@ -222,6 +236,7 @@ func (s *Service) RunStoreMap(ctx context.Context) {
 			s.log.Warn("store map refresh failed", "err", err)
 		}
 		s.reviveFloorParked(ctx)
+		s.promoteParked(ctx)
 		select {
 		case <-ctx.Done():
 			return

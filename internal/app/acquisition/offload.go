@@ -882,12 +882,15 @@ func (s *Service) launchOffload(ctx context.Context, op sqlite.OffloadOperation,
 	var stored offloadStored
 	_ = json.Unmarshal(op.Plan, &stored)
 	volumes := s.offloadDevices(context.WithoutCancel(ctx), stored.Roots)
-	if why := s.offloadYield(volumes); why != "" {
-		release()
-		if op.State == "queued" {
+	// Only a start waits on the disk. A Stop, or an offload already part
+	// way through (resumed after a restart, or retrying a file), goes on:
+	// holding it would leave the title fenced and half-deleted.
+	if op.State == "queued" {
+		if why := s.offloadYield(volumes); why != "" {
+			release()
 			_ = s.db.SetQueuedOffloadReason(context.WithoutCancel(ctx), op.ID, why)
+			return false
 		}
-		return false
 	}
 	s.rematchMu.Lock()
 	if s.offloadVolumes == nil {

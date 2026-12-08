@@ -495,15 +495,40 @@ func (s *Service) runAfterWatchingRule(ctx context.Context, rule sqlite.AfterWat
 		return nil
 	}
 	plan, err := s.PlanAfterWatching(ctx, rule, time.Now())
-	if err != nil || len(plan.Targets) == 0 {
+	if err != nil {
 		return err
 	}
+	// A target whose request already has an offload is done with: it is
+	// running, finished, or a person stopped it (which the rule respects;
+	// new files make a new request id and the rule takes them again).
+	targets := plan.Targets[:0:0]
+	for _, t := range plan.Targets {
+		_, e := s.db.OffloadOperationByRequest(ctx, afterWatchingRequestID(rule.ItemID, t))
+		if errors.Is(e, sqlite.ErrNotFound) {
+			targets = append(targets, t)
+		} else if e != nil {
+			return e
+		}
+	}
+	plan.Targets = targets
 	run, err := s.db.OpenAfterWatchingRun(ctx, rule.ItemID)
+	open := err == nil
 	if errors.Is(err, sqlite.ErrNotFound) {
 		run, err = sqlite.AfterWatchingRun{ItemID: rule.ItemID, Mode: rule.Mode, WaitDays: rule.WaitDays}, nil
 	}
 	if err != nil {
 		return err
+	}
+	// Nothing left to start: a run still saying "waiting" or "needs review"
+	// is over, so it leaves the lists.
+	settle := func() error {
+		if open {
+			return s.db.DismissAfterWatchingRun(ctx, run.ID)
+		}
+		return nil
+	}
+	if len(plan.Targets) == 0 {
+		return settle()
 	}
 	park := func(state, detail string) error {
 		run.State, run.Detail, run.Targets = state, detail, len(plan.Targets)
@@ -546,18 +571,25 @@ func (s *Service) runAfterWatchingRule(ctx context.Context, rule sqlite.AfterWat
 		ready = append(ready, prepared{req, p})
 	}
 	if len(ready) == 0 {
-		return nil
+		return settle()
 	}
 	run.State, run.Detail, run.Targets = "started", "", len(ready)
 	id, err := s.db.SaveAfterWatchingRun(ctx, run)
 	if err != nil {
 		return err
 	}
+	started := 0
 	for _, r := range ready {
 		r.req.AfterWatchingRunID = id
 		if _, e := s.StartOffload(ctx, r.req); e != nil {
 			s.log.Info("after watching: offload not started", "item", rule.ItemID, "scope", r.req.Scope, "err", e)
+			continue
 		}
+		started++
+	}
+	if started == 0 {
+		// Nothing to show for this pass; the next one tries again.
+		return s.db.DismissAfterWatchingRun(ctx, id)
 	}
 	return nil
 }

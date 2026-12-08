@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/pjunod/monarr/internal/app/diskio"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
@@ -71,22 +72,43 @@ func (s *Service) importDestination(ctx context.Context, dl sqlite.Download) (im
 	return d, true
 }
 
-// floorRefusal reports why queuing this import now would take its store
-// below the floor, counting the bytes of imports already queued or running
-// to the same store. "" admits it.
-func (s *Service) floorRefusal(dest importDest, downloadID int64) string {
+// floorRefusal reports why running this import now would take its store
+// below the floor, counting the bytes of imports already admitted to the
+// same store and of finished ones the last free-space reading predates. ""
+// admits it. With admit, a passing ticket is marked admitted in the same
+// critical section, so two workers cannot both spend the same headroom.
+func (s *Service) floorRefusal(dest importDest, downloadID int64, admit *importTicket) string {
 	if dest.free || dest.store.FloorBytes <= 0 || dest.store.FreeBytes == nil {
+		if admit != nil {
+			s.importMu.Lock()
+			admit.admitted = true
+			s.importMu.Unlock()
+		}
 		return ""
 	}
 	s.importMu.Lock()
+	defer s.importMu.Unlock()
 	pending := int64(0)
 	for id, t := range s.importJobs {
 		if id != downloadID && t.admitted && t.rootID == dest.store.RootID {
 			pending += t.bytes
 		}
 	}
-	s.importMu.Unlock()
+	recent := s.floorDone[:0]
+	for _, d := range s.floorDone {
+		if time.Since(d.at) > 5*time.Minute {
+			continue // long since in every reading
+		}
+		recent = append(recent, d)
+		if d.rootID == dest.store.RootID && !d.at.Before(dest.store.CheckedAt) {
+			pending += d.bytes
+		}
+	}
+	s.floorDone = recent
 	left := *dest.store.FreeBytes - pending - dest.bytes
+	if left >= dest.store.FloorBytes && admit != nil {
+		admit.admitted = true
+	}
 	if left >= dest.store.FloorBytes {
 		return ""
 	}
@@ -109,6 +131,13 @@ func (s *Service) admitToDevice(dest importDest, job importJob) bool {
 		slot = &deviceSlot{}
 		s.deviceSlots[dest.device] = slot
 	}
+	if job.reserved == dest.device {
+		return true // promoted from this device's queue with its slot taken
+	}
+	if job.reserved != "" {
+		// The store moved device since the slot was taken: give it back.
+		s.unreserveLocked(job.reserved)
+	}
 	if slot.active < limit && len(slot.parked) == 0 {
 		slot.active++
 		return true
@@ -125,36 +154,112 @@ func (s *Service) admitToDevice(dest importDest, job importJob) bool {
 }
 
 // releaseDevice frees the caller's slot and hands it to the next parked job
-// of the device, which the caller then runs.
+// of the device, which the caller then runs. If the device's limit has
+// risen meanwhile, more parked jobs are promoted to idle workers.
 func (s *Service) releaseDevice(device string) (importJob, bool) {
 	stores := s.StoreMap(context.Background())
 	limit := deviceLimit(stores, device)
 	s.importMu.Lock()
-	defer s.importMu.Unlock()
 	slot := s.deviceSlots[device]
 	if slot == nil {
+		s.importMu.Unlock()
 		return importJob{}, false
 	}
 	slot.active--
+	var next importJob
+	more := false
 	if len(slot.parked) > 0 && slot.active < limit {
-		next := slot.parked[0]
+		next = slot.parked[0]
 		slot.parked = slot.parked[1:]
 		slot.active++
 		if next.ticket != nil {
 			next.ticket.wait = ""
 		}
-		return next, true
+		more = true
 	}
+	extra := s.takeRoomLocked(device, slot, limit)
 	if slot.active <= 0 && len(slot.parked) == 0 {
 		delete(s.deviceSlots, device)
 	}
-	return importJob{}, false
+	s.importMu.Unlock()
+	s.handOff(extra)
+	return next, more
+}
+
+// takeRoomLocked reserves a slot for each parked job the device's current
+// limit has room for. The caller hands them to workers with handOff.
+func (s *Service) takeRoomLocked(device string, slot *deviceSlot, limit int) []importJob {
+	var out []importJob
+	for len(slot.parked) > 0 && slot.active < limit {
+		job := slot.parked[0]
+		slot.parked = slot.parked[1:]
+		slot.active++
+		job.reserved = device
+		if job.ticket != nil {
+			job.ticket.wait = ""
+		}
+		out = append(out, job)
+	}
+	return out
+}
+
+// handOff gives reserved jobs to idle workers. One that finds the queue
+// full goes back to the head of its device's line with its slot returned.
+func (s *Service) handOff(jobs []importJob) {
+	for i, job := range jobs {
+		select {
+		case s.importCh <- job:
+		default:
+			s.importMu.Lock()
+			for j := len(jobs) - 1; j >= i; j-- {
+				back := jobs[j]
+				device := back.reserved
+				s.unreserveLocked(device)
+				back.reserved = ""
+				slot := s.deviceSlots[device]
+				if slot == nil {
+					slot = &deviceSlot{}
+					s.deviceSlots[device] = slot
+				}
+				slot.parked = append([]importJob{back}, slot.parked...)
+			}
+			s.importMu.Unlock()
+			return
+		}
+	}
+}
+
+func (s *Service) unreserveLocked(device string) {
+	if slot := s.deviceSlots[device]; slot != nil && slot.active > 0 {
+		slot.active--
+	}
+}
+
+// promoteParked runs after a store-map refresh: a device whose limit rose
+// (saturation cleared, kind or concurrency changed) takes on parked jobs
+// at once instead of one per finished import.
+func (s *Service) promoteParked(ctx context.Context) {
+	stores := s.StoreMap(ctx)
+	var extra []importJob
+	s.importMu.Lock()
+	for device, slot := range s.deviceSlots {
+		extra = append(extra, s.takeRoomLocked(device, slot, deviceLimit(stores, device))...)
+	}
+	s.importMu.Unlock()
+	s.handOff(extra)
 }
 
 // runAdmitted is what an import worker does with a dequeued job.
 func (s *Service) runAdmitted(job importJob) {
 	dest, ok := s.importDestination(job.ctx, job.dl)
 	if !ok || dest.free || job.ctx.Err() != nil {
+		if job.reserved != "" {
+			// Promoted, but it takes no slot after all: pass the slot on.
+			if next, more := s.releaseDevice(job.reserved); more {
+				next.reserved = job.reserved
+				s.handOff([]importJob{next})
+			}
+		}
 		s.runImportTracked(job.ctx, job)
 		return
 	}
@@ -165,18 +270,24 @@ func (s *Service) runAdmitted(job importJob) {
 		t.rootID, t.bytes, t.store, t.itemID, t.release = dest.store.RootID, dest.bytes, dest.store.Name, job.dl.MediaItemID, job.dl.ReleaseTitle
 	}
 	s.importMu.Unlock()
-	if why := s.floorRefusal(dest, job.dl.ID); why != "" {
-		s.importMu.Lock()
-		if current {
-			t.wait = why
+	var admit *importTicket
+	if current {
+		admit = t
+	}
+	if job.reserved == "" { // a promoted job passed its floor before it parked
+		if why := s.floorRefusal(dest, job.dl.ID, admit); why != "" {
+			s.importMu.Lock()
+			if current {
+				t.wait = why
+			}
+			s.floorParked = append(s.floorParked, job)
+			s.importMu.Unlock()
+			return
 		}
-		s.floorParked = append(s.floorParked, job)
-		s.importMu.Unlock()
-		return
 	}
 	s.importMu.Lock()
 	if current {
-		t.admitted, t.wait = true, ""
+		t.wait = ""
 	}
 	s.importMu.Unlock()
 	if !s.admitToDevice(dest, job) {
@@ -188,12 +299,24 @@ func (s *Service) runAdmitted(job importJob) {
 			Title: job.dl.ReleaseTitle, BytesEst: job.dl.Size})
 		s.runImportTracked(job.ctx, job)
 		release()
+		s.recordFloorDone(job)
 		next, more := s.releaseDevice(device)
 		if !more {
 			return
 		}
 		job = next
 	}
+}
+
+// recordFloorDone keeps a finished import's bytes against its store's floor
+// until a free-space reading taken after it.
+func (s *Service) recordFloorDone(job importJob) {
+	if job.ticket == nil || job.ticket.rootID == 0 || job.ticket.bytes <= 0 {
+		return
+	}
+	s.importMu.Lock()
+	s.floorDone = append(s.floorDone, floorDone{rootID: job.ticket.rootID, bytes: job.ticket.bytes, at: time.Now()})
+	s.importMu.Unlock()
 }
 
 // ImportWait is why a queued import is not running yet ("" when it is not
@@ -221,7 +344,7 @@ func (s *Service) reviveFloorParked(ctx context.Context) {
 			continue
 		}
 		dest, ok := s.importDestination(ctx, job.dl)
-		if ok && s.floorRefusal(dest, job.dl.ID) != "" {
+		if ok && s.floorRefusal(dest, job.dl.ID, nil) != "" {
 			keep = append(keep, job)
 			continue
 		}
@@ -285,8 +408,8 @@ func storageBytes(n int64) string {
 	units := []string{"B", "KB", "MB", "GB", "TB", "PB"}
 	v := float64(n)
 	i := 0
-	for v >= 1000 && i < len(units)-1 {
-		v /= 1000
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
 		i++
 	}
 	if i == 0 {
