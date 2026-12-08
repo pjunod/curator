@@ -1,0 +1,565 @@
+package acquisition
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/sqlite"
+)
+
+// After watching (ADR 0032): a show's "Keep the last N watched episodes |
+// seasons", run as ordinary offloads.
+//
+// What it never does:
+//   - touch an episode nobody counted as watched, or season 0;
+//   - count a watch older than the file it would delete: a watch is a fact
+//     about the file that was there, so a Re-acquired or upgraded episode
+//     has to be watched again before the rule takes it (and a rewatch of a
+//     re-acquired one lets the rule take it again);
+//   - split a multi-episode file: it goes only when every episode on it
+//     qualifies;
+//   - run through a Cinema that would drop the title's watch history (no
+//     offload feature): the run stops for review instead;
+//   - compete with an import or a playback on the same device: the run waits.
+
+// JobAfterWatching is the scheduler task name.
+const JobAfterWatching = "library.after_watching"
+
+// AfterWatchingInterval is how often every rule is evaluated.
+const AfterWatchingInterval = time.Hour
+
+// ErrInvalidAfterWatching is a rule outside its allowed values.
+var ErrInvalidAfterWatching = errors.New("invalid after-watching rule")
+
+// AfterWatchingTarget is one offload the rule would start.
+type AfterWatchingTarget struct {
+	Scope     string   `json:"scope"` // episode | season
+	Season    int      `json:"season,omitempty"`
+	EpisodeID int64    `json:"episodeId,omitempty"`
+	Label     string   `json:"label"`
+	Episodes  []string `json:"episodes"`
+	Bytes     int64    `json:"bytes"`
+	fileIDs   []int64
+}
+
+// AfterWatchingPlan is what the rule would do right now (the dry run).
+type AfterWatchingPlan struct {
+	Targets  []AfterWatchingTarget `json:"targets"`
+	Episodes int                   `json:"episodes"`
+	Seasons  []int                 `json:"seasons,omitempty"`
+	Bytes    int64                 `json:"bytes"`
+	Range    string                `json:"range"`
+	// Watchers is whose watching counts for this rule; WaitingOn is who
+	// would have to watch before more goes (everyone or chosen people).
+	Watchers  []string `json:"watchers"`
+	WaitingOn []string `json:"waitingOn"`
+	// KnownUsers is every Cinema user Curator has seen watch anything, for
+	// "Chosen people".
+	KnownUsers []string `json:"knownUsers"`
+	// Summary is the sentence the settings show, e.g. "Right now this
+	// removes 14 episodes, 38 GB".
+	Summary string `json:"summary"`
+}
+
+// ValidateAfterWatchingRule normalises and checks a rule.
+func ValidateAfterWatchingRule(r *sqlite.AfterWatchingRule) error {
+	switch r.Mode {
+	case "episodes", "seasons":
+	default:
+		return fmt.Errorf("%w: mode is episodes or seasons", ErrInvalidAfterWatching)
+	}
+	switch r.Watchers {
+	case "anyone", "everyone":
+		r.ChosenUsers = []string{}
+	case "chosen":
+		if len(r.ChosenUsers) == 0 {
+			return fmt.Errorf("%w: choose at least one person", ErrInvalidAfterWatching)
+		}
+	default:
+		return fmt.Errorf("%w: watchers is anyone, everyone or chosen", ErrInvalidAfterWatching)
+	}
+	if r.Keep < 0 || r.Keep > 10000 {
+		return fmt.Errorf("%w: keep is between 0 and 10000", ErrInvalidAfterWatching)
+	}
+	if r.WaitDays < 0 || r.WaitDays > 3650 {
+		return fmt.Errorf("%w: wait is between 0 and 3650 days", ErrInvalidAfterWatching)
+	}
+	return nil
+}
+
+// PlanAfterWatching evaluates a rule for its show at now without side
+// effects.
+func (s *Service) PlanAfterWatching(ctx context.Context, rule sqlite.AfterWatchingRule, now time.Time) (AfterWatchingPlan, error) {
+	plan := AfterWatchingPlan{Targets: []AfterWatchingTarget{}, Watchers: []string{}, WaitingOn: []string{}, KnownUsers: []string{}}
+	if err := ValidateAfterWatchingRule(&rule); err != nil {
+		return plan, err
+	}
+	item, err := s.db.GetMediaItemFull(ctx, rule.ItemID)
+	if err != nil {
+		return plan, err
+	}
+	if item.Kind != domain.KindSeries {
+		return plan, fmt.Errorf("%w: after watching applies to shows", ErrInvalidAfterWatching)
+	}
+	watches, err := s.db.ListPlurxWatched(ctx, item.ID, 1_000_000)
+	if err != nil {
+		return plan, err
+	}
+	known, err := s.db.PlurxUsernames(ctx)
+	if err != nil {
+		return plan, err
+	}
+	plan.KnownUsers = known
+	return planAfterWatching(item, rule, watches, now, plan), nil
+}
+
+type epKey struct{ season, episode int }
+
+// planAfterWatching is the pure core of PlanAfterWatching.
+func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, watches []sqlite.PlurxWatch, now time.Time, plan AfterWatchingPlan) AfterWatchingPlan {
+	byEp := map[epKey]map[string]time.Time{}
+	showUsers := map[string]bool{}
+	for _, w := range watches {
+		if w.Season <= 0 {
+			continue
+		}
+		k := epKey{int(w.Season), int(w.Episode)}
+		if byEp[k] == nil {
+			byEp[k] = map[string]time.Time{}
+		}
+		byEp[k][w.Username] = w.WatchedAt
+		showUsers[w.Username] = true
+	}
+	var required []string
+	switch rule.Watchers {
+	case "everyone":
+		for u := range showUsers {
+			if u != "" || len(showUsers) == 1 {
+				required = append(required, u)
+			}
+		}
+		sort.Strings(required)
+	case "chosen":
+		required = append(required, rule.ChosenUsers...)
+		sort.Strings(required)
+	}
+	plan.Watchers = append([]string{}, required...)
+
+	// Files per episode, and each episode's newest file (a watch older than
+	// it does not count).
+	files := map[int64][]domain.MediaFile{}
+	for _, f := range item.Files {
+		for _, id := range f.EpisodeIDs {
+			files[id] = append(files[id], f)
+		}
+	}
+	newest := func(id int64) time.Time {
+		var t time.Time
+		for _, f := range files[id] {
+			if f.AddedAt.After(t) {
+				t = f.AddedAt
+			}
+		}
+		return t
+	}
+	// watchedAt says whether the episode counts as watched, and since when
+	// (the moment the rule's condition became true).
+	waitingOn := map[string]bool{}
+	watchedAt := func(e domain.Episode) (time.Time, bool) {
+		by := byEp[epKey{e.SeasonNumber, e.EpisodeNumber}]
+		floor := newest(e.ID)
+		counts := func(t time.Time) bool { return !t.IsZero() && t.After(floor) }
+		if rule.Watchers == "anyone" {
+			var first time.Time
+			for _, t := range by {
+				if counts(t) && (first.IsZero() || t.Before(first)) {
+					first = t
+				}
+			}
+			return first, !first.IsZero()
+		}
+		var last time.Time
+		missing := false
+		for _, u := range required {
+			t := by[u]
+			if !counts(t) {
+				missing = true
+				continue
+			}
+			if t.After(last) {
+				last = t
+			}
+		}
+		if len(required) == 0 || missing {
+			// Note who is still to watch an episode someone has watched.
+			if len(by) > 0 {
+				for _, u := range required {
+					if !counts(by[u]) {
+						waitingOn[u] = true
+					}
+				}
+			}
+			return time.Time{}, false
+		}
+		return last, true
+	}
+	wait := time.Duration(rule.WaitDays) * 24 * time.Hour
+	ripe := func(t time.Time) bool { return !now.Before(t.Add(wait)) }
+
+	var regular []domain.Episode
+	seasonEps := map[int][]domain.Episode{}
+	for _, sn := range item.Seasons {
+		if sn.Number <= 0 {
+			continue
+		}
+		for _, e := range sn.Episodes {
+			regular = append(regular, e)
+			seasonEps[sn.Number] = append(seasonEps[sn.Number], e)
+		}
+	}
+	sort.Slice(regular, func(i, j int) bool {
+		a, b := regular[i], regular[j]
+		if a.SeasonNumber != b.SeasonNumber {
+			return a.SeasonNumber < b.SeasonNumber
+		}
+		return a.EpisodeNumber < b.EpisodeNumber
+	})
+	onDisk := func(e domain.Episode) bool { return !e.Offloaded() && len(files[e.ID]) > 0 }
+
+	if rule.Mode == "episodes" {
+		var watched []domain.Episode
+		at := map[int64]time.Time{}
+		for _, e := range regular {
+			if t, ok := watchedAt(e); ok {
+				watched = append(watched, e)
+				at[e.ID] = t
+			}
+		}
+		keepFrom := max(0, len(watched)-rule.Keep)
+		cand := map[int64]domain.Episode{}
+		for _, e := range watched[:keepFrom] {
+			if onDisk(e) && ripe(at[e.ID]) {
+				cand[e.ID] = e
+			}
+		}
+		// A multi-episode file goes only when every episode on it qualifies.
+		for changed := true; changed; {
+			changed = false
+			for _, f := range item.Files {
+				in, out := false, false
+				for _, id := range f.EpisodeIDs {
+					if _, ok := cand[id]; ok {
+						in = true
+					} else {
+						out = true
+					}
+				}
+				if in && out {
+					for _, id := range f.EpisodeIDs {
+						if _, ok := cand[id]; ok {
+							delete(cand, id)
+							changed = true
+						}
+					}
+				}
+			}
+		}
+		// One target per group of episodes sharing files, named by its first.
+		done := map[int64]bool{}
+		for _, e := range regular {
+			if _, ok := cand[e.ID]; !ok || done[e.ID] {
+				continue
+			}
+			group := []domain.Episode{e}
+			done[e.ID] = true
+			for grew := true; grew; {
+				grew = false
+				for _, g := range group {
+					for _, f := range files[g.ID] {
+						for _, id := range f.EpisodeIDs {
+							if c, ok := cand[id]; ok && !done[id] {
+								done[id] = true
+								group = append(group, c)
+								grew = true
+							}
+						}
+					}
+				}
+			}
+			plan.Targets = append(plan.Targets, target("episode", 0, e.ID, group, files))
+		}
+	} else {
+		type finished struct {
+			number int
+			at     time.Time
+		}
+		var done []finished
+		var numbers []int
+		for n := range seasonEps {
+			numbers = append(numbers, n)
+		}
+		sort.Ints(numbers)
+		for _, n := range numbers {
+			var last time.Time
+			all := true
+			for _, e := range seasonEps[n] {
+				t, ok := watchedAt(e)
+				if !ok {
+					all = false
+					continue
+				}
+				if t.After(last) {
+					last = t
+				}
+			}
+			if all && len(seasonEps[n]) > 0 {
+				done = append(done, finished{n, last})
+			}
+		}
+		keepFrom := max(0, len(done)-rule.Keep)
+		for _, f := range done[:keepFrom] {
+			if !ripe(f.at) {
+				continue
+			}
+			var eps []domain.Episode
+			for _, e := range seasonEps[f.number] {
+				if onDisk(e) {
+					eps = append(eps, e)
+				}
+			}
+			if len(eps) == 0 {
+				continue
+			}
+			plan.Targets = append(plan.Targets, target("season", f.number, 0, eps, files))
+			plan.Seasons = append(plan.Seasons, f.number)
+		}
+	}
+	for u := range waitingOn {
+		plan.WaitingOn = append(plan.WaitingOn, u)
+	}
+	sort.Strings(plan.WaitingOn)
+	var labels []string
+	counted := map[int64]bool{}
+	for _, t := range plan.Targets {
+		plan.Episodes += len(t.Episodes)
+		labels = append(labels, t.Episodes...)
+		for _, id := range t.fileIDs {
+			if !counted[id] {
+				counted[id] = true
+				for _, f := range item.Files {
+					if f.ID == id {
+						plan.Bytes += f.Size
+					}
+				}
+			}
+		}
+	}
+	if rule.Mode == "seasons" {
+		plan.Range = seasonRange(plan.Seasons)
+	} else {
+		plan.Range = episodeRange(labels)
+	}
+	plan.Summary = afterWatchingSummary(plan, rule.Mode)
+	return plan
+}
+
+func target(scope string, season int, episodeID int64, eps []domain.Episode, files map[int64][]domain.MediaFile) AfterWatchingTarget {
+	sort.Slice(eps, func(i, j int) bool {
+		if eps[i].SeasonNumber != eps[j].SeasonNumber {
+			return eps[i].SeasonNumber < eps[j].SeasonNumber
+		}
+		return eps[i].EpisodeNumber < eps[j].EpisodeNumber
+	})
+	t := AfterWatchingTarget{Scope: scope, Season: season, EpisodeID: episodeID, Episodes: []string{}}
+	seen := map[int64]bool{}
+	for _, e := range eps {
+		t.Episodes = append(t.Episodes, episodeLabel(e))
+		for _, f := range files[e.ID] {
+			if !seen[f.ID] {
+				seen[f.ID] = true
+				t.fileIDs = append(t.fileIDs, f.ID)
+				t.Bytes += f.Size
+			}
+		}
+	}
+	slices.Sort(t.fileIDs)
+	if scope == "season" {
+		t.Label = seasonLabel(season)
+	} else {
+		t.Label = episodeRange(t.Episodes)
+	}
+	return t
+}
+
+// episodeRange compresses labels in air order: "S01E01–E148",
+// "S01E01–S02E05", or one label.
+func episodeRange(labels []string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	first, last := labels[0], labels[len(labels)-1]
+	if first == last {
+		return first
+	}
+	if len(first) >= 3 && len(last) >= 3 && first[:3] == last[:3] {
+		return first + "–" + last[3:]
+	}
+	return first + "–" + last
+}
+
+// seasonRange is "S1–S3" for consecutive seasons, else "S1, S3".
+func seasonRange(seasons []int) string {
+	if len(seasons) == 0 {
+		return ""
+	}
+	consecutive := true
+	for i := 1; i < len(seasons); i++ {
+		if seasons[i] != seasons[i-1]+1 {
+			consecutive = false
+		}
+	}
+	if len(seasons) == 1 {
+		return fmt.Sprintf("S%d", seasons[0])
+	}
+	if consecutive {
+		return fmt.Sprintf("S%d–S%d", seasons[0], seasons[len(seasons)-1])
+	}
+	parts := make([]string, len(seasons))
+	for i, n := range seasons {
+		parts[i] = fmt.Sprintf("S%d", n)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func afterWatchingSummary(p AfterWatchingPlan, mode string) string {
+	if len(p.Targets) == 0 {
+		return "Right now this removes nothing"
+	}
+	what := plural(p.Episodes, "episode")
+	if mode == "seasons" {
+		what = plural(len(p.Seasons), "season")
+	}
+	return fmt.Sprintf("Right now this removes %s, %s", what, storageBytes(p.Bytes))
+}
+
+// afterWatchingRequestID names one target's offload. It carries the file
+// ids, so a retry of the same files is idempotent while a Re-acquired copy
+// (new files) is a new request.
+func afterWatchingRequestID(itemID int64, t AfterWatchingTarget) string {
+	h := sha256.New()
+	for _, id := range t.fileIDs {
+		fmt.Fprintf(h, "%d,", id)
+	}
+	key := fmt.Sprintf("e%d", t.EpisodeID)
+	if t.Scope == "season" {
+		key = fmt.Sprintf("s%d", t.Season)
+	}
+	return fmt.Sprintf("after-watching:%d:%s:%s", itemID, key, hex.EncodeToString(h.Sum(nil))[:16])
+}
+
+// RunAfterWatching evaluates every rule once (the scheduler task).
+func (s *Service) RunAfterWatching(ctx context.Context) error {
+	rules, err := s.db.ListAfterWatchingRules(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, rule := range rules {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := s.runAfterWatchingRule(ctx, rule); err != nil {
+			errs = append(errs, fmt.Errorf("item %d: %w", rule.ItemID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Service) runAfterWatchingRule(ctx context.Context, rule sqlite.AfterWatchingRule) error {
+	if rule.AcknowledgedAt == 0 {
+		return nil
+	}
+	plan, err := s.PlanAfterWatching(ctx, rule, time.Now())
+	if err != nil || len(plan.Targets) == 0 {
+		return err
+	}
+	run, err := s.db.OpenAfterWatchingRun(ctx, rule.ItemID)
+	if errors.Is(err, sqlite.ErrNotFound) {
+		run, err = sqlite.AfterWatchingRun{ItemID: rule.ItemID, Mode: rule.Mode, WaitDays: rule.WaitDays}, nil
+	}
+	if err != nil {
+		return err
+	}
+	park := func(state, detail string) error {
+		run.State, run.Detail, run.Targets = state, detail, len(plan.Targets)
+		_, err := s.db.SaveAfterWatchingRun(ctx, run)
+		return err
+	}
+	// Wait for higher-class work on the show's device(s).
+	if path, e := s.db.ImportDestination(ctx, rule.ItemID, 0); e == nil && path != "" {
+		if why := s.offloadYield(s.offloadDevices(ctx, []string{path})); why != "" {
+			return park("waiting", why)
+		}
+	}
+	type prepared struct {
+		req     OffloadRequest
+		preview OffloadPreview
+	}
+	var ready []prepared
+	for _, t := range plan.Targets {
+		req := OffloadRequest{ItemID: rule.ItemID, Scope: t.Scope, Season: t.Season, EpisodeID: t.EpisodeID}
+		p, e := s.PreviewOffload(ctx, req)
+		if e != nil {
+			s.log.Info("after watching: target skipped", "item", rule.ItemID, "target", t.Label, "err", e)
+			continue
+		}
+		if p.CinemaWarning {
+			return park("needs_review", "Cinema does not keep watch history for offloaded titles; offload these yourself if that is fine: "+p.Cinema)
+		}
+		if p.Blocked != nil {
+			if p.Blocked.Retry {
+				return park("waiting", p.Blocked.Message)
+			}
+			continue
+		}
+		// The preview widens a multi-episode file; the plan already only
+		// chose whole files, so any widening means the files changed.
+		if len(p.Widened) > 0 && !subset(p.Widened, t.Episodes) {
+			continue
+		}
+		req.RequestID, req.PlanFingerprint = afterWatchingRequestID(rule.ItemID, t), p.Fingerprint
+		ready = append(ready, prepared{req, p})
+	}
+	if len(ready) == 0 {
+		return nil
+	}
+	run.State, run.Detail, run.Targets = "started", "", len(ready)
+	id, err := s.db.SaveAfterWatchingRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	for _, r := range ready {
+		r.req.AfterWatchingRunID = id
+		if _, e := s.StartOffload(ctx, r.req); e != nil {
+			s.log.Info("after watching: offload not started", "item", rule.ItemID, "scope", r.req.Scope, "err", e)
+		}
+	}
+	return nil
+}
+
+func subset(a, b []string) bool {
+	for _, x := range a {
+		if !slices.Contains(b, x) {
+			return false
+		}
+	}
+	return true
+}

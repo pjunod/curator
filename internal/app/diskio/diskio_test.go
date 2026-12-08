@@ -161,3 +161,24 @@ func TestOutrankingUsesLocalAndFreshPeerClaimsOnly(t *testing.T) {
 		t.Fatal("unconfigured peers are forgotten")
 	}
 }
+
+func TestPeerClaimsArePlacedByPathWhenTheirDeviceIsUnknown(t *testing.T) {
+	r := NewRegistry()
+	r.SetResolver(func(path string) string {
+		if strings.HasPrefix(path, "/mnt/20T") {
+			return "qnap:usb-20t"
+		}
+		return ""
+	})
+	r.SetPeer("cinema", &Report{
+		Devices: []Device{{DeviceID: "nas-20t", Stores: []Store{{Path: "/mnt/20T/tv"}}}},
+		Claims:  []Claim{{App: "cinema", DeviceID: "nas-20t", Class: ClassPlayback, Kind: "playback"}},
+	}, nil)
+	if _, ok := r.Outranking("qnap:usb-20t", ClassOffload); !ok {
+		t.Fatal("a peer playback on the same share must outrank an offload")
+	}
+	on := r.PeerClaimsOn(func(id string) bool { return id == "qnap:usb-20t" })
+	if len(on["qnap:usb-20t"]) != 1 {
+		t.Fatalf("peer claim not placed on the Curator device: %+v", on)
+	}
+}

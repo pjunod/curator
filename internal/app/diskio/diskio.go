@@ -129,6 +129,60 @@ type Registry struct {
 	claims map[uint64]Claim
 	peers  map[string]peerEntry
 	now    func() time.Time
+	// resolve maps a path, as a peer reports one of its shares, to the
+	// Curator device holding it ("" = none). Curator owns the device map.
+	resolve func(path string) string
+}
+
+// SetResolver installs the path-to-device map peers' claims are placed by.
+func (r *Registry) SetResolver(resolve func(path string) string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.resolve = resolve
+	r.mu.Unlock()
+}
+
+// placePeerClaim is the Curator device a peer claim is on: its own id when
+// Curator knows it, else the device holding one of the peer device's shares.
+func (r *Registry) placePeerClaim(rep *Report, c Claim, known func(string) bool) string {
+	if known(c.DeviceID) || r.resolve == nil {
+		return c.DeviceID
+	}
+	for _, d := range rep.Devices {
+		if d.DeviceID != c.DeviceID {
+			continue
+		}
+		for _, st := range d.Stores {
+			if dev := r.resolve(st.Path); dev != "" {
+				return dev
+			}
+		}
+	}
+	return c.DeviceID
+}
+
+// PeerClaimsOn returns fresh peer claims placed on Curator's devices, keyed
+// by the Curator device id (unplaced claims keep their own id).
+func (r *Registry) PeerClaimsOn(known func(string) bool) map[string][]Claim {
+	out := map[string][]Claim{}
+	if r == nil {
+		return out
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	for _, e := range r.peers {
+		if e.report == nil || now.Sub(e.fetchedAt) > PeerTTL {
+			continue
+		}
+		for _, c := range e.report.Claims {
+			dev := r.placePeerClaim(e.report, c, known)
+			out[dev] = append(out[dev], c)
+		}
+	}
+	return out
 }
 
 type peerEntry struct {
@@ -274,6 +328,7 @@ func (r *Registry) Outranking(device string, class Class) (Claim, bool) {
 			continue
 		}
 		for _, c := range e.report.Claims {
+			c.DeviceID = r.placePeerClaim(e.report, c, func(id string) bool { return id == device })
 			consider(c)
 		}
 	}

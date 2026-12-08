@@ -107,6 +107,15 @@ type importTicket struct {
 	cancel  context.CancelFunc
 	queued  bool
 	attempt sqlite.ImportAttemptKey
+	// Store admission (import_admission.go): where the job writes, how much,
+	// whether it passed the store's floor, and why it is still waiting.
+	rootID   int64
+	bytes    int64
+	store    string
+	itemID   int64
+	release  string
+	admitted bool
+	wait     string
 }
 
 // StartImporters launches the import workers. Cancel ctx to stop them, then
@@ -145,7 +154,7 @@ func (s *Service) StartImporters(ctx context.Context) {
 					if !ok {
 						return
 					}
-					s.runImportTracked(job.ctx, job)
+					s.runAdmitted(job)
 				}
 			}
 		}()
@@ -531,6 +540,10 @@ type importerFields struct {
 	importJobs        map[int64]*importTicket
 	// publicationCleanups is every queued or running per-file cleanup pass.
 	publicationCleanups map[int64]*publicationCleanupRun
+	// deviceSlots and floorParked are the store admission's parked jobs
+	// (import_admission.go), guarded by importMu.
+	deviceSlots map[string]*deviceSlot
+	floorParked []importJob
 }
 
 // watchDownloading keeps the in-flight view honest about the stages Monarr

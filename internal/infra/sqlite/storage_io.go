@@ -241,3 +241,40 @@ func (d *DB) StorageOffloads(ctx context.Context, since int64) ([]OffloadOperati
 
 // ErrRuleNotAcknowledged is a rule saved without the deletes-are-deletes tick.
 var ErrRuleNotAcknowledged = errors.New("after-watching rule needs the deletes-are-deletes acknowledgement")
+
+// ImportDestination is the folder an import of itemID (copyID 0 = the
+// primary copy) is placed in: the copy's own folder when it has one, else the
+// title's. "" when the title has no folder yet.
+func (d *DB) ImportDestination(ctx context.Context, itemID, copyID int64) (string, error) {
+	var path string
+	if copyID != 0 {
+		err := d.R.QueryRowContext(ctx, `SELECT path FROM media_copies WHERE id=? AND media_item_id=?`, copyID, itemID).Scan(&path)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+		if path != "" {
+			return path, nil
+		}
+	}
+	err := d.R.QueryRowContext(ctx, `SELECT path FROM media_items WHERE id=?`, itemID).Scan(&path)
+	return path, wrapNotFound(err)
+}
+
+// PlurxUsernames is every Cinema username that has watched anything, in name
+// order (the "Chosen people" list). The anonymous ” is left out.
+func (d *DB) PlurxUsernames(ctx context.Context) ([]string, error) {
+	rows, err := d.R.QueryContext(ctx, `SELECT DISTINCT username FROM plurx_watched WHERE username != '' ORDER BY username`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []string{}
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
