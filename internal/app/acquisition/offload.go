@@ -785,21 +785,25 @@ func (s *Service) reserveItem(ctx context.Context, itemID int64, wait time.Durat
 		ids = append(ids, c.ID)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	var unlocks []func()
+	var held []chan struct{}
 	for _, id := range ids {
-		unlock, err := s.reservations.acquire(ctx, domain.MovieWantable{Item: itemID, Copy: id})
+		lock, err := s.reservations.take(ctx, domain.MovieWantable{Item: itemID, Copy: id})
 		if err != nil {
-			for _, u := range unlocks {
-				u()
+			// Put back quietly: these were free a moment ago, so nobody is
+			// waiting on them, and notifying would wake an Offload waiting
+			// on this very attempt into the same failure.
+			for _, l := range held {
+				l <- struct{}{}
 			}
 			return nil, err
 		}
-		unlocks = append(unlocks, unlock)
+		held = append(held, lock)
 	}
 	return func() {
-		for i := len(unlocks) - 1; i >= 0; i-- {
-			unlocks[i]()
+		for i := len(held) - 1; i >= 0; i-- {
+			held[i] <- struct{}{}
 		}
+		s.reservations.notify(itemID)
 	}, nil
 }
 

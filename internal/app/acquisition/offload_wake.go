@@ -114,18 +114,33 @@ func (s *Service) offloadAttemptEnded(item int64) {
 
 func (s *Service) driveWaitingOffload(ctx context.Context, item int64, reserve bool) {
 	head, err := s.db.HeadOffloadForItem(ctx, item)
-	if err != nil || head == "" {
+	if err == nil && head == "" {
+		return // nothing waits on this title any more
+	}
+	if err != nil {
+		s.offloadWaits.add(item, reserve) // the next release tries again
 		return
 	}
 	op, err := s.db.GetOffloadOperation(ctx, head)
 	if err != nil {
+		s.offloadWaits.add(item, reserve)
 		return
 	}
 	if s.offloadRunning(op.ID) {
 		// The attempt in flight met the release mid-way: keep the wait, and
-		// let that attempt drop it if it gets through.
+		// let that attempt drop it if it gets through. Look again after
+		// registering, because the attempt may have ended (and checked for
+		// this wait) in between; whoever takes the wait drives it.
 		s.offloadWaits.add(item, reserve)
-		return
+		if s.offloadRunning(op.ID) || len(s.offloadWaits.take(item, false, reserve)) == 0 {
+			return
+		}
 	}
+	// A wake answers the attempt's deferral. If this try cannot launch it
+	// (slots full, a drain), the Offload is then dispatched with the others
+	// when a slot frees, rather than left for the tick.
+	s.rematchMu.Lock()
+	delete(s.offloadDeferred, op.ID)
+	s.rematchMu.Unlock()
 	s.tryDriveOffload(ctx, op, true)
 }

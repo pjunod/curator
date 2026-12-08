@@ -39,6 +39,28 @@ func reservationKey(w domain.Wantable) string {
 }
 
 func (r *acquisitionReservations) acquire(ctx context.Context, w domain.Wantable) (func(), error) {
+	lock, err := r.take(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	item := w.MediaItemID()
+	return func() {
+		lock <- struct{}{}
+		r.notify(item)
+	}, nil
+}
+
+// notify tells the release hook, if any, that item's reservations changed.
+func (r *acquisitionReservations) notify(item int64) {
+	if r.released != nil {
+		r.released(item)
+	}
+}
+
+// take holds w's reservation and returns its lock; putting a token back in
+// the lock releases it. It does not notify: callers that release a
+// reservation someone may be waiting for use acquire, or notify themselves.
+func (r *acquisitionReservations) take(ctx context.Context, w domain.Wantable) (chan struct{}, error) {
 	r.mu.Lock()
 	if r.locks == nil {
 		r.locks = map[string]chan struct{}{}
@@ -56,22 +78,15 @@ func (r *acquisitionReservations) acquire(ctx context.Context, w domain.Wantable
 	// at random among ready cases, so a caller whose deadline ran out on the
 	// way here (a slow read on a loaded host) would otherwise be refused an
 	// uncontended reservation half the time, and told the title was busy.
-	item := w.MediaItemID()
-	release := func() {
-		lock <- struct{}{}
-		if r.released != nil {
-			r.released(item)
-		}
-	}
 	select {
 	case <-lock:
-		return release, nil
+		return lock, nil
 	default:
 	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-lock:
-		return release, nil
+		return lock, nil
 	}
 }

@@ -872,3 +872,33 @@ func TestOffloadStartsWhenItsBusyTitleIsReleased(t *testing.T) {
 		})
 	}
 }
+
+// reserveItem gives back copies it took before finding a later one held
+// without telling anyone: they were free a moment ago, so nobody waits on
+// them, and a notice would wake an Offload waiting on this very attempt
+// into the same failure, every 100ms for as long as the grab lasts.
+func TestReserveItemRollbackDoesNotWakeWaiters(t *testing.T) {
+	f := newOffloadFixture(t)
+	ctx := context.Background()
+	m, _, _ := f.movieWithFiles(t)
+	copyID, err := f.db.AddMediaCopy(ctx, domain.MediaCopy{MediaItemID: m.ID, Name: "second", QualityProfileID: 1, Path: t.TempDir(), Monitored: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grab, err := f.svc.reservations.acquire(ctx, domain.MovieWantable{Item: m.ID, Copy: copyID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices int
+	f.svc.reservations.released = func(int64) { notices++ }
+	if _, err := f.svc.reserveItem(ctx, m.ID, 20*time.Millisecond); err == nil {
+		t.Fatal("reserveItem took a copy another grab holds")
+	}
+	if notices != 0 {
+		t.Fatalf("the rollback notified %d times", notices)
+	}
+	grab()
+	if notices != 1 {
+		t.Fatalf("the grab's release notified %d times, want 1", notices)
+	}
+}
