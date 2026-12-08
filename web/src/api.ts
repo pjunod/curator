@@ -1100,6 +1100,8 @@ export interface QueueItem {
   importPath?: string
   /** Whether the bounded Curator importer is waiting for a worker or owns one. */
   importState?: 'queued' | 'running'
+  /** Why a queued import has not started: a store floor, a saturated disk or its import limit (ADR 0032). */
+  importWait?: string
   importRetryAttempts?: number
   importBlockedSince?: string
   importRetryAt?: string

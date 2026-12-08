@@ -162,6 +162,7 @@ type Service struct {
 	offloadVolumes    map[string][]string           // active Offloads and their volumes (guarded by rematchMu)
 	offloadDeferred   map[string]struct{}           // unfinished attempts until the next worker tick (guarded by rematchMu)
 	offloadWaits      offloadWaits                  // titles a queued Offload is waiting on, woken on release
+	stores            storeMap                      // the store and device map (storemap.go, ADR 0032)
 	db                *sqlite.DB
 	bus               *bus.Bus
 	log               *slog.Logger

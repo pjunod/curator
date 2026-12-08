@@ -2561,6 +2561,21 @@ func (e ResolveImportReviewJSONBodyAction) Valid() bool {
 	}
 }
 
+// Defines values for GetSystemIOParamsInclude.
+const (
+	Peers GetSystemIOParamsInclude = "peers"
+)
+
+// Valid indicates whether the value is a known member of the GetSystemIOParamsInclude enum.
+func (e GetSystemIOParamsInclude) Valid() bool {
+	switch e {
+	case Peers:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlurxWebhook200JSONResponseBodyState.
 const (
 	PlurxWebhook200JSONResponseBodyStateDownloading  PlurxWebhook200JSONResponseBodyState = "downloading"
@@ -4580,8 +4595,11 @@ type QueueItem struct {
 
 	// ImportState The in-memory importer state. `queued` means the job was accepted and is waiting for one of the bounded import workers; `running` means a worker owns it. Absent means no importer owns this row.
 	ImportState *QueueItemImportState `json:"importState,omitempty"`
-	Match       *MatchEvidence        `json:"match,omitempty"`
-	MediaItemId int64                 `json:"mediaItemId"`
+
+	// ImportWait Why a queued import has not started: its store is below its free-space floor, or its disk is saturated or at its import limit (ADR 0032). Absent when nothing is holding it.
+	ImportWait  *string        `json:"importWait,omitempty"`
+	Match       *MatchEvidence `json:"match,omitempty"`
+	MediaItemId int64          `json:"mediaItemId"`
 
 	// ParkedReason Why a legacy (non-Runner) client's row, or a season episode held in custody, is reserved. Runner rows are never parked (pipeline contract v2).
 	ParkedReason *string `json:"parkedReason,omitempty"`
@@ -5933,6 +5951,12 @@ type CreateActivityActionJSONBody map[string]interface{}
 // CreateActivitySelectionJSONBody defines parameters for CreateActivitySelection.
 type CreateActivitySelectionJSONBody map[string]interface{}
 
+// ListStorageActivityParams defines parameters for ListStorageActivity.
+type ListStorageActivityParams struct {
+	Store  *string `form:"store,omitempty" json:"store,omitempty"`
+	Search *string `form:"search,omitempty" json:"search,omitempty"`
+}
+
 // UpdateOwnAccountJSONBody defines parameters for UpdateOwnAccount.
 type UpdateOwnAccountJSONBody = map[string]interface{}
 
@@ -6202,6 +6226,12 @@ type GetScanReportParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// PutAfterWatchingJSONBody defines parameters for PutAfterWatching.
+type PutAfterWatchingJSONBody map[string]interface{}
+
+// PreviewAfterWatchingJSONBody defines parameters for PreviewAfterWatching.
+type PreviewAfterWatchingJSONBody map[string]interface{}
+
 // RemoveLibraryFileParams defines parameters for RemoveLibraryFile.
 type RemoveLibraryFileParams struct {
 	// FromDisk Delete the bytes too, not just the library record.
@@ -6349,6 +6379,9 @@ type UpdateRootFolderJSONBody struct {
 	Kind RootKind `json:"kind"`
 }
 
+// UpdateRootFolderStorageJSONBody defines parameters for UpdateRootFolderStorage.
+type UpdateRootFolderStorageJSONBody map[string]interface{}
+
 // ConfirmLibraryVolumeJSONBody defines parameters for ConfirmLibraryVolume.
 type ConfirmLibraryVolumeJSONBody struct {
 	Acknowledged bool   `json:"acknowledged"`
@@ -6366,6 +6399,14 @@ type BeginDeploymentDrainJSONBody struct {
 	// OwnerToken Caller-generated 256-bit random secret; retain for idempotent retry and explicit abort.
 	OwnerToken string `json:"ownerToken"`
 }
+
+// GetSystemIOParams defines parameters for GetSystemIO.
+type GetSystemIOParams struct {
+	Include *GetSystemIOParamsInclude `form:"include,omitempty" json:"include,omitempty"`
+}
+
+// GetSystemIOParamsInclude defines parameters for GetSystemIO.
+type GetSystemIOParamsInclude string
 
 // ListWantedSearchResultsParams defines parameters for ListWantedSearchResults.
 type ListWantedSearchResultsParams struct {
@@ -6496,6 +6537,12 @@ type IgnoreDirJSONRequestBody IgnoreDirJSONBody
 // UpdateLibraryItemJSONRequestBody defines body for UpdateLibraryItem for application/json ContentType.
 type UpdateLibraryItemJSONRequestBody = UpdateMediaItemRequest
 
+// PutAfterWatchingJSONRequestBody defines body for PutAfterWatching for application/json ContentType.
+type PutAfterWatchingJSONRequestBody PutAfterWatchingJSONBody
+
+// PreviewAfterWatchingJSONRequestBody defines body for PreviewAfterWatching for application/json ContentType.
+type PreviewAfterWatchingJSONRequestBody PreviewAfterWatchingJSONBody
+
 // AddLibraryAliasJSONRequestBody defines body for AddLibraryAlias for application/json ContentType.
 type AddLibraryAliasJSONRequestBody = AddAliasRequest
 
@@ -6586,6 +6633,9 @@ type AddRootFolderJSONRequestBody AddRootFolderJSONBody
 // UpdateRootFolderJSONRequestBody defines body for UpdateRootFolder for application/json ContentType.
 type UpdateRootFolderJSONRequestBody UpdateRootFolderJSONBody
 
+// UpdateRootFolderStorageJSONRequestBody defines body for UpdateRootFolderStorage for application/json ContentType.
+type UpdateRootFolderStorageJSONRequestBody UpdateRootFolderStorageJSONBody
+
 // ConfirmLibraryVolumeJSONRequestBody defines body for ConfirmLibraryVolume for application/json ContentType.
 type ConfirmLibraryVolumeJSONRequestBody ConfirmLibraryVolumeJSONBody
 
@@ -6624,6 +6674,15 @@ type ServerInterface interface {
 	// CreateActivitySelection Freeze matching attention identities across every page
 	// (POST /activity/selections)
 	CreateActivitySelection(w http.ResponseWriter, r *http.Request)
+	// ListStorageActivity Offloads, imports in flight, moves and watch cleanups, with per-store capacity
+	// (GET /activity/storage)
+	ListStorageActivity(w http.ResponseWriter, r *http.Request, params ListStorageActivityParams)
+	// CancelStorageOperation Stop a storage operation that can be stopped
+	// (POST /activity/storage/{id}/cancel)
+	CancelStorageOperation(w http.ResponseWriter, r *http.Request, id string)
+	// DismissStorageOperation Hide a finished storage operation
+	// (POST /activity/storage/{id}/dismiss)
+	DismissStorageOperation(w http.ResponseWriter, r *http.Request, id string)
 	// UpdateOwnAccount Update the current local account after password confirmation
 	// (PUT /auth/account)
 	UpdateOwnAccount(w http.ResponseWriter, r *http.Request)
@@ -6957,6 +7016,18 @@ type ServerInterface interface {
 	// UpdateLibraryItem Edit an item's monitoring, quality profile, or location
 	// (PATCH /library/{id})
 	UpdateLibraryItem(w http.ResponseWriter, r *http.Request, id int64)
+	// DeleteAfterWatching Keep every episode of this show
+	// (DELETE /library/{id}/after-watching)
+	DeleteAfterWatching(w http.ResponseWriter, r *http.Request, id int64)
+	// GetAfterWatching A show's after-watching rule and what it would do now
+	// (GET /library/{id}/after-watching)
+	GetAfterWatching(w http.ResponseWriter, r *http.Request, id int64)
+	// PutAfterWatching Set a show's after-watching rule
+	// (PUT /library/{id}/after-watching)
+	PutAfterWatching(w http.ResponseWriter, r *http.Request, id int64)
+	// PreviewAfterWatching Dry run of an unsaved after-watching rule
+	// (POST /library/{id}/after-watching/preview)
+	PreviewAfterWatching(w http.ResponseWriter, r *http.Request, id int64)
 	// AddLibraryAlias Add an operator-maintained title alias
 	// (POST /library/{id}/aliases)
 	AddLibraryAlias(w http.ResponseWriter, r *http.Request, id int64)
@@ -7047,6 +7118,9 @@ type ServerInterface interface {
 	// ConfirmLibraryItemInCinema Ask cinema to confirm this item's files
 	// (POST /library/{id}/status/confirm)
 	ConfirmLibraryItemInCinema(w http.ResponseWriter, r *http.Request, id int64, params ConfirmLibraryItemInCinemaParams)
+	// GetItemStorageActivity Storage operations for one title
+	// (GET /library/{id}/storage-activity)
+	GetItemStorageActivity(w http.ResponseWriter, r *http.Request, id int64)
 	// LookupAvailability Read catalogue and observed primary-copy availability for exact identities.
 	// (POST /metadata/availability)
 	LookupAvailability(w http.ResponseWriter, r *http.Request)
@@ -7188,6 +7262,9 @@ type ServerInterface interface {
 	// UpdateRootFolder Retype a root folder (items already in it are untouched)
 	// (PATCH /rootfolders/{id})
 	UpdateRootFolder(w http.ResponseWriter, r *http.Request, id int64)
+	// UpdateRootFolderStorage Set a store's device, free-space floor and import concurrency
+	// (PATCH /rootfolders/{id}/storage)
+	UpdateRootFolderStorage(w http.ResponseWriter, r *http.Request, id int64)
 	// PreviewLibraryVolume Owner review of the exact library volume binding, without mutations.
 	// (GET /rootfolders/{id}/volume)
 	PreviewLibraryVolume(w http.ResponseWriter, r *http.Request, id int64)
@@ -7215,6 +7292,9 @@ type ServerInterface interface {
 	// BeginDeploymentDrain Pause new work and drain already admitted operations
 	// (POST /system/deployment-drain)
 	BeginDeploymentDrain(w http.ResponseWriter, r *http.Request)
+	// GetSystemIO Shared disk I/O view (ADR 0032), advisory only
+	// (GET /system/io)
+	GetSystemIO(w http.ResponseWriter, r *http.Request, params GetSystemIOParams)
 	// PipelineSummary How long the pipeline's seams take, and whether anything is overdue
 	// (GET /system/pipeline)
 	PipelineSummary(w http.ResponseWriter, r *http.Request)
@@ -7224,6 +7304,9 @@ type ServerInterface interface {
 	// GetStorageObservations Read cached capacity and cleanup facts from each storage owner
 	// (GET /system/storage-observations)
 	GetStorageObservations(w http.ResponseWriter, r *http.Request)
+	// GetStoreMap Every library store with its device, free-space floor and import limit
+	// (GET /system/stores)
+	GetStoreMap(w http.ResponseWriter, r *http.Request)
 	// ListTasks Scheduler task states
 	// (GET /system/tasks)
 	ListTasks(w http.ResponseWriter, r *http.Request)
@@ -7435,6 +7518,104 @@ func (siw *ServerInterfaceWrapper) CreateActivitySelection(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateActivitySelection(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListStorageActivity operation middleware
+func (siw *ServerInterfaceWrapper) ListStorageActivity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListStorageActivityParams
+
+	// ------------- Optional query parameter "store" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "store", r.URL.Query(), &params.Store, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "store"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "store", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListStorageActivity(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelStorageOperation operation middleware
+func (siw *ServerInterfaceWrapper) CancelStorageOperation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelStorageOperation(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DismissStorageOperation operation middleware
+func (siw *ServerInterfaceWrapper) DismissStorageOperation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissStorageOperation(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9918,6 +10099,110 @@ func (siw *ServerInterfaceWrapper) UpdateLibraryItem(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteAfterWatching operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAfterWatching(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAfterWatching(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAfterWatching operation middleware
+func (siw *ServerInterfaceWrapper) GetAfterWatching(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAfterWatching(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAfterWatching operation middleware
+func (siw *ServerInterfaceWrapper) PutAfterWatching(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAfterWatching(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAfterWatching operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAfterWatching(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAfterWatching(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // AddLibraryAlias operation middleware
 func (siw *ServerInterfaceWrapper) AddLibraryAlias(w http.ResponseWriter, r *http.Request) {
 
@@ -10886,6 +11171,32 @@ func (siw *ServerInterfaceWrapper) ConfirmLibraryItemInCinema(w http.ResponseWri
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ConfirmLibraryItemInCinema(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetItemStorageActivity operation middleware
+func (siw *ServerInterfaceWrapper) GetItemStorageActivity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetItemStorageActivity(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12105,6 +12416,32 @@ func (siw *ServerInterfaceWrapper) UpdateRootFolder(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateRootFolderStorage operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRootFolderStorage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRootFolderStorage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewLibraryVolume operation middleware
 func (siw *ServerInterfaceWrapper) PreviewLibraryVolume(w http.ResponseWriter, r *http.Request) {
 
@@ -12255,6 +12592,39 @@ func (siw *ServerInterfaceWrapper) BeginDeploymentDrain(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// GetSystemIO operation middleware
+func (siw *ServerInterfaceWrapper) GetSystemIO(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetSystemIOParams
+
+	// ------------- Optional query parameter "include" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include", r.URL.Query(), &params.Include, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "include"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSystemIO(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PipelineSummary operation middleware
 func (siw *ServerInterfaceWrapper) PipelineSummary(w http.ResponseWriter, r *http.Request) {
 
@@ -12288,6 +12658,20 @@ func (siw *ServerInterfaceWrapper) GetStorageObservations(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetStorageObservations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetStoreMap operation middleware
+func (siw *ServerInterfaceWrapper) GetStoreMap(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetStoreMap(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12723,6 +13107,17 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/history", wrapper.ListHistory)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/activity", wrapper.ListActivity)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/storage-observations", wrapper.GetStorageObservations)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/io", wrapper.GetSystemIO)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/stores", wrapper.GetStoreMap)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/activity/storage", wrapper.ListStorageActivity)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/storage/{id}/dismiss", wrapper.DismissStorageOperation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/storage/{id}/cancel", wrapper.CancelStorageOperation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/library/{id}/storage-activity", wrapper.GetItemStorageActivity)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/library/{id}/after-watching", wrapper.DeleteAfterWatching)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/library/{id}/after-watching", wrapper.GetAfterWatching)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/library/{id}/after-watching", wrapper.PutAfterWatching)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/library/{id}/after-watching/preview", wrapper.PreviewAfterWatching)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/rootfolders/{id}/storage", wrapper.UpdateRootFolderStorage)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/selections", wrapper.CreateActivitySelection)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/actions", wrapper.CreateActivityAction)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/activity/operations/{id}", wrapper.GetActivityOperation)

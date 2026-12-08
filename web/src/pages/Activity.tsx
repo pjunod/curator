@@ -16,6 +16,8 @@ import {
   type ActivityScope, type ActivitySelection, type ActivityTargets, type ActivityView,
 } from '../activityActions'
 import { fmtDuration } from '../queueTime'
+import { DisksView, StorageView, storageActivityKey } from '../StorageActivity'
+import { getStorageActivity } from '../storageIO'
 import { fmtNextTry } from '../itemStatus'
 import '../ImportQueue.css'
 import '../Activity.css'
@@ -50,7 +52,9 @@ function StageProgress({ d }: { d: QueueItem }) {
     return <p className="muted">Transfer {Math.round(d.progress * 100)}% · import pending</p>
   }
   if (d.importState === 'queued') {
-    return <span className="muted">Waiting for an import worker</span>
+    return d.importWait
+      ? <span className="storage-warning">{d.importWait}</span>
+      : <span className="muted">Waiting for an import worker</span>
   }
   if (d.importState === 'running' && !d.stage) {
     return <span className="muted">Starting importer…</span>
@@ -131,10 +135,15 @@ export function ActivityPage() {
   const qc = useQueryClient()
   const hash = useLocation({ select: location => location.hash.replace(/^#/, '') })
   const [view, setView] = useState<ActivityView>(() => hash === 'history' || hash === 'attention' ? hash : 'progress')
+  // Storage and Disks sit beside the job views (ADR 0032); the job query
+  // keeps running for the tab counts.
+  const [panel, setPanel] = useState<'jobs' | 'storage' | 'disks' | 'searches'>(() => hash === 'storage' || hash === 'disks' || hash === 'searches' ? hash : 'jobs')
+  const [storageSearch, setStorageSearch] = useState('')
+  const [storageStore, setStorageStore] = useState('')
+  const storageAll = useQuery({ queryKey: storageActivityKey('', ''), queryFn: () => getStorageActivity(), refetchInterval: 4000, retry: false })
   const [scope, setScope] = useState<ActivityScope>(() => new URLSearchParams(window.location.search).get('scope') === 'imports' ? 'imports' : 'all')
   const [linkedJob] = useState(() => new URLSearchParams(window.location.search).get('job'))
   const [search, setSearch] = useState(() => linkedJob && /^\d+$/.test(linkedJob) ? `#${linkedJob}` : '')
-  const [searchesOpen, setSearchesOpen] = useState(() => hash === 'searches')
   const [offset, setOffset] = useState(0)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [selection, setSelection] = useState<Selection>(emptySelection)
@@ -194,9 +203,9 @@ export function ActivityPage() {
   }, [completedIds, qc])
 
   useEffect(() => {
-    if (hash === 'searches') setSearchesOpen(true)
+    if (hash === 'storage' || hash === 'disks' || hash === 'searches') setPanel(hash)
     if (hash === 'history' || hash === 'attention') {
-      setSearchesOpen(false)
+      setPanel('jobs')
       setView(hash)
       setOffset(0)
       setSelection(emptySelection())
@@ -275,7 +284,7 @@ export function ActivityPage() {
   }
 
   function changeView(next: ActivityView) {
-    setSearchesOpen(false)
+    setPanel('jobs')
     setView(next)
     setOffset(0)
     setSelection(emptySelection())
@@ -313,13 +322,15 @@ export function ActivityPage() {
   }
 
   const activityTabs = <nav className="activity-tabs" aria-label="Activity views">
-    {VIEWS.map(([key, text]) => <button key={key} aria-pressed={!searchesOpen && view === key} disabled={chooseAll.isPending} onClick={() => changeView(key)}>{text} <span>{data?.counts[key] ?? '…'}</span></button>)}
-    <button aria-pressed={searchesOpen} disabled={chooseAll.isPending} onClick={() => setSearchesOpen(true)}>Searches</button>
+    {VIEWS.map(([key, text]) => <button key={key} aria-pressed={panel === 'jobs' && view === key} disabled={chooseAll.isPending} onClick={() => changeView(key)}>{text} <span>{data?.counts[key] ?? '…'}</span></button>)}
+    <button aria-pressed={panel === 'storage'} disabled={chooseAll.isPending} onClick={() => setPanel('storage')}>Storage <span>{storageAll.data?.operations.length ?? '…'}</span></button>
+    <button aria-pressed={panel === 'disks'} disabled={chooseAll.isPending} onClick={() => setPanel('disks')}>Disks</button>
+    <button aria-pressed={panel === 'searches'} disabled={chooseAll.isPending} onClick={() => setPanel('searches')}>Searches</button>
   </nav>
 
-  if (searchesOpen) return <div className="activity-feed">
+  if (panel === 'searches') return <div className="activity-feed">
     <header className="page-head activity-page-head">
-      <div><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads and imports.</p></div>
+      <div className="activity-head-inline"><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads, imports and storage.</p></div>
     </header>
     {activityTabs}
     <SearchesView />
@@ -327,12 +338,20 @@ export function ActivityPage() {
 
   return <div className="activity-feed">
     <header className="page-head activity-page-head">
-      <div><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads and imports.</p></div>
+      <div className="activity-head-inline"><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads, imports and storage.</p></div>
       <button onClick={event => open(event, { kind: 'manual' })}>Import files…</button>
     </header>
     {manualQueued > 0 && <ActionNotice revision={manualQueued}>Import queued. Follow its progress in Activity.</ActionNotice>}
     {activityTabs}
-    <div className="activity-toolbar">
+    {panel === 'storage' && <><div className="activity-toolbar">
+      <input type="search" aria-label="Find a title or release" placeholder="Find a title or release" value={storageSearch} onChange={event => setStorageSearch(event.target.value)} />
+      <select aria-label="Store" value={storageStore} onChange={event => setStorageStore(event.target.value)}>
+        <option value="">All stores</option>
+        {storageAll.data?.stores.map(s => <option key={s.rootId} value={s.name}>{s.name}</option>)}
+      </select>
+    </div><StorageView store={storageStore} search={storageSearch} /></>}
+    {panel === 'disks' && <DisksView />}
+    {panel === 'jobs' && <><div className="activity-toolbar">
       <input type="search" aria-label="Find a title or release" placeholder="Find a title or release" value={search} disabled={chooseAll.isPending}
         onChange={event => { setSearch(event.target.value); setOffset(0); setSelection(emptySelection()); chooseAll.reset() }} />
       <label>Show <select aria-label="Activity scope" value={scope} disabled={chooseAll.isPending}
@@ -436,6 +455,7 @@ export function ActivityPage() {
       </div>
       {view === 'history' && data.retentionDays > 0 && <p className="muted small">History is retained for {data.retentionDays} days.</p>}
     </footer>}
+    </>}
     {dialog?.kind === 'submit' && <ActionDialog
       title={dialog.draft.confirm ? `Delete ${dialog.draft.total} ${dialog.draft.total === 1 ? 'job' : 'jobs'} and files?` : dialog.draft.label}
       returnFocus={opener} onClose={close}>

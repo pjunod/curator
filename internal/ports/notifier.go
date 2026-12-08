@@ -320,3 +320,10 @@ func (e *NotifyError) Error() string { return e.Msg }
 func (e *NotifyError) Is(target error) bool {
 	return target == ErrNotifyPermanent && e.Retry == RetryNever
 }
+
+// SystemIOSource is an optional notifier capability (ADR 0032): the peer's
+// GET /api/v1/system/io report, undecoded. Advisory: a failure is shown as
+// unknown and never blocks anything.
+type SystemIOSource interface {
+	SystemIO(ctx context.Context) ([]byte, error)
+}

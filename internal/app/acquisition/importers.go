@@ -82,6 +82,9 @@ type importJob struct {
 	ctx               context.Context
 	ticket            *importTicket
 	deliveryReceiptID int64
+	// reserved is the device whose slot was taken for this job before it
+	// was handed to a worker (a promoted parked job, ADR 0032).
+	reserved string
 	// cleanupPublicationID runs the per-file cleanup of one publication on
 	// the cleanup lane instead of importing (contract section 3.4).
 	cleanupPublicationID int64
@@ -107,6 +110,23 @@ type importTicket struct {
 	cancel  context.CancelFunc
 	queued  bool
 	attempt sqlite.ImportAttemptKey
+	// Store admission (import_admission.go): where the job writes, how much,
+	// whether it passed the store's floor, and why it is still waiting.
+	rootID   int64
+	bytes    int64
+	store    string
+	itemID   int64
+	release  string
+	admitted bool
+	wait     string
+}
+
+// floorDone is an import that finished writing to a store, counted against
+// the store's floor until a free-space reading taken after it shows it.
+type floorDone struct {
+	rootID int64
+	bytes  int64
+	at     time.Time
 }
 
 // StartImporters launches the import workers. Cancel ctx to stop them, then
@@ -145,7 +165,7 @@ func (s *Service) StartImporters(ctx context.Context) {
 					if !ok {
 						return
 					}
-					s.runImportTracked(job.ctx, job)
+					s.runAdmitted(job)
 				}
 			}
 		}()
@@ -531,6 +551,11 @@ type importerFields struct {
 	importJobs        map[int64]*importTicket
 	// publicationCleanups is every queued or running per-file cleanup pass.
 	publicationCleanups map[int64]*publicationCleanupRun
+	// deviceSlots and floorParked are the store admission's parked jobs
+	// (import_admission.go), guarded by importMu.
+	deviceSlots map[string]*deviceSlot
+	floorParked []importJob
+	floorDone   []floorDone
 }
 
 // watchDownloading keeps the in-flight view honest about the stages Monarr

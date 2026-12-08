@@ -12,6 +12,12 @@ import (
 // budgets, discovery state or candidate tokens and participate in the barrier.
 var maintenanceReads = map[string]bool{
 	"GET /api/v1/system/storage-observations":              true,
+	"GET /api/v1/system/io":                                true,
+	"GET /api/v1/system/stores":                            true,
+	"GET /api/v1/activity/storage":                         true,
+	"GET /api/v1/library/{id}/storage-activity":            true,
+	"GET /api/v1/library/{id}/after-watching":              true,
+	"POST /api/v1/library/{id}/after-watching/preview":     true,
 	"GET /api/v1/activity/operations/{id}":                 true,
 	"GET /api/v1/activity/jobs/{id}/log":                   true,
 	"GET /api/v1/rootfolders/{id}/volume":                  true,

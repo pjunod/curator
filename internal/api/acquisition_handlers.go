@@ -1021,6 +1021,9 @@ func (s *Server) queueItems(ctx context.Context, rows []sqlite.Download) ([]apig
 			importState := apigen.QueueItemImportState(state)
 			item.ImportState = &importState
 		}
+		if wait := s.deps.Acquisition.ImportWait(d.ID); wait != "" {
+			item.ImportWait = &wait
+		}
 		if len(d.Handoff) > 0 {
 			steps := make([]apigen.HandoffEntry, 0, len(d.Handoff))
 			for _, h := range d.Handoff {

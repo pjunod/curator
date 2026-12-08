@@ -83,6 +83,11 @@ type Report struct {
 // directories as adoption candidates. Disk is treated as a source of truth
 // to reconcile against, never assumed exclusively owned (blueprint §5.1).
 func (s *Service) Scan(ctx context.Context) (Report, error) {
+	if s.scanClaim != nil {
+		// Advisory (ADR 0032): the scan reads every store, so it says so on
+		// each device; it never waits on anything itself.
+		defer s.scanClaim()()
+	}
 	start := time.Now()
 	report := Report{
 		ScannedAt:     start,
