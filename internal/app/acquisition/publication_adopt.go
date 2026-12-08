@@ -159,7 +159,13 @@ func (s *Service) adoptDirectory(ctx context.Context, path string) (ok, orphan b
 		if !terminal {
 			return false, false, nil
 		}
-		if t.Outcome == ports.OutcomeCompleted && t.Publication != nil && ports.MapRemotePath(cfg.PathMappings, t.Publication.Path) == path {
+		same := false
+		if t.Outcome == ports.OutcomeCompleted && t.Publication != nil {
+			if same, err = s.samePublicationDirectory(ctx, ports.MapRemotePath(cfg.PathMappings, t.Publication.Path), path); err != nil {
+				return false, false, err
+			}
+		}
+		if same {
 			// Runner confirms this directory is the transfer's completed
 			// publication: recorded as the terminal would have been.
 			t.Publication = pub

@@ -815,11 +815,17 @@ func (s *Service) DiscardPublicationFiles(ctx context.Context, dir string, selec
 	if len(selections) == 0 {
 		return fmt.Errorf("select one or more files to delete")
 	}
-	pub, ok, err := s.db.PublicationByPath(ctx, filepath.Clean(dir))
+	dir = filepath.Clean(dir)
+	pub, ok, err := s.db.PublicationByPath(ctx, dir)
 	if err != nil {
 		return err
 	}
 	if !ok {
+		return fmt.Errorf("no publication claims %s", dir)
+	}
+	if own, err := s.samePublicationDirectory(ctx, pub.Path, dir); err != nil {
+		return err
+	} else if !own {
 		return fmt.Errorf("no publication claims %s", dir)
 	}
 	if pub.Cohort == "historical" && pub.CleanupApprovedAt.IsZero() {
@@ -839,7 +845,12 @@ func (s *Service) DiscardPublicationFiles(ctx context.Context, dir string, selec
 	}
 	var chosen []sqlite.PublicationFile
 	for _, sel := range selections {
-		rel, err := filepath.Rel(pub.Path, filepath.Clean(sel.Path))
+		// The selection is spelled as the directory it was chosen in (the
+		// inventory's), which may not be the row's spelling of it.
+		rel, err := filepath.Rel(dir, filepath.Clean(sel.Path))
+		if err != nil || !filepath.IsLocal(rel) {
+			rel, err = filepath.Rel(pub.Path, filepath.Clean(sel.Path))
+		}
 		if err != nil || !filepath.IsLocal(rel) {
 			return fmt.Errorf("%s is not inside the publication", sel.Path)
 		}

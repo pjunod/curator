@@ -262,7 +262,10 @@ func (s *Service) DeleteCompletedEntry(ctx context.Context, path, fingerprint st
 // including when dir merely contains, or lies inside, a publication.
 func (s *Service) publicationWholeDeletable(ctx context.Context, dir string) (*sqlite.Publication, error) {
 	pub, ok, err := s.publicationClaiming(ctx, dir)
-	if err != nil || !ok || filepath.Clean(pub.Path) != filepath.Clean(dir) {
+	if err != nil || !ok {
+		return nil, err
+	}
+	if own, err := s.samePublicationDirectory(ctx, pub.Path, dir); err != nil || !own {
 		return nil, err
 	}
 	if pub.State == "discovered" || pub.State == "importing" || pub.State == "removed" {
