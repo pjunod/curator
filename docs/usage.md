@@ -627,8 +627,13 @@ immediately.
 
 ## The item page
 
-Click anything in the library to get its page. The fact grid answers the
-usual questions at a glance:
+Click anything in the library to get its page. A series title carries the
+years it aired: `(2016 – present)` while it is still running, `(2014 – 2019)`
+once it has ended, or a single year when it aired within one. The end year is
+the last regular episode that has aired (specials don't count); a series with
+no known status shows its first year only, rather than guessing.
+
+The fact grid answers the usual questions at a glance:
 
 - **Location** — the item's folder as a highlighted path chip (assigned
   at add time; created on first import).
