@@ -70,9 +70,10 @@ func (s *Service) saveReviewQueue(ctx context.Context, proposals []Proposal) {
 // proposal when an adoption run made one and by a bare entry otherwise.
 //
 // These are two stores of one fact with different update triggers — a scan
-// rewrites the unmatched list, an adoption run rewrites the queue — and the
-// scan is the one that looks at the disk. Its list is complete
-// (UnmatchedTotal is len(UnmatchedDirs), set at the source), so it decides
+// rewrites the unmatched list, adoption (a run, or a folder adopted by hand)
+// rewrites the queue — and the scan is the one that looks at the disk. Its
+// stored list is complete for every root it could read (UnmatchedTotal is
+// len(UnmatchedDirs), set at the source), so it decides
 // *which* folders are outstanding, and the stored queue only contributes
 // what it knows *about* them: the parse and any candidates a provider
 // search already found.
@@ -85,6 +86,10 @@ func (s *Service) saveReviewQueue(ctx context.Context, proposals []Proposal) {
 // nothing unmatched returns before it rewrites the queue, so a folder the
 // user deleted stayed on the review list after a rescan reported nothing
 // unmatched at all.
+//
+// A root that was unreadable during the scan lists nothing, so its folders
+// leave the list until a scan can read it again; they could not be adopted
+// meanwhile anyway, since adopting a folder checks it on disk.
 //
 // Without a scan report there is nothing to check the queue against, so
 // the stored proposals are returned as they are.

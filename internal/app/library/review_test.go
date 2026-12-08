@@ -335,4 +335,7 @@ func TestReviewQueueForgetsAFolderTheUserDeleted(t *testing.T) {
 	if page := svc.ReviewQueue(ctx, "", "", 0, 0); page.Total != 0 || page.Counts.Total != 0 {
 		t.Fatalf("nothing is unmatched, yet the queue lists %+v", page.Items)
 	}
+	if stored := svc.storedReviewQueue(ctx); len(stored) != 0 {
+		t.Errorf("an adoption run with nothing unmatched left the stored queue holding %+v", stored)
+	}
 }
