@@ -1801,7 +1801,7 @@ export function MediaDetailPage() {
                 behaves the same everywhere. */}
             {m.seasons.map((s) => {
               const have = s.episodes.filter((e) => e.hasFile).length
-              const open = openSeasons[s.number] ?? s.number === 1
+              const open = openSeasons[s.number] ?? false
               const label = s.number === 0 ? 'Specials' : `Season ${s.number}`
               // The season flag only means "new episodes inherit it"; what is offloaded is
               // each episode's own flag (a re-acquired episode of a flagged season is wanted).

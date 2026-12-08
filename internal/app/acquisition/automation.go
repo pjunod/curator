@@ -943,6 +943,10 @@ type AutoSearchTarget struct {
 	// Incomplete lists indexers that could not be fully searched, and why.
 	// Seen 0 with this set means "nobody was asked", not "nothing exists".
 	Incomplete []string `json:"incomplete,omitempty"`
+	// Search is the season comparison this target was queued into, and
+	// AlreadyOpen says it was open before this press (the press joined it).
+	Search      *OpenSearch `json:"search,omitempty"`
+	AlreadyOpen bool        `json:"alreadyOpen,omitempty"`
 }
 
 // AutoSearchOutcome is what an auto search actually did.

@@ -41,3 +41,14 @@ func (s *Server) ConfirmLibraryItemInCinema(w http.ResponseWriter, r *http.Reque
 	}
 	writeJSON(w, http.StatusAccepted, map[string]int{"queued": n})
 }
+
+// ListOpenSearches implements GET /acquisition/searches: Activity's
+// Searches view of the season searches queued or running.
+func (s *Server) ListOpenSearches(w http.ResponseWriter, r *http.Request) {
+	out, err := s.deps.Acquisition.OpenSearches(r.Context(), 0)
+	if err != nil {
+		s.acqErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"searches": out})
+}

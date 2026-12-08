@@ -47,6 +47,22 @@ export function fmtWhen(ms: number | undefined, now = Date.now()): string {
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
+/** "8:38 PM" in the reader's locale: when a waiting search next tries. */
+export function fmtNextTry(ms: number, now: Date = new Date()): string {
+  const at = new Date(ms)
+  const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  // A wait can run past midnight: "8:38 PM" alone would read as today.
+  if (at.toDateString() === now.toDateString()) return time
+  return `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`
+}
+
+/** The detail with " · next try <time>" appended when the server gave a time. */
+export function withNextTry(detail: string | undefined, nextAt: number | undefined): string {
+  const text = detail ?? ''
+  if (!nextAt) return text
+  return text ? `${text} · next try ${fmtNextTry(nextAt)}` : `Next try ${fmtNextTry(nextAt)}`
+}
+
 /** "6.3 of 18.4 GB · 48.2 MB/s · 3 min 48 s left", from Runner's numbers. */
 export function downloadLine(dl: StatusDownload): string {
   const gb = (n: number) => (n / 1e9).toFixed(1)

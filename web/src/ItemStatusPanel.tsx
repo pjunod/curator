@@ -41,6 +41,7 @@ import {
   stateClass,
   statusPollMs,
   updatedAgo,
+  withNextTry,
 } from './itemStatus'
 
 // "Where it stands": the item's path from search to cinema, at the top of the
@@ -273,7 +274,7 @@ function Headline({ s }: { s: ItemStatus }) {
           {s.headline.title}
           {s.headline.at ? <span className="muted"> · {fmtWhen(s.headline.at)}</span> : null}
         </div>
-        {s.headline.detail && <div className="muted small">{s.headline.detail}</div>}
+        {(s.headline.detail || s.headline.nextAt) && <div className="muted small">{withNextTry(s.headline.detail, s.headline.nextAt)}</div>}
       </div>
     </div>
   )
@@ -289,7 +290,7 @@ export function Track({ stages, label }: { stages: StatusStage[]; label: string 
             {STAGE_NAMES[st.key]}
           </span>
           <span className="when">{st.at ? fmtWhen(st.at) : st.state === 'active' ? 'now' : ''}</span>
-          {st.detail && <span className="det">{st.detail}</span>}
+          {(st.detail || st.nextAt) && <span className="det">{withNextTry(st.detail, st.nextAt)}</span>}
         </li>
       ))}
     </ol>

@@ -689,6 +689,20 @@ back. You can still pick the release yourself from interactive search),
 which sends a scan request naming the item's current files so cinema's
 answer confirms them — the way to check an item imported before this record
 existed; asking again refreshes the same request rather than adding one.
+Curator also asks by itself: files with no scan request on record (older
+imports, adopted folders) get one from a background sweep, a few items every
+15 minutes, so the panel fills in without a click. Files outside the
+connected Cinema libraries, or in a folder of more than 64 files, still need
+the button.
+
+While a season search is open the Searched stage says what it is doing —
+comparing releases, waiting for an indexer that asked Curator to slow down
+(with its next try), or queued behind another season search — instead of
+"not searched", and the season line says the same. Activity → Searches lists
+every open season search with who asked, why it waits, how many indexers
+have answered, and the next try. A season search no longer waits for an
+indexer that is backing off once another indexer has answered: it decides on
+what came back and looks again when that indexer returns.
 Every action shows its result in the panel. Once something is on disk, a later
 search that finds nothing (or is skipped) shows as detail on **Searched**, not
 as a step backwards, and a failed upgrade grab is listed under earlier attempts
@@ -710,7 +724,8 @@ same panel from the same endpoint (`GET /library/{id}/status`).
 
 **Seasons** and **Files** start collapsed and show their totals in the section
 header. Expand Seasons to use the existing season/episode monitoring and search
-controls. Each section keeps your choice while the item refreshes; visiting
+controls; every season inside it also starts collapsed, so open the one you
+want. Each section keeps your choice while the item refreshes; visiting
 another item starts its sections collapsed again.
 
 Actions up top:

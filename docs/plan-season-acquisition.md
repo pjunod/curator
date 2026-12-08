@@ -542,8 +542,11 @@ then constrain admission:
   guarantee as normal complete planning. Do not submit singles already proven
   redundant by a fully justified selected pack.
 
-A 429 sets the indexer's next eligible time from `RetryAt` and yields discovery
-until then. This requires an actual scheduler change: current `Queue.finish`
+A 429 sets the indexer's next eligible time from `RetryAt`. Once another
+indexer has answered the season query, the comparison decides without the
+waiting one (it is excluded as degraded, keeping its `RetryAt`); it yields
+discovery only while no indexer has answered, or for a wait under two
+minutes (ADR 0024 addendum, 0.57.2). This requires an actual scheduler change: current `Queue.finish`
 only computes its own backoff. Introduce a typed deferred-until result that
 schedules at the later time without burning the transient retry budget while
 waiting. Ordinary transient errors retain the three-attempt queue policy.

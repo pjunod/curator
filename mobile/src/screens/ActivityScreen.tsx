@@ -8,6 +8,8 @@ import {
 } from '../activityActions'
 import { ApiError, type MonarrClient } from '../api'
 import { formatBytes, formatRelative } from '../format'
+import { fmtNextTry } from '../itemStatus'
+import type { OpenSearch } from '../types'
 import { queueBadge } from '../queueState'
 import { queueStatusKind } from '../statusVocabulary'
 import { StatusBadge } from '../components/StatusBadge'
@@ -54,6 +56,7 @@ function operationStatus(operation: ActivityOperation) {
 export function ActivityScreen({ client, onOpen }: { client: MonarrClient; onOpen: (id: number, options?: { assignFolder?: boolean }) => void }) {
   const theme = useTheme()
   const [view, setView] = useState<ActivityView>('progress')
+  const [searchesOpen, setSearchesOpen] = useState(false)
   const [offset, setOffset] = useState(0)
   const [selection, setSelection] = useState<Selection>(emptySelection)
   const [selecting, setSelecting] = useState(false)
@@ -171,6 +174,7 @@ export function ActivityScreen({ client, onOpen }: { client: MonarrClient; onOpe
 
   function changeView(next: ActivityView) {
     if (selecting) return
+    setSearchesOpen(false)
     setOffset(0)
     setView(next)
     setSelection(emptySelection())
@@ -246,8 +250,10 @@ export function ActivityScreen({ client, onOpen }: { client: MonarrClient; onOpe
       <ScrollView contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={resource.refreshing} tintColor={theme.accent} onRefresh={() => void refresh()} />}>
         <View style={styles.actions}>
-          {VIEWS.map(([value, label]) => <Chip key={value} label={`${label} ${activity?.counts[value] ?? '…'}`} selected={view === value} onPress={() => changeView(value)} />)}
+          {VIEWS.map(([value, label]) => <Chip key={value} label={`${label} ${activity?.counts[value] ?? '…'}`} selected={!searchesOpen && view === value} onPress={() => changeView(value)} />)}
+          <Chip label="Searches" selected={searchesOpen} onPress={() => { if (!selecting) setSearchesOpen(true) }} />
         </View>
+        {searchesOpen ? <SearchesList client={client} onOpen={onOpen} /> : <>
         <InlineError message={resource.error} />
         {(storage?.ids ?? []).map(id => {
           const operation = operations[id]
@@ -298,6 +304,7 @@ export function ActivityScreen({ client, onOpen }: { client: MonarrClient; onOpe
           <Text style={{ color: theme.muted }}>{offset + 1}–{Math.min(offset + PAGE_SIZE, activity.total)} of {activity.total}</Text>
           <Button compact secondary disabled={!activity.hasMore} label="Next" onPress={() => setOffset(offset + PAGE_SIZE)} />
         </View>}
+        </>}
       </ScrollView>
       {dialog?.kind === 'choose-files' && <ActivityFilePicker client={client} item={dialog.item}
         onClose={() => { close(); void refresh() }} />}
@@ -347,6 +354,45 @@ export function ActivityScreen({ client, onOpen }: { client: MonarrClient; onOpe
       </Modal>}
     </AppScreen>
   )
+}
+
+const ASKED_BY: Record<OpenSearch['askedBy'], string> = { you: 'You', automatic: 'Automatic', backlog: 'Backlog', retry: 'Retry' }
+
+function searchState(s: OpenSearch) {
+  if (s.state === 'comparing') return 'Comparing'
+  if (s.state === 'queued') return s.position ? `Queued #${s.position}` : 'Queued'
+  return 'Waiting'
+}
+
+// Season searches that are queued or running, re-read every 30 s. The server
+// orders them: comparing first, then waiting, then the queue in run order.
+function SearchesList({ client, onOpen }: { client: MonarrClient; onOpen: (id: number) => void }) {
+  const theme = useTheme()
+  const resource = useResource(() => client.getOpenSearches(), [client])
+  const refresh = resource.refresh
+  useEffect(() => {
+    const timer = setInterval(() => void refresh(), 30_000)
+    return () => clearInterval(timer)
+  }, [refresh])
+  const searches = resource.data?.searches ?? []
+  return <>
+    <InlineError message={resource.error} />
+    {resource.loading && !resource.data && <LoadingState label="Loading searches…" />}
+    {!resource.error && resource.data && searches.length === 0 && <MessageState title="No searches in progress." />}
+    {searches.map(s => <Pressable key={s.jobId} accessibilityRole="button" onPress={() => onOpen(s.mediaItemId)}>
+      <Panel style={styles.item}>
+        <Text style={[styles.title, { color: theme.text }]}>{s.title} · {s.season === 0 ? 'Specials' : `Season ${s.season}`}</Text>
+        <Text style={[styles.meta, { color: theme.text }]}>
+          {searchState(s)} · asked by {ASKED_BY[s.askedBy] ?? s.askedBy}
+        </Text>
+        <Text style={[styles.meta, { color: theme.muted }]}>{s.state === 'comparing' ? 'comparing releases' : s.detail}</Text>
+        <Text style={[styles.meta, { color: theme.muted }]}>
+          {s.since ? `${s.answered} of ${s.indexers} · ${s.releases}` : 'not started'}
+          {s.nextAt ? ` · next try ${fmtNextTry(s.nextAt)}` : ''}
+        </Text>
+      </Panel>
+    </Pressable>)}
+  </>
 }
 
 function ActivityRow({ item, view, selected, selectionDisabled, busy, onSelect, onOpen, onAssignFolder, onAction, onOperation, onReservation, onLog }: {

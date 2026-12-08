@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AutoSearchResult, AutoSearchTarget } from './api'
+import type { AutoSearchResult, AutoSearchTarget, OpenSearch } from './api'
 import { describeAutoSearch } from './autosearch'
 
 function target(over: Partial<AutoSearchTarget> = {}): AutoSearchTarget {
@@ -86,7 +86,7 @@ describe('describeAutoSearch', () => {
 })
 
 it('explains deferred season comparison without claiming a grab', () => {
- expect(describeAutoSearch({grabbed:0,targets:[target({skipped:'queued'})]})).toContain('Queued 1 season comparison')
+ expect(describeAutoSearch({grabbed:0,targets:[target({skipped:'queued'})]})).toContain('Queued the Blade Runner (1982) search.')
 })
 
 describe('describeAutoSearch with unsearched indexers', () => {
@@ -127,7 +127,7 @@ describe('describeAutoSearch with unsearched indexers', () => {
     const mixed = describeAutoSearch(
       result([target({ skipped: 'queued' }), target({ skipped: 'compared_recently' })]),
     )
-    expect(mixed).toContain('Queued 1 season comparison')
+    expect(mixed).toContain('Queued the Blade Runner (1982) search.')
     expect(mixed).toContain('1 other season comparison was completed too recently')
   })
 })
@@ -144,7 +144,7 @@ describe('describeAutoSearch with an unticked season', () => {
 
   it('adds the season to a queued comparison', () => {
     const msg = describeAutoSearch(result([target({ skipped: 'queued' }), unticked]))
-    expect(msg).toContain('Queued 1 season comparison')
+    expect(msg).toContain('Queued the Blade Runner (1982) search.')
     expect(msg).toContain('The Gilded Age season 4 has aired episodes missing')
   })
 
@@ -152,5 +152,64 @@ describe('describeAutoSearch with an unticked season', () => {
     const msg = describeAutoSearch(result([target({ skipped: 'compared_recently' }), unticked]))
     expect(msg).toContain('compared moments ago')
     expect(msg).toContain('The Gilded Age season 4')
+  })
+})
+
+describe('describeAutoSearch season searches', () => {
+  const fmt = (ms: number) => `t${ms}`
+  const search = (over: Partial<OpenSearch> = {}): OpenSearch => ({
+    jobId: 9, mediaItemId: 136, title: 'The Gilded Age', copyId: 1, season: 4, askedBy: 'you', state: 'queued',
+    reason: '', detail: '', answered: 0, indexers: 2, releases: 0, ...over,
+  })
+  const season = (over: Partial<AutoSearchTarget> = {}) =>
+    target({ wantableId: 'season:136:4', label: 'The Gilded Age season 4', skipped: 'queued', search: search(), ...over })
+
+  it('says where to follow a newly queued season search', () => {
+    const msg = describeAutoSearch(result([season()]), new Date(), fmt)
+    expect(msg).toBe('Queued the Season 4 search. Follow it under Where it stands, or in Activity → Searches.')
+  })
+
+  it('falls back to the target label without a search, and counts several', () => {
+    expect(describeAutoSearch(result([season({ search: undefined })]))).toContain('Queued the The Gilded Age season 4 search.')
+    const many = describeAutoSearch(result([season(), season({ wantableId: 'season:136:5' })]))
+    expect(many).toBe('Queued 2 season searches. Follow them under Where it stands, or in Activity → Searches.')
+  })
+
+  it('joins an open waiting search with its next try time', () => {
+    const waiting = search({ state: 'waiting', detail: 'waiting for nzb.life', nextAt: 1234 })
+    const msg = describeAutoSearch(result([season({ alreadyOpen: true, search: waiting })]), new Date(), fmt)
+    expect(msg).toBe("Season 4 is already being searched. It's waiting for nzb.life, next try t1234.")
+    const noTime = describeAutoSearch(result([season({ alreadyOpen: true, search: { ...waiting, nextAt: undefined } })]), new Date(), fmt)
+    expect(noTime).toBe("Season 4 is already being searched. It's waiting for nzb.life.")
+  })
+
+  it('describes an open search that is comparing or in line', () => {
+    expect(describeAutoSearch(result([season({ alreadyOpen: true, search: search({ state: 'comparing' }) })])))
+      .toBe('Season 4 is already being searched — comparing releases now.')
+    expect(describeAutoSearch(result([season({ alreadyOpen: true, search: search({ state: 'queued', position: 3 }) })])))
+      .toBe('Season 4 is already being searched — #3 in line.')
+  })
+
+  it('formats next try in the reader locale by default', () => {
+    const at = new Date('2026-10-04T20:38:00').getTime()
+    const msg = describeAutoSearch(result([season({ alreadyOpen: true, search: search({ state: 'waiting', detail: 'waiting', nextAt: at }) })]), new Date('2026-10-04T12:00:00'))
+    expect(msg).toContain(`next try ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`)
+  })
+
+  it('explains a season compared moments ago', () => {
+    const msg = describeAutoSearch(result([season({ skipped: 'compared_recently' })]))
+    expect(msg).toBe('Not searched again: this was searched moments ago and nothing has changed. Try again in ten minutes, or use Interactive search.')
+  })
+
+  it('never points at System Jobs', () => {
+    const waiting = search({ state: 'waiting', detail: 'waiting for nzb.life', nextAt: 1 })
+    const outputs = [
+      describeAutoSearch(result([season()])),
+      describeAutoSearch(result([season(), season()])),
+      describeAutoSearch(result([season({ alreadyOpen: true, search: waiting })])),
+      describeAutoSearch(result([season({ skipped: 'compared_recently' })])),
+      describeAutoSearch(result([season(), season({ skipped: 'compared_recently' })])),
+    ]
+    for (const out of outputs) expect(out).not.toContain('System Jobs')
   })
 })

@@ -471,6 +471,37 @@ export interface GrabRequest {
   downloadAnyway: boolean
 }
 
+export type OpenSearchAskedBy = 'you' | 'automatic' | 'backlog' | 'retry'
+export type OpenSearchState = 'comparing' | 'waiting' | 'queued'
+
+/** A season search (comparison) that is queued or running. */
+export interface OpenSearch {
+  jobId: number
+  mediaItemId: number
+  title: string
+  copyId: number
+  season: number
+  askedBy: OpenSearchAskedBy
+  state: OpenSearchState
+  position?: number
+  /** Stable code for why it is waiting; empty while comparing. */
+  reason: string
+  /** The reason in the panel's words. */
+  detail: string
+  indexer?: string
+  answered: number
+  indexers: number
+  releases: number
+  /** Unix ms it next tries. */
+  nextAt?: number
+  /** Unix ms the search started. */
+  since?: number
+}
+
+export interface OpenSearchList {
+  searches: OpenSearch[]
+}
+
 export interface AutoSearchTarget {
   wantableId: string
   label: string
@@ -482,6 +513,10 @@ export interface AutoSearchTarget {
   error?: string
   // Indexers that could not be fully searched, as "name: reason".
   incomplete?: string[]
+  /** The season's open search, when it has one. */
+  search?: OpenSearch
+  /** The season search was already open before this press. */
+  alreadyOpen?: boolean
 }
 
 export interface AutoSearchResult {
@@ -613,20 +648,20 @@ export interface RematchOperation {
 export type StatusState = 'done' | 'active' | 'waiting' | 'failed' | 'todo'
 export type StatusStageKey = 'searched' | 'downloading' | 'processed' | 'moved' | 'cinema_notified' | 'in_cinema'
 export type StatusAction = 'search' | 'interactive_search' | 'open_activity' | 'cancel_download' | 'retry_import' | 'resend_cinema' | 'confirm_cinema'
-export interface StatusStage { key: StatusStageKey; state: StatusState; at?: number; detail?: string; actions?: StatusAction[] }
+export interface StatusStage { key: StatusStageKey; state: StatusState; at?: number; detail?: string; nextAt?: number; actions?: StatusAction[] }
 export interface StatusDownload {
   id: number; release: string; indexer?: string; state: string; bytes: number; total: number; progress: number
   rateBps?: number; etaSeconds?: number; stage?: string; stageSince?: number; episodes?: number
 }
 export interface StatusCinema { deliveryId: number; notifierId: number; status: string; waitingOn?: string; visibleAt?: number; itemIds?: number[]; error?: string; warnings?: string[] }
-export interface StatusSeason { season: number; episodes: number; known: number; notMonitored: number; inCinema: number; onDisk: number; active: boolean; summary: string; download?: StatusDownload }
+export interface StatusSeason { season: number; episodes: number; known: number; notMonitored: number; inCinema: number; onDisk: number; active: boolean; summary: string; download?: StatusDownload; search?: OpenSearch }
 export interface StatusEpisode {
   episodeId: number; season: number; episode: number; title?: string; wantableId: string; summary: string; at?: number
   inPack: boolean; downloadId?: number; cinema?: StatusCinema; stages: StatusStage[]
 }
 export interface ItemStatus {
   mediaItemId: number; kind: string; generatedAt: number; active: boolean; done: boolean
-  headline: { state: StatusState; title: string; detail?: string; at?: number }
+  headline: { state: StatusState; title: string; detail?: string; at?: number; nextAt?: number }
   stages?: StatusStage[]; download?: StatusDownload; cinema?: StatusCinema
   attempts?: { downloadId: number; release: string; indexer?: string; at: number; outcome: string; reason?: string }[]
   seasons?: StatusSeason[]; episodes?: StatusEpisode[]

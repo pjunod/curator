@@ -504,6 +504,15 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	}); err != nil {
 		return err
 	}
+	// Files nobody ever asked Cinema about (older imports, adopted folders)
+	// get their scan request here, so "In cinema" fills in without a click.
+	if err := sched.Register(scheduler.Task{
+		Name:     acquisition.JobCinemaConfirm,
+		Interval: acquisition.CinemaConfirmInterval,
+		Fn:       acq.CinemaConfirmSweep,
+	}); err != nil {
+		return err
+	}
 	if err := sched.Register(scheduler.Task{
 		Name:     acquisition.JobImportRetry,
 		Interval: acquisition.ImportRetryInterval,

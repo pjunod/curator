@@ -5,8 +5,8 @@ import { ActionDialog, ActionNotice, focusActionTrigger } from '../ActionDialog'
 import { ImportFileDialog } from '../ImportFileDialog'
 import { PathInput } from '../PathInput'
 import {
-  ApiError, fmtBytes, fmtRelative, getLibrary, getLibraryItem, getManualImportDefaultPath,
-  manualImport, resolveQueueReservation, scanImportPath, type QueueItem, type ScannedFile, type Stage,
+  ApiError, fmtBytes, fmtRelative, getLibrary, getLibraryItem, getManualImportDefaultPath, getOpenSearches,
+  manualImport, resolveQueueReservation, scanImportPath, type OpenSearch, type QueueItem, type ScannedFile, type Stage,
 } from '../api'
 import {
   activityFileScope, activityIdentityKey, activityOperationChange, createActivitySelection, getActivityJobLog,
@@ -16,6 +16,7 @@ import {
   type ActivityScope, type ActivitySelection, type ActivityTargets, type ActivityView,
 } from '../activityActions'
 import { fmtDuration } from '../queueTime'
+import { fmtNextTry } from '../itemStatus'
 import '../ImportQueue.css'
 import '../Activity.css'
 
@@ -133,6 +134,7 @@ export function ActivityPage() {
   const [scope, setScope] = useState<ActivityScope>(() => new URLSearchParams(window.location.search).get('scope') === 'imports' ? 'imports' : 'all')
   const [linkedJob] = useState(() => new URLSearchParams(window.location.search).get('job'))
   const [search, setSearch] = useState(() => linkedJob && /^\d+$/.test(linkedJob) ? `#${linkedJob}` : '')
+  const [searchesOpen, setSearchesOpen] = useState(() => hash === 'searches')
   const [offset, setOffset] = useState(0)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [selection, setSelection] = useState<Selection>(emptySelection)
@@ -192,7 +194,9 @@ export function ActivityPage() {
   }, [completedIds, qc])
 
   useEffect(() => {
+    if (hash === 'searches') setSearchesOpen(true)
     if (hash === 'history' || hash === 'attention') {
+      setSearchesOpen(false)
       setView(hash)
       setOffset(0)
       setSelection(emptySelection())
@@ -271,6 +275,7 @@ export function ActivityPage() {
   }
 
   function changeView(next: ActivityView) {
+    setSearchesOpen(false)
     setView(next)
     setOffset(0)
     setSelection(emptySelection())
@@ -307,15 +312,26 @@ export function ActivityPage() {
     })
   }
 
+  const activityTabs = <nav className="activity-tabs" aria-label="Activity views">
+    {VIEWS.map(([key, text]) => <button key={key} aria-pressed={!searchesOpen && view === key} disabled={chooseAll.isPending} onClick={() => changeView(key)}>{text} <span>{data?.counts[key] ?? '…'}</span></button>)}
+    <button aria-pressed={searchesOpen} disabled={chooseAll.isPending} onClick={() => setSearchesOpen(true)}>Searches</button>
+  </nav>
+
+  if (searchesOpen) return <div className="activity-feed">
+    <header className="page-head activity-page-head">
+      <div><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads and imports.</p></div>
+    </header>
+    {activityTabs}
+    <SearchesView />
+  </div>
+
   return <div className="activity-feed">
     <header className="page-head activity-page-head">
       <div><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads and imports.</p></div>
       <button onClick={event => open(event, { kind: 'manual' })}>Import files…</button>
     </header>
     {manualQueued > 0 && <ActionNotice revision={manualQueued}>Import queued. Follow its progress in Activity.</ActionNotice>}
-    <nav className="activity-tabs" aria-label="Activity views">
-      {VIEWS.map(([key, text]) => <button key={key} aria-pressed={view === key} disabled={chooseAll.isPending} onClick={() => changeView(key)}>{text} <span>{data?.counts[key] ?? '…'}</span></button>)}
-    </nav>
+    {activityTabs}
     <div className="activity-toolbar">
       <input type="search" aria-label="Find a title or release" placeholder="Find a title or release" value={search} disabled={chooseAll.isPending}
         onChange={event => { setSearch(event.target.value); setOffset(0); setSelection(emptySelection()); chooseAll.reset() }} />
@@ -453,6 +469,52 @@ export function ActivityPage() {
       {release.error && <p role="alert" className="error-text">{release.error.message}</p>}
     </ActionDialog>}
   </div>
+}
+
+const ASKED_BY: Record<OpenSearch['askedBy'], string> = { you: 'You', automatic: 'Automatic', backlog: 'Backlog', retry: 'Retry' }
+
+function searchState(s: OpenSearch) {
+  if (s.state === 'comparing') return 'Comparing'
+  if (s.state === 'queued') return s.position ? `Queued #${s.position}` : 'Queued'
+  return 'Waiting'
+}
+
+// Season searches that are queued or running, polled every 30 s. The server
+// orders them: comparing first, then waiting, then the queue in run order.
+function SearchesView() {
+  const query = useQuery({
+    queryKey: ['open-searches'],
+    queryFn: getOpenSearches,
+    refetchInterval: 30_000,
+    retry: false,
+  })
+  const searches = query.data?.searches ?? []
+  return <>
+    {query.isLoading && <p role="status">Loading searches…</p>}
+    {query.isError && <div className="banner warning" role="alert">
+      {query.error.message} {query.data ? `Showing searches from ${new Date(query.dataUpdatedAt).toLocaleTimeString()}.` : 'Searches are unavailable.'}{' '}
+      <button onClick={() => void query.refetch()}>Refresh searches</button>
+    </div>}
+    {query.data && searches.length === 0 && <section className="activity-empty"><h2>No searches in progress.</h2></section>}
+    {searches.length > 0 && <div className="log-scroll">
+      <table aria-label="Searches in progress">
+        <thead>
+          <tr><th>Title</th><th>Season</th><th>Asked by</th><th>State</th><th>Why</th><th>Indexers</th><th>Next try</th></tr>
+        </thead>
+        <tbody>
+          {searches.map(s => <tr key={s.jobId}>
+            <td>{s.title}</td>
+            <td><Link to="/library/$id" params={{ id: String(s.mediaItemId) }}>{s.season === 0 ? 'Specials' : `Season ${s.season}`}</Link></td>
+            <td>{ASKED_BY[s.askedBy] ?? s.askedBy}</td>
+            <td>{searchState(s)}</td>
+            <td>{s.state === 'comparing' ? 'comparing releases' : s.detail}</td>
+            <td>{s.since ? `${s.answered} of ${s.indexers} · ${s.releases}` : 'not started'}</td>
+            <td>{s.nextAt ? fmtNextTry(s.nextAt) : '—'}</td>
+          </tr>)}
+        </tbody>
+      </table>
+    </div>}
+  </>
 }
 
 function activityStatus(item: ActivityItem, view: ActivityView) {

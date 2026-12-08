@@ -388,3 +388,25 @@ restart, and publications left in Resolve for their subtitles and `.nfo`s.
     immutable job events. Storage reads root-level observations for capacity
     and cleanup status. Committed placement and Cinema notification continue
     through the existing outbox.
+
+## Addendum — the Cinema confirmation sweep (0.57.2, 2026-12-08)
+
+The outbox gains an unattended writer. Files that never had a scan request
+(imported before sub-deliveries were recorded, adopted by a scan, added by
+hand) stayed at "no scan request on record" until someone pressed Ask cinema
+to confirm per item or episode; on one install that was 6,430 of 7,234
+files. The `cinema.confirm-sweep` task (every 15 minutes) asks for up to 25
+such items per run through `ConfirmInCinema`, the same path and the same
+`confirm-<item>` key as the button, so no duplicate rows. Rules:
+
+- A file younger than an hour is left to the import that wrote it.
+- It skips the run while 50 or more sub-deliveries wait for Cinema, so it
+  never queues ahead of real imports.
+- It asks once per item and records when (`cinema_confirm_sweeps`); it asks
+  again only when a newer file appears. A re-ask resets that item's
+  read-back, and some files can never be named (a folder over
+  `MaxExpectedFiles`, an unreadable file), so without this it would reset
+  them every pass forever. Those files stay unconfirmed: a known limit; a
+  chunked key is the later fix.
+- An item that errors is logged and skipped; it never stalls the rest.
+- With no Cinema notifier it does nothing.

@@ -35,6 +35,9 @@ type discoveryScope struct {
 	Failures  int
 	RetryAt   time.Time
 	Degraded  bool
+	// ExcludedUntil is set only when the comparison decided without this
+	// indexer because it was backing off: when it can be asked again.
+	ExcludedUntil time.Time `json:",omitempty"`
 }
 type seasonCheckpoint struct {
 	Fingerprint string `json:"fingerprint"`
@@ -596,7 +599,11 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 	for {
 		var deferredErr error
 		var nextRetry time.Time
-		deferScope := func(err error, at time.Time) {
+		// waits records, per scope, when it can next be asked and why it
+		// cannot be now (a back-off decides without it; ADR 0024 addendum).
+		waits := map[int]scopeWait{}
+		deferScope := func(i int, err error, at time.Time) {
+			waits[i] = scopeWait{at: at, err: err}
 			if deferredErr == nil || at.Before(nextRetry) {
 				deferredErr, nextRetry = err, at
 			}
@@ -608,7 +615,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 				continue
 			}
 			if time.Now().Before(sc.RetryAt) {
-				deferScope(&sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "provider search deferred"}, sc.RetryAt)
+				deferScope(i, &sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "provider search deferred"}, sc.RetryAt)
 				continue
 			}
 			var cfg ports.IndexerConfig
@@ -641,7 +648,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 					var deferred interface{ DeferredUntil() time.Time }
 					var remote *ports.RemoteError
 					if errors.As(e, &deferred) {
-						deferScope(e, deferred.DeferredUntil())
+						deferScope(i, e, deferred.DeferredUntil())
 						continue
 					}
 					sc.Failures++
@@ -659,7 +666,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 						return er
 					}
 					if !sc.Complete {
-						deferScope(&sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "retrying capability scope"}, sc.RetryAt)
+						deferScope(i, &sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "retrying capability scope"}, sc.RetryAt)
 					}
 					continue
 				}
@@ -702,7 +709,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 					var deferred interface{ DeferredUntil() time.Time }
 					var remote *ports.RemoteError
 					if errors.As(err, &deferred) {
-						deferScope(err, deferred.DeferredUntil())
+						deferScope(i, err, deferred.DeferredUntil())
 						allowPartial = true
 						break
 					}
@@ -711,7 +718,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 						if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
 							return e
 						}
-						deferScope(&sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "provider RetryAt"}, sc.RetryAt)
+						deferScope(i, &sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "provider RetryAt"}, sc.RetryAt)
 						break
 					}
 					sc.Failures++
@@ -726,7 +733,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 						return e
 					}
 					if !sc.Complete {
-						deferScope(&sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "retrying incomplete provider scope"}, sc.RetryAt)
+						deferScope(i, &sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "retrying incomplete provider scope"}, sc.RetryAt)
 					}
 					break
 				}
@@ -782,6 +789,14 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 			}
 			sc.Complete = sc.Complete || sc.Query == len(sc.Queries)
 		}
+		if deferredErr != nil && excludeStalledScopes(&p, waits, time.Now()) {
+			// Every scope still open is an indexer that asked us to wait;
+			// another has answered, so decide on what came back.
+			if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
+				return e
+			}
+			continue
+		}
 		if deferredErr != nil {
 			if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
 				return e
@@ -830,6 +845,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 		for _, sc := range p.Scopes {
 			incomplete = incomplete || sc.Degraded || len(sc.Reasons) > 0
 		}
+		wake := nextEpochWake(p.Scopes, time.Now())
 		if incomplete {
 			p.Started = time.Time{}
 			p.Scopes = nil
@@ -840,7 +856,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 			if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
 				return e
 			}
-			return &sqlite.BudgetDeferred{At: time.Now().Add(24 * time.Hour), Reason: "new discovery epoch after genuine incomplete comparison"}
+			return &sqlite.BudgetDeferred{At: wake, Reason: "new discovery epoch after genuine incomplete comparison"}
 		}
 		p.CooldownUntil = time.Now().Add(seasonCooldown)
 		if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
@@ -849,6 +865,82 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 	}
 	return err
 }
+
+// stallGrace is how near a wait may be before a comparison simply waits for
+// it rather than deciding without that indexer.
+const stallGrace = 2 * time.Minute
+
+type scopeWait struct {
+	at  time.Time
+	err error
+}
+
+// excludeStalledScopes decides whether a comparison can go on without the
+// indexers it is waiting for. It can when every open scope waits longer
+// than stallGrace on a provider back-off (not a spent request allowance)
+// and some indexer has answered the season query in full. Those scopes are
+// then excluded as degraded, keeping their wake time for the follow-up. One
+// indexer that asked us to slow down no longer holds the decision, or the
+// admission slot every other season waits on.
+// nextEpochWake is when an incomplete comparison's follow-up runs: a day
+// later, or sooner when an indexer was left out only for backing off, once
+// it can be asked again (never sooner than an hour). Indexers degraded by
+// failures keep the day-long epoch.
+func nextEpochWake(scopes []discoveryScope, now time.Time) time.Time {
+	wake := now.Add(24 * time.Hour)
+	for _, sc := range scopes {
+		if sc.ExcludedUntil.IsZero() {
+			continue
+		}
+		at := sc.ExcludedUntil
+		if floor := now.Add(time.Hour); at.Before(floor) {
+			at = floor
+		}
+		if at.Before(wake) {
+			wake = at
+		}
+	}
+	return wake
+}
+
+func excludeStalledScopes(p *seasonCheckpoint, waits map[int]scopeWait, now time.Time) bool {
+	answered := false
+	for i, sc := range p.Scopes {
+		if sc.EpisodeID == 0 && sc.Complete && !sc.Degraded && len(sc.Reasons) == 0 {
+			// Answered in full: a scope cut short (pages, checkpoint size)
+			// is incomplete evidence, not an answer to decide on.
+			answered = true
+		}
+		if sc.Complete || sc.Degraded {
+			continue
+		}
+		w, ok := waits[i]
+		if !ok || w.at.Sub(now) <= stallGrace || allowanceSpent(w.err) {
+			return false
+		}
+	}
+	if !answered {
+		return false
+	}
+	for i := range p.Scopes {
+		sc := &p.Scopes[i]
+		if sc.Complete || sc.Degraded {
+			continue
+		}
+		w := waits[i]
+		sc.Degraded, sc.Complete, sc.RetryAt, sc.ExcludedUntil = true, true, w.at, w.at
+		sc.Reasons = append(sc.Reasons, "provider back-off until "+w.at.UTC().Format(time.RFC3339)+"; decided without it")
+	}
+	return true
+}
+
+// allowanceSpent reports a wait for this install's own request allowance,
+// which still holds a comparison: admission only opens work that fits it.
+func allowanceSpent(err error) bool {
+	var d *sqlite.BudgetDeferred
+	return errors.As(err, &d) && strings.Contains(d.Reason, "request allowance exhausted")
+}
+
 func (s *Service) hasTargetSingle(ctx context.Context, rs []ports.Release, ep domain.EpisodeWantable, profile quality.Profile) bool {
 	index, err := s.allIdentity(ctx, time.Now())
 	if err != nil {
@@ -1166,6 +1258,16 @@ func (s *Service) enqueueItemSeasons(ctx context.Context, item domain.MediaItem)
 		}
 	}
 	today := time.Now().UTC().Format(time.DateOnly)
+	before, err := s.OpenSearches(ctx, item.ID)
+	if err != nil {
+		return out, err
+	}
+	type queuedTarget struct {
+		index  int
+		copyID int64
+		season int
+	}
+	var queued []queuedTarget
 	for _, copyID := range copies {
 		for _, season := range item.Seasons {
 			if season.FullyOffloaded() {
@@ -1204,7 +1306,21 @@ func (s *Service) enqueueItemSeasons(ctx context.Context, item domain.MediaItem)
 			if status == seasonNothingToDo {
 				continue
 			}
+			if status == seasonQueued {
+				queued = append(queued, queuedTarget{len(out.Targets), copyID, season.Number})
+			}
 			out.Targets = append(out.Targets, AutoSearchTarget{WantableID: string(pack.ID()), Label: describeTarget(pack), Skipped: status})
+		}
+	}
+	if len(queued) > 0 {
+		after, err := s.OpenSearches(ctx, item.ID)
+		if err != nil {
+			return out, err
+		}
+		for _, q := range queued {
+			t := &out.Targets[q.index]
+			t.Search = openSearchFor(after, q.copyID, q.season)
+			t.AlreadyOpen = openSearchFor(before, q.copyID, q.season) != nil
 		}
 	}
 	return out, nil
