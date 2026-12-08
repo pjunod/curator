@@ -1005,6 +1005,8 @@ undo with Re-acquire.
   household has watched it* (every Cinema account seen watching this show;
   the panel names them and who it is still waiting on) or *Chosen people…*.
 - **Wait before removing**: days after the watch that counts.
+- The last *N* are counted among what is still on disk: an episode or
+  season offloaded already is not one of them.
 - Never removed: an unwatched episode, season 0 (specials), or an episode
   whose file arrived after the watch (a re-acquired episode has to be
   watched again).

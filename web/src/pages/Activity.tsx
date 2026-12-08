@@ -322,7 +322,7 @@ export function ActivityPage() {
 
   return <div className="activity-feed">
     <header className="page-head activity-page-head">
-      <div><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads, imports and storage.</p></div>
+      <div className="activity-head-inline"><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads, imports and storage.</p></div>
       <button onClick={event => open(event, { kind: 'manual' })}>Import files…</button>
     </header>
     {manualQueued > 0 && <ActionNotice revision={manualQueued}>Import queued. Follow its progress in Activity.</ActionNotice>}

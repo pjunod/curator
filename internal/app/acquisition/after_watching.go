@@ -237,7 +237,12 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 	if rule.Mode == "episodes" {
 		var watched []domain.Episode
 		at := map[int64]time.Time{}
+		// "Keep the last N" counts what is still here: an episode already
+		// offloaded is not one of the N kept.
 		for _, e := range regular {
+			if !onDisk(e) {
+				continue
+			}
 			if t, ok := watchedAt(e); ok {
 				watched = append(watched, e)
 				at[e.ID] = t
@@ -309,8 +314,9 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 		sort.Ints(numbers)
 		for _, n := range numbers {
 			var last time.Time
-			all := true
+			all, here := true, false
 			for _, e := range seasonEps[n] {
+				here = here || onDisk(e)
 				t, ok := watchedAt(e)
 				if !ok {
 					all = false
@@ -320,7 +326,8 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 					last = t
 				}
 			}
-			if all && len(seasonEps[n]) > 0 {
+			// A season already offloaded whole is not one of the N kept.
+			if all && here {
 				done = append(done, finished{n, last})
 			}
 		}

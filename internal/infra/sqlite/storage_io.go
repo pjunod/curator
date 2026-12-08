@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -133,7 +134,9 @@ func (d *DB) PutAfterWatchingRule(ctx context.Context, r AfterWatchingRule) erro
 		ON CONFLICT(media_item_id) DO UPDATE SET mode=excluded.mode, keep=excluded.keep, watchers=excluded.watchers,
 			chosen_users=excluded.chosen_users, wait_days=excluded.wait_days, acknowledged_at=excluded.acknowledged_at, updated_at=excluded.updated_at`,
 		r.ItemID, r.Mode, r.Keep, r.Watchers, string(chosen), r.WaitDays, r.AcknowledgedAt, now, now)
-	if isConstraint(err) {
+	// Only a missing show is "not found"; a CHECK failure is an invalid
+	// rule and stays the error it is.
+	if err != nil && strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
 		return ErrNotFound
 	}
 	return err

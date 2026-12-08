@@ -63,3 +63,11 @@
   .after-watching-summary { flex-basis:100%; }
   .library-stores-row { grid-template-columns:minmax(0,1fr) auto; }
 }
+
+/* Text-coloured titles, as the mockup draws them; underline on hover only. */
+.storage-row a { color:inherit; text-decoration:none; }
+.storage-row a:hover,.storage-row a:focus-visible { text-decoration:underline; }
+.library-stores-row input[type='text'] { min-width:0; padding:4px 8px; font-size:12px; }
+.storage-link.plain { color:inherit; font-size:inherit; text-align:left; }
+.activity-head-inline { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+.activity-head-inline p { margin:0; }

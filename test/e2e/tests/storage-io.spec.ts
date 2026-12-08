@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
-test.use({ serviceWorkers: 'block' })
+test.use({ serviceWorkers: 'block', colorScheme: 'dark' })
 
 // Storage operations in Activity, a title's Storage activity, per-store
 // limits and a show's After watching rule (ADR 0032). The API is mocked at
@@ -14,8 +14,10 @@ const TB = 1024 ** 4
 const at = (h: number, m: number) => new Date(2026, 11, 8, h, m).getTime()
 const shots = process.env.SHOT_DIR
 
-async function shot(page: Page, name: string) {
-  if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true })
+async function shot(page: Page, name: string, region?: Locator) {
+  if (!shots) return
+  await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true })
+  if (region) await region.screenshot({ path: `${shots}/${name}-region.png` })
 }
 
 const stores = [
@@ -83,6 +85,7 @@ async function fixture(page: Page) {
     await page.route(`**/api/v1/library/${id}`, route => route.fulfill({ json: item }))
     await page.route(`**/api/v1/library/${id}/status`, route => route.fulfill({ status: 404, json: { error: 'none' } }))
     await page.route(`**/api/v1/library/${id}/offload/operations`, route => route.fulfill({ json: [] }))
+    if (id === 4401) await page.route('**/api/v1/library/4401/after-watching', route => route.fulfill({ json: { rule: null, plan: null, knownUsers: ['ana', 'paul'] } }))
     await page.route(`**/api/v1/library/${id}/storage-activity`, route => route.fulfill({ json: { stores, operations: id === 4401 ? [offloadBB] : [] } }))
   }
   const plan = { targets: [{ scope: 'episode', episodeId: 1, label: 'S01E01–E148', episodes: ['S01E01'], bytes: 38 * GB }], episodes: 14, bytes: 38 * GB, range: 'S01E01–E148',
@@ -121,7 +124,7 @@ test('Activity · Storage shows every store and operation, and its actions answe
   await expect(ops.locator('[data-storage-op="move:mv-1"]')).toContainText('20T → 8t-2')
   await expect(ops.locator('[data-storage-op="cleanup:88"]')).toContainText('Cleanup · Sources')
   await expect(ops.locator('[data-storage-op="cleanup:88"]')).toContainText('4 of 5')
-  await shot(page, 'storage-desktop')
+  await shot(page, 'storage-desktop', page.locator('.activity-feed'))
 
   await ops.locator('[data-storage-op="offload:of-bb"]').getByRole('button', { name: 'Dismiss' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Breaking Bad dismissed.' })).toBeInViewport()
@@ -130,7 +133,7 @@ test('Activity · Storage shows every store and operation, and its actions answe
   expect(calls.dismissed).toEqual(['offload:of-bb'])
   expect(calls.cancelled).toEqual(['move:mv-1'])
 
-  await page.getByLabel('Store').selectOption('8t-2')
+  await page.getByLabel('Store', { exact: true }).selectOption('8t-2')
   await expect(ops.locator('[data-storage-op]')).toHaveCount(1)
 })
 
@@ -143,7 +146,7 @@ test('Activity · Disks shows who uses each disk and treats a silent peer as unk
   await expect(disks.locator('[data-device="qnap-20t"]')).toContainText('Cinema is playing Breaking Bad S03E07')
   await expect(disks.locator('[data-device="fs:4"]')).toContainText('Nothing using it')
   await expect(page.getByText('Cinema (bedroom): unknown · not reachable · never holds anything back')).toBeVisible()
-  await shot(page, 'disks-desktop')
+  await shot(page, 'disks-desktop', page.locator('.activity-feed'))
 })
 
 test('a title page shows its storage activity, and Re-acquire answers', async ({ page }) => {
@@ -158,7 +161,7 @@ test('a title page shows its storage activity, and Re-acquire answers', async ({
   await expect(section.getByRole('heading', { name: 'Storage activity' })).toBeVisible()
   await expect(section).toContainText('Offload · Whole show · Complete')
   await expect(section).toContainText('67 files · 174 GB freed from 20T · 15:48–16:03')
-  await shot(page, 'title-desktop')
+  await shot(page, 'title-desktop', section)
   await section.getByRole('button', { name: 'Re-acquire' }).click()
   await expect.poll(() => reacquired).toMatchObject({ scope: 'item' })
 })
@@ -171,7 +174,7 @@ test('Settings · Library stores saves a floor and says so', async ({ page }) =>
   await expect(table.getByLabel('Device for 20T')).toHaveValue('usb')
   await expect(table.getByLabel('Free-space floor for 20T')).toHaveValue('500 GB')
   await expect(table.getByLabel('Concurrent imports for 20T')).toHaveValue('1')
-  await shot(page, 'stores-desktop')
+  await shot(page, 'stores-desktop', table)
   await table.getByLabel('Free-space floor for 20T').fill('750 GB')
   await table.getByLabel('Free-space floor for 20T').press('Enter')
   await expect(table.getByRole('status')).toContainText('20T: free-space floor saved.')
@@ -189,7 +192,7 @@ test('After watching previews, confirms and saves', async ({ page }) => {
   await expect(panel.getByRole('button', { name: 'Keep every episode' })).toHaveAttribute('aria-pressed', 'true')
   await panel.getByRole('button', { name: 'Keep only the latest watched episodes' }).click()
   await expect(panel).toContainText('Right now this removes 14 episodes, 38 GB (S01E01–E148, watched)')
-  await shot(page, 'after-watching-desktop')
+  await shot(page, 'after-watching-desktop', panel)
   await panel.getByRole('combobox').nth(1).selectOption('everyone')
   await expect(panel).toContainText('Counts ana and paul. Waiting on paul.')
   await panel.getByRole('combobox').nth(1).selectOption('anyone')

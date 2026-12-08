@@ -1,0 +1,520 @@
+package acquisition
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/sqlite"
+)
+
+// awBase is when every file of an awShow was added; watches are dated after
+// it unless a test says otherwise.
+var awBase = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// awNow is the fixed evaluation time.
+var awNow = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+const awFileSize = int64(1_000_000_000)
+
+// awShow builds a series in memory: episode SxxEyy has id xx*100+yy and,
+// unless shared, its own 1 GB file with the same id.
+type awShow struct{ item domain.MediaItem }
+
+func newAWShow() *awShow {
+	return &awShow{item: domain.MediaItem{ID: 1, Kind: domain.KindSeries, Title: "Show"}}
+}
+
+func awID(season, episode int) int64 { return int64(season*100 + episode) }
+
+// season adds n episodes to season number, each with its own file.
+func (s *awShow) season(number, n int) *awShow {
+	sn := domain.Season{Number: number}
+	for e := 1; e <= n; e++ {
+		id := awID(number, e)
+		sn.Episodes = append(sn.Episodes, domain.Episode{ID: id, SeasonNumber: number, EpisodeNumber: e, HasFile: true})
+		s.item.Files = append(s.item.Files, domain.MediaFile{ID: id, Size: awFileSize, EpisodeIDs: []int64{id}, AddedAt: awBase})
+	}
+	s.item.Seasons = append(s.item.Seasons, sn)
+	return s
+}
+
+// share replaces the files of the given episodes with one multi-episode file.
+func (s *awShow) share(fileID int64, eps ...int64) *awShow {
+	s.item.Files = slices.DeleteFunc(s.item.Files, func(f domain.MediaFile) bool {
+		return slices.Contains(eps, f.ID)
+	})
+	s.item.Files = append(s.item.Files, domain.MediaFile{ID: fileID, Size: awFileSize, EpisodeIDs: eps, AddedAt: awBase})
+	return s
+}
+
+func (s *awShow) fileAdded(fileID int64, at time.Time) *awShow {
+	for i := range s.item.Files {
+		if s.item.Files[i].ID == fileID {
+			s.item.Files[i].AddedAt = at
+		}
+	}
+	return s
+}
+
+func watch(user string, season, episode int, at time.Time) sqlite.PlurxWatch {
+	return sqlite.PlurxWatch{MediaItemID: 1, Username: user, Season: int64(season), Episode: int64(episode), WatchedAt: at}
+}
+
+// watchAll is user watching every episode in [from, to] of a season, a day
+// after the files arrived.
+func watchAll(user string, season, from, to int) []sqlite.PlurxWatch {
+	var out []sqlite.PlurxWatch
+	for e := from; e <= to; e++ {
+		out = append(out, watch(user, season, e, awBase.Add(24*time.Hour)))
+	}
+	return out
+}
+
+func emptyPlan() AfterWatchingPlan {
+	return AfterWatchingPlan{Targets: []AfterWatchingTarget{}, Watchers: []string{}, WaitingOn: []string{}, KnownUsers: []string{}}
+}
+
+func rule(mode string, keep int, watchers string, chosen ...string) sqlite.AfterWatchingRule {
+	return sqlite.AfterWatchingRule{ItemID: 1, Mode: mode, Keep: keep, Watchers: watchers, ChosenUsers: chosen}
+}
+
+func targetLabels(p AfterWatchingPlan) []string {
+	out := []string{}
+	for _, t := range p.Targets {
+		out = append(out, t.Label)
+	}
+	return out
+}
+
+func TestPlanAfterWatchingEpisodes(t *testing.T) {
+	cases := []struct {
+		name    string
+		show    *awShow
+		rule    sqlite.AfterWatchingRule
+		watches []sqlite.PlurxWatch
+		want    []string
+	}{
+		{
+			name: "keeps the last N watched in air order and offloads older watched ones",
+			show: newAWShow().season(1, 6),
+			rule: rule("episodes", 2, "anyone"),
+			// Watched out of order: air order decides, not watch order.
+			watches: []sqlite.PlurxWatch{
+				watch("alice", 1, 4, awBase.Add(time.Hour)),
+				watch("alice", 1, 1, awBase.Add(2*time.Hour)),
+				watch("alice", 1, 3, awBase.Add(3*time.Hour)),
+				watch("alice", 1, 2, awBase.Add(4*time.Hour)),
+			},
+			want: []string{"S01E01", "S01E02"},
+		},
+		{
+			name:    "an unwatched episode is never targeted, even an older one",
+			show:    newAWShow().season(1, 6),
+			rule:    rule("episodes", 1, "anyone"),
+			watches: watchAll("alice", 1, 3, 6),
+			want:    []string{"S01E03", "S01E04", "S01E05"},
+		},
+		{
+			name:    "season 0 is never counted or targeted",
+			show:    newAWShow().season(0, 3).season(1, 2),
+			rule:    rule("episodes", 0, "anyone"),
+			watches: append(watchAll("alice", 0, 1, 3), watchAll("alice", 1, 1, 1)...),
+			want:    []string{"S01E01"},
+		},
+		{
+			name:    "keep 0 takes every watched episode",
+			show:    newAWShow().season(1, 2).season(2, 2),
+			rule:    rule("episodes", 0, "anyone"),
+			watches: append(watchAll("alice", 1, 1, 2), watchAll("alice", 2, 1, 2)...),
+			want:    []string{"S01E01", "S01E02", "S02E01", "S02E02"},
+		},
+		{
+			name:    "a multi-episode file goes as one target when all its episodes qualify",
+			show:    newAWShow().season(1, 4).share(900, awID(1, 1), awID(1, 2)),
+			rule:    rule("episodes", 2, "anyone"),
+			watches: watchAll("alice", 1, 1, 4),
+			want:    []string{"S01E01–E02"},
+		},
+		{
+			name:    "a multi-episode file stays when one of its episodes is kept",
+			show:    newAWShow().season(1, 4).share(900, awID(1, 1), awID(1, 2)),
+			rule:    rule("episodes", 3, "anyone"),
+			watches: watchAll("alice", 1, 1, 4),
+			want:    []string{},
+		},
+		{
+			name: "a multi-episode file stays when one of its episodes is unwatched",
+			show: newAWShow().season(1, 4).share(900, awID(1, 2), awID(1, 3)),
+			rule: rule("episodes", 0, "anyone"),
+			watches: []sqlite.PlurxWatch{
+				watch("alice", 1, 1, awBase.Add(time.Hour)),
+				watch("alice", 1, 2, awBase.Add(time.Hour)),
+				watch("alice", 1, 4, awBase.Add(time.Hour)),
+			},
+			want: []string{"S01E01", "S01E04"},
+		},
+		{
+			name: "a watch older than the episode's file does not count; a rewatch does",
+			show: newAWShow().season(1, 3).fileAdded(awID(1, 1), awBase.Add(10*24*time.Hour)).
+				fileAdded(awID(1, 2), awBase.Add(10*24*time.Hour)),
+			rule: rule("episodes", 0, "anyone"),
+			watches: []sqlite.PlurxWatch{
+				watch("alice", 1, 1, awBase.Add(5*24*time.Hour)),  // before the re-acquired file
+				watch("alice", 1, 2, awBase.Add(5*24*time.Hour)),  // before the re-acquired file
+				watch("alice", 1, 2, awBase.Add(11*24*time.Hour)), // a rewatch after it: the later watch is the one kept
+				watch("alice", 1, 3, awBase.Add(5*24*time.Hour)),
+			},
+			// The second alice watch of E02 replaces the first (one per user),
+			// so E02 counts; E01 has only the stale one.
+			want: []string{"S01E02", "S01E03"},
+		},
+		{
+			name: "an offloaded episode is not targeted again",
+			show: func() *awShow {
+				s := newAWShow().season(1, 3)
+				s.item.Seasons[0].Episodes[0].OffloadedAt = 1
+				return s
+			}(),
+			rule:    rule("episodes", 0, "anyone"),
+			watches: watchAll("alice", 1, 1, 3),
+			want:    []string{"S01E02", "S01E03"},
+		},		{
+			// Keep the last 2 counts episodes still here: with E04 and E05
+			// offloaded already, E02 and E03 stay and only E01 goes.
+			name: "an already offloaded episode is not one of the N kept",
+			show: func() *awShow {
+				s := newAWShow().season(1, 5)
+				s.item.Seasons[0].Episodes[3].OffloadedAt = 1
+				s.item.Seasons[0].Episodes[4].OffloadedAt = 1
+				return s
+			}(),
+			rule:    rule("episodes", 2, "anyone"),
+			watches: watchAll("alice", 1, 1, 5),
+			want:    []string{"S01E01"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, awNow, emptyPlan())
+			if got := targetLabels(p); !slices.Equal(got, tc.want) {
+				t.Fatalf("targets = %q, want %q", got, tc.want)
+			}
+			for _, tg := range p.Targets {
+				if tg.Scope != "episode" || tg.EpisodeID == 0 || tg.Season != 0 {
+					t.Fatalf("episode mode targets episodes: %+v", tg)
+				}
+			}
+		})
+	}
+}
+
+func TestPlanAfterWatchingMultiEpisodeTargetCarriesBothEpisodes(t *testing.T) {
+	show := newAWShow().season(1, 4).share(900, awID(1, 1), awID(1, 2))
+	p := planAfterWatching(show.item, rule("episodes", 2, "anyone"), watchAll("alice", 1, 1, 4), awNow, emptyPlan())
+	if len(p.Targets) != 1 {
+		t.Fatalf("want one target: %+v", p.Targets)
+	}
+	tg := p.Targets[0]
+	if tg.EpisodeID != awID(1, 1) || !slices.Equal(tg.Episodes, []string{"S01E01", "S01E02"}) ||
+		!slices.Equal(tg.fileIDs, []int64{900}) || tg.Bytes != awFileSize {
+		t.Fatalf("the shared file is one target named by its first episode: %+v", tg)
+	}
+	if p.Episodes != 2 || p.Bytes != awFileSize || p.Range != "S01E01–E02" ||
+		p.Summary != "Right now this removes 2 episodes, 1 GB" {
+		t.Fatalf("plan totals count the shared file once: %+v", p)
+	}
+}
+
+func TestPlanAfterWatchingWaitDays(t *testing.T) {
+	show := newAWShow().season(1, 3)
+	r := rule("episodes", 0, "anyone")
+	r.WaitDays = 7
+	watches := []sqlite.PlurxWatch{
+		watch("alice", 1, 1, awNow.Add(-8*24*time.Hour)),
+		watch("alice", 1, 2, awNow.Add(-7*24*time.Hour)), // exactly ripe
+		watch("alice", 1, 3, awNow.Add(-3*24*time.Hour)),
+	}
+	p := planAfterWatching(show.item, r, watches, awNow, emptyPlan())
+	if got := targetLabels(p); !slices.Equal(got, []string{"S01E01", "S01E02"}) {
+		t.Fatalf("a watch younger than the wait is not targeted: %q", got)
+	}
+}
+
+func TestPlanAfterWatchingWatchers(t *testing.T) {
+	at := awBase.Add(24 * time.Hour)
+	shared := []sqlite.PlurxWatch{
+		watch("alice", 1, 1, at), watch("bob", 1, 1, at.Add(time.Hour)),
+		watch("alice", 1, 2, at),
+		watch("", 1, 3, at), watch("alice", 1, 3, at), watch("bob", 1, 3, at),
+	}
+	cases := []struct {
+		name          string
+		rule          sqlite.AfterWatchingRule
+		watches       []sqlite.PlurxWatch
+		want          []string
+		wantWatchers  []string
+		wantWaitingOn []string
+	}{
+		{
+			name: "anyone: one watch is enough", rule: rule("episodes", 0, "anyone"), watches: shared,
+			want: []string{"S01E01", "S01E02", "S01E03"}, wantWatchers: []string{}, wantWaitingOn: []string{},
+		},
+		{
+			name: "everyone: every named user seen on the show, anonymous ignored", rule: rule("episodes", 0, "everyone"), watches: shared,
+			want: []string{"S01E01", "S01E03"}, wantWatchers: []string{"alice", "bob"}, wantWaitingOn: []string{"bob"},
+		},
+		{
+			name: "everyone: the anonymous user counts when it is the only one", rule: rule("episodes", 0, "everyone"),
+			watches: []sqlite.PlurxWatch{watch("", 1, 1, at), watch("", 1, 2, at)},
+			want:    []string{"S01E01", "S01E02"}, wantWatchers: []string{""}, wantWaitingOn: []string{},
+		},
+		{
+			name: "chosen: only the chosen people count", rule: rule("episodes", 0, "chosen", "bob"), watches: shared,
+			want: []string{"S01E01", "S01E03"}, wantWatchers: []string{"bob"}, wantWaitingOn: []string{"bob"},
+		},
+		{
+			name: "chosen: a chosen person who never watched holds everything", rule: rule("episodes", 0, "chosen", "carol", "alice"), watches: shared,
+			want: []string{}, wantWatchers: []string{"alice", "carol"}, wantWaitingOn: []string{"carol"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := planAfterWatching(newAWShow().season(1, 4).item, tc.rule, tc.watches, awNow, emptyPlan())
+			if got := targetLabels(p); !slices.Equal(got, tc.want) {
+				t.Fatalf("targets = %q, want %q", got, tc.want)
+			}
+			if !slices.Equal(p.Watchers, tc.wantWatchers) {
+				t.Fatalf("watchers = %q, want %q", p.Watchers, tc.wantWatchers)
+			}
+			if !slices.Equal(p.WaitingOn, tc.wantWaitingOn) {
+				t.Fatalf("waitingOn = %q, want %q", p.WaitingOn, tc.wantWaitingOn)
+			}
+		})
+	}
+}
+
+func TestPlanAfterWatchingSeasons(t *testing.T) {
+	cases := []struct {
+		name        string
+		show        *awShow
+		rule        sqlite.AfterWatchingRule
+		watches     []sqlite.PlurxWatch
+		wantSeasons []int
+		wantRange   string
+		wantSummary string
+	}{
+		{
+			name: "keeps the last N finished seasons and the one in progress",
+			show: newAWShow().season(0, 2).season(1, 2).season(2, 2).season(3, 2).season(4, 2),
+			rule: rule("seasons", 1, "anyone"),
+			watches: slices.Concat(watchAll("alice", 0, 1, 2), watchAll("alice", 1, 1, 2), watchAll("alice", 2, 1, 2),
+				watchAll("alice", 3, 1, 2), watchAll("alice", 4, 1, 1)),
+			wantSeasons: []int{1, 2}, wantRange: "S1–S2", wantSummary: "Right now this removes 2 seasons, 4 GB",
+		},
+		{
+			name: "an unfinished season is neither counted nor targeted",
+			show: newAWShow().season(1, 2).season(2, 2).season(3, 2).season(4, 2),
+			rule: rule("seasons", 1, "anyone"),
+			watches: slices.Concat(watchAll("alice", 1, 1, 2), watchAll("alice", 2, 1, 1),
+				watchAll("alice", 3, 1, 2), watchAll("alice", 4, 1, 2)),
+			wantSeasons: []int{1, 3}, wantRange: "S1, S3", wantSummary: "Right now this removes 2 seasons, 4 GB",
+		},
+		{
+			name:        "nothing finished beyond the kept seasons",
+			show:        newAWShow().season(1, 2).season(2, 2),
+			rule:        rule("seasons", 2, "anyone"),
+			watches:     slices.Concat(watchAll("alice", 1, 1, 2), watchAll("alice", 2, 1, 2)),
+			wantSeasons: nil, wantRange: "", wantSummary: "Right now this removes nothing",
+		},
+		{
+			name:        "one season",
+			show:        newAWShow().season(1, 3).season(2, 1),
+			rule:        rule("seasons", 1, "anyone"),
+			watches:     slices.Concat(watchAll("alice", 1, 1, 3), watchAll("alice", 2, 1, 1)),
+			wantSeasons: []int{1}, wantRange: "S1", wantSummary: "Right now this removes 1 season, 3 GB",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, awNow, emptyPlan())
+			if !slices.Equal(p.Seasons, tc.wantSeasons) || p.Range != tc.wantRange || p.Summary != tc.wantSummary {
+				t.Fatalf("seasons=%v range=%q summary=%q; want %v %q %q", p.Seasons, p.Range, p.Summary, tc.wantSeasons, tc.wantRange, tc.wantSummary)
+			}
+			if len(p.Targets) != len(tc.wantSeasons) {
+				t.Fatalf("targets = %+v", p.Targets)
+			}
+			for i, tg := range p.Targets {
+				if tg.Scope != "season" || tg.Season != tc.wantSeasons[i] || tg.EpisodeID != 0 || tg.Label != seasonLabel(tg.Season) {
+					t.Fatalf("season mode targets whole seasons: %+v", tg)
+				}
+			}
+		})
+	}
+}
+
+func TestPlanAfterWatchingSeasonWaitsForItsLastWatch(t *testing.T) {
+	show := newAWShow().season(1, 2).season(2, 1)
+	r := rule("seasons", 0, "anyone")
+	r.WaitDays = 7
+	watches := []sqlite.PlurxWatch{
+		watch("alice", 1, 1, awNow.Add(-30*24*time.Hour)),
+		watch("alice", 1, 2, awNow.Add(-2*24*time.Hour)), // season 1 finished two days ago
+		watch("alice", 2, 1, awNow.Add(-10*24*time.Hour)),
+	}
+	p := planAfterWatching(show.item, r, watches, awNow, emptyPlan())
+	if !slices.Equal(p.Seasons, []int{2}) {
+		t.Fatalf("a season finished within the wait stays: %v", p.Seasons)
+	}
+}
+
+func TestAfterWatchingRangeAndSummaryStrings(t *testing.T) {
+	for _, tc := range []struct {
+		labels []string
+		want   string
+	}{
+		{nil, ""},
+		{[]string{"S01E01"}, "S01E01"},
+		{[]string{"S01E01", "S01E148"}, "S01E01–E148"},
+		{[]string{"S01E01", "S01E02", "S02E05"}, "S01E01–S02E05"},
+	} {
+		if got := episodeRange(tc.labels); got != tc.want {
+			t.Errorf("episodeRange(%q) = %q, want %q", tc.labels, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		seasons []int
+		want    string
+	}{
+		{nil, ""},
+		{[]int{2}, "S2"},
+		{[]int{1, 2, 3}, "S1–S3"},
+		{[]int{1, 3, 4}, "S1, S3, S4"},
+	} {
+		if got := seasonRange(tc.seasons); got != tc.want {
+			t.Errorf("seasonRange(%v) = %q, want %q", tc.seasons, got, tc.want)
+		}
+	}
+	one := AfterWatchingPlan{Targets: []AfterWatchingTarget{{}}, Episodes: 1, Bytes: 38_000_000_000}
+	if got := afterWatchingSummary(one, "episodes"); got != "Right now this removes 1 episode, 38 GB" {
+		t.Errorf("summary = %q", got)
+	}
+	many := AfterWatchingPlan{Targets: []AfterWatchingTarget{{}}, Episodes: 14, Bytes: 1_500_000_000}
+	if got := afterWatchingSummary(many, "episodes"); got != "Right now this removes 14 episodes, 1.5 GB" {
+		t.Errorf("summary = %q", got)
+	}
+}
+
+func TestValidateAfterWatchingRule(t *testing.T) {
+	valid := func() sqlite.AfterWatchingRule { return rule("episodes", 3, "anyone") }
+	cases := []struct {
+		name   string
+		mutate func(*sqlite.AfterWatchingRule)
+		want   string // "" = accepted
+	}{
+		{"valid", func(*sqlite.AfterWatchingRule) {}, ""},
+		{"seasons", func(r *sqlite.AfterWatchingRule) { r.Mode = "seasons" }, ""},
+		{"bad mode", func(r *sqlite.AfterWatchingRule) { r.Mode = "movies" }, "mode"},
+		{"empty mode", func(r *sqlite.AfterWatchingRule) { r.Mode = "" }, "mode"},
+		{"bad watchers", func(r *sqlite.AfterWatchingRule) { r.Watchers = "nobody" }, "watchers"},
+		{"chosen without people", func(r *sqlite.AfterWatchingRule) { r.Watchers = "chosen"; r.ChosenUsers = nil }, "choose at least one"},
+		{"chosen with people", func(r *sqlite.AfterWatchingRule) { r.Watchers = "chosen"; r.ChosenUsers = []string{"bob"} }, ""},
+		{"negative keep", func(r *sqlite.AfterWatchingRule) { r.Keep = -1 }, "keep"},
+		{"keep too large", func(r *sqlite.AfterWatchingRule) { r.Keep = 10001 }, "keep"},
+		{"keep at the limit", func(r *sqlite.AfterWatchingRule) { r.Keep = 10000 }, ""},
+		{"negative wait", func(r *sqlite.AfterWatchingRule) { r.WaitDays = -1 }, "wait"},
+		{"wait too long", func(r *sqlite.AfterWatchingRule) { r.WaitDays = 3651 }, "wait"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := valid()
+			tc.mutate(&r)
+			err := ValidateAfterWatchingRule(&r)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("rejected: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalidAfterWatching) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want ErrInvalidAfterWatching mentioning %q", err, tc.want)
+			}
+		})
+	}
+	// anyone/everyone drop a stale chosen list.
+	r := valid()
+	r.Watchers, r.ChosenUsers = "everyone", []string{"bob"}
+	if err := ValidateAfterWatchingRule(&r); err != nil || r.ChosenUsers == nil || len(r.ChosenUsers) != 0 {
+		t.Fatalf("everyone clears chosen users: %v %v", err, r.ChosenUsers)
+	}
+}
+
+func TestAfterWatchingRequestIDFollowsTheFiles(t *testing.T) {
+	a := AfterWatchingTarget{Scope: "episode", EpisodeID: 101, fileIDs: []int64{7, 9}}
+	same := AfterWatchingTarget{Scope: "episode", EpisodeID: 101, fileIDs: []int64{7, 9}, Label: "different label"}
+	reacquired := AfterWatchingTarget{Scope: "episode", EpisodeID: 101, fileIDs: []int64{7, 12}}
+	season := AfterWatchingTarget{Scope: "season", Season: 2, fileIDs: []int64{7, 9}}
+
+	id := afterWatchingRequestID(5, a)
+	if !strings.HasPrefix(id, "after-watching:5:e101:") {
+		t.Fatalf("id = %q", id)
+	}
+	if afterWatchingRequestID(5, same) != id {
+		t.Fatal("the same files must give the same request id")
+	}
+	if afterWatchingRequestID(5, reacquired) == id {
+		t.Fatal("new files must give a new request id")
+	}
+	if got := afterWatchingRequestID(5, season); !strings.HasPrefix(got, "after-watching:5:s2:") {
+		t.Fatalf("season id = %q", got)
+	}
+	if afterWatchingRequestID(6, a) == id {
+		t.Fatal("another title must give another request id")
+	}
+}
+
+func TestPlanAfterWatchingRejectsAMovie(t *testing.T) {
+	svc, db, seriesID := setup(t, nil, &fakeClient{})
+	ctx := context.Background()
+	movieID, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindMovie, Title: "Dune", SortTitle: "dune", Year: 2021,
+		IDs: domain.ExternalIDs{TMDB: 438631}, Path: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rule("episodes", 1, "anyone")
+	r.ItemID = movieID
+	if _, err := svc.PlanAfterWatching(ctx, r, awNow); !errors.Is(err, ErrInvalidAfterWatching) {
+		t.Fatalf("a movie must be refused, got %v", err)
+	}
+	// The show plans, and an invalid rule is refused before the lookup.
+	r.ItemID = seriesID
+	p, err := svc.PlanAfterWatching(ctx, r, awNow)
+	if err != nil || p.Summary != "Right now this removes nothing" || p.KnownUsers == nil {
+		t.Fatalf("plan = %+v, err = %v", p, err)
+	}
+	r.Mode = "bogus"
+	if _, err := svc.PlanAfterWatching(ctx, r, awNow); !errors.Is(err, ErrInvalidAfterWatching) {
+		t.Fatalf("invalid mode: %v", err)
+	}
+}
+
+// A season offloaded whole is not one of the N finished seasons kept: with
+// keep 1 and S3 gone already, S2 stays and only S1 goes.
+func TestPlanAfterWatchingSeasonsKeepWhatIsStillHere(t *testing.T) {
+	show := newAWShow().season(1, 2).season(2, 2).season(3, 2)
+	for i := range show.item.Seasons[2].Episodes {
+		show.item.Seasons[2].Episodes[i].OffloadedAt = 1
+	}
+	var watches []sqlite.PlurxWatch
+	for n := 1; n <= 3; n++ {
+		watches = append(watches, watchAll("alice", n, 1, 2)...)
+	}
+	p := planAfterWatching(show.item, rule("seasons", 1, "anyone"), watches, awNow, emptyPlan())
+	if !slices.Equal(p.Seasons, []int{1}) {
+		t.Fatalf("seasons = %v, want [1]", p.Seasons)
+	}
+}

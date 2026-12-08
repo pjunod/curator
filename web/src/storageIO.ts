@@ -244,9 +244,9 @@ export function progressLabel(op: Pick<StorageOperation, 'done' | 'total' | 'uni
   if (!op.total) return ''
   const done = op.done ?? 0
   if (op.unit === 'files') return `${done} of ${op.total}`
-  const total = sizeText(op.total)
+  const total = fmtBytes(op.total)
   const unit = total.split(' ')[1]
-  const doneText = done <= 0 ? '0' : sizeText(done)
+  const doneText = done <= 0 ? '0' : fmtBytes(done)
   return doneText.endsWith(` ${unit}`) ? `${doneText.split(' ')[0]} of ${total}` : `${doneText} of ${total}`
 }
 

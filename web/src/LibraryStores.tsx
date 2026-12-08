@@ -2,7 +2,7 @@
 // floor and concurrent imports. Blank floor or concurrency is automatic; the
 // placeholder shows the value in force. Each change saves on its own and
 // says so.
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ActionDialog, ActionNotice, focusActionTrigger } from './ActionDialog'
 import { deviceKindLabel, getStoreMap, parseSize, updateStoreSettings, type StoreInfo, type StoreSettingsPatch, sizeText } from './storageIO'
@@ -22,13 +22,20 @@ export function patchFrom(s: StoreInfo): StoreSettingsPatch {
 function StoreRow({ s, onSave, busy, onDevice }: { s: StoreInfo; busy: boolean; onSave: (p: Partial<StoreSettingsPatch>, what: string) => void; onDevice: (e: React.MouseEvent<HTMLElement>) => void }) {
   const [floor, setFloor] = useState(s.floorAuto ? '' : sizeText(s.floorBytes))
   const [imports, setImports] = useState(s.concurrencyAuto ? '' : String(s.importConcurrency))
+  // Enter commits and the blur that follows must not commit the same text
+  // again before the store map has caught up.
+  const committed = useRef({ floor, imports })
   const commitFloor = () => {
+    if (floor === committed.current.floor) return
+    committed.current.floor = floor
     const parsed = parseSize(floor)
     if (parsed === 'invalid') return onSave({}, 'invalid floor')
     if ((parsed === null) === s.floorAuto && (parsed === null || parsed === s.floorBytes)) return
     onSave({ freeFloorBytes: parsed }, 'free-space floor')
   }
   const commitImports = () => {
+    if (imports === committed.current.imports) return
+    committed.current.imports = imports
     const t = imports.trim()
     const n = t === '' ? null : Number(t)
     if (n !== null && (!Number.isInteger(n) || n < 1 || n > 64)) return onSave({}, 'invalid imports')
@@ -37,16 +44,16 @@ function StoreRow({ s, onSave, busy, onDevice }: { s: StoreInfo; busy: boolean; 
   }
   return <div className="storage-row library-stores-row">
     <span className="storage-ellipsis">
-      <button className="storage-link" onClickCapture={focusActionTrigger} onClick={onDevice} title={`${s.path} · device ${s.deviceId}`}>{s.name}</button>
+      <button className="storage-link plain" onClickCapture={focusActionTrigger} onClick={onDevice} title={`${s.path} · device ${s.deviceId}`}>{s.name}</button>
     </span>
     <select aria-label={`Device for ${s.name}`} className="after-watching-unit" value={s.deviceKind} disabled={busy}
       onChange={e => onSave({ deviceKind: e.target.value }, 'device')}>
       {KINDS.map(k => <option key={k} value={k}>{deviceKindLabel(k)}</option>)}
     </select>
     <input type="text" aria-label={`Free-space floor for ${s.name}`} value={floor} placeholder={`Auto · ${sizeText(s.floorBytes)}`} style={{ width: 84 }}
-      disabled={busy} onChange={e => setFloor(e.target.value)} onBlur={commitFloor} onKeyDown={e => { if (e.key === 'Enter') commitFloor() }} />
+      onChange={e => setFloor(e.target.value)} onBlur={commitFloor} onKeyDown={e => { if (e.key === 'Enter') commitFloor() }} />
     <input type="text" inputMode="numeric" aria-label={`Concurrent imports for ${s.name}`} value={imports} placeholder={`Auto · ${s.importConcurrency}`} style={{ width: 44 }}
-      disabled={busy} onChange={e => setImports(e.target.value)} onBlur={commitImports} onKeyDown={e => { if (e.key === 'Enter') commitImports() }} />
+      onChange={e => setImports(e.target.value)} onBlur={commitImports} onKeyDown={e => { if (e.key === 'Enter') commitImports() }} />
   </div>
 }
 
