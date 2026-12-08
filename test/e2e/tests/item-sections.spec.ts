@@ -44,6 +44,10 @@ for (const width of [390, 1280]) {
     await seasonSummary.focus()
     await seasonSummary.press('Enter')
     await expect(seasons.getByLabel('Monitor Season 1')).toBeVisible()
+    // Every season starts collapsed, Season 1 included.
+    await expect(seasons.getByRole('button', { name: /Season 1\b/ })).toHaveAttribute('aria-expanded', 'false')
+    await expect(seasons.getByLabel('Monitor episode 1x1')).toBeHidden()
+    await seasons.getByRole('button', { name: /Season 1\b/ }).click()
     await expect(seasons.getByLabel('Monitor episode 1x1')).toBeVisible()
     await expect(seasons.getByRole('button', { name: /Season 2/ })).toHaveAttribute('aria-expanded', 'false')
     await seasonSummary.press('Space')
