@@ -775,7 +775,7 @@ func (q *Queries) GetMediaItemByKindTvdb(ctx context.Context, arg GetMediaItemBy
 }
 
 const getRootFolder = `-- name: GetRootFolder :one
-SELECT id, path, added_at, kind FROM root_folders WHERE id = ?
+SELECT id, path, added_at, kind, device_id, device_kind, free_floor_bytes, import_concurrency FROM root_folders WHERE id = ?
 `
 
 func (q *Queries) GetRootFolder(ctx context.Context, id int64) (RootFolder, error) {
@@ -786,6 +786,10 @@ func (q *Queries) GetRootFolder(ctx context.Context, id int64) (RootFolder, erro
 		&i.Path,
 		&i.AddedAt,
 		&i.Kind,
+		&i.DeviceID,
+		&i.DeviceKind,
+		&i.FreeFloorBytes,
+		&i.ImportConcurrency,
 	)
 	return i, err
 }
@@ -1759,7 +1763,7 @@ func (q *Queries) ListPlurxWatched(ctx context.Context, arg ListPlurxWatchedPara
 }
 
 const listRootFolders = `-- name: ListRootFolders :many
-SELECT id, path, added_at, kind FROM root_folders ORDER BY path
+SELECT id, path, added_at, kind, device_id, device_kind, free_floor_bytes, import_concurrency FROM root_folders ORDER BY path
 `
 
 func (q *Queries) ListRootFolders(ctx context.Context) ([]RootFolder, error) {
@@ -1776,6 +1780,10 @@ func (q *Queries) ListRootFolders(ctx context.Context) ([]RootFolder, error) {
 			&i.Path,
 			&i.AddedAt,
 			&i.Kind,
+			&i.DeviceID,
+			&i.DeviceKind,
+			&i.FreeFloorBytes,
+			&i.ImportConcurrency,
 		); err != nil {
 			return nil, err
 		}

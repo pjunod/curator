@@ -67,6 +67,9 @@ type OffloadRequest struct {
 	// Execution only.
 	RequestID       string `json:"requestId,omitempty"`
 	PlanFingerprint string `json:"fingerprint,omitempty"`
+	// AfterWatchingRunID links an offload the after-watching rule started to
+	// its run (ADR 0032); a person's Offload leaves it 0.
+	AfterWatchingRunID int64 `json:"-"`
 }
 
 // OffloadFilePlan is one file the Offload deletes.
@@ -695,7 +698,7 @@ func (s *Service) reviewedOffload(ctx context.Context, req OffloadRequest) (sqli
 	}
 	return sqlite.OffloadRecord{
 		Op: sqlite.OffloadOperation{ID: newOffloadID(), RequestID: req.RequestID, Fingerprint: req.PlanFingerprint, State: "queued", ItemID: req.ItemID,
-			Scope: p.Scope, Plan: raw, FilesTotal: len(plan.files), BytesTotal: p.Bytes},
+			Scope: p.Scope, Plan: raw, FilesTotal: len(plan.files), BytesTotal: p.Bytes, AfterWatchingRunID: req.AfterWatchingRunID},
 		Files: plan.files, Movie: plan.movie, Whole: plan.whole, Seasons: plan.seasons, Episodes: plan.episodes,
 	}, plan, nil
 }

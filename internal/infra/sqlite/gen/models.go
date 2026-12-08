@@ -73,6 +73,31 @@ type ActivitySelection struct {
 	CreatedAt int64
 }
 
+type AfterWatchingRule struct {
+	MediaItemID    int64
+	Mode           string
+	Keep           int64
+	Watchers       string
+	ChosenUsers    string
+	WaitDays       int64
+	AcknowledgedAt int64
+	CreatedAt      int64
+	UpdatedAt      int64
+}
+
+type AfterWatchingRun struct {
+	ID          int64
+	MediaItemID int64
+	State       string
+	Mode        string
+	WaitDays    int64
+	Targets     int64
+	Detail      string
+	StartedAt   int64
+	UpdatedAt   int64
+	DismissedAt int64
+}
+
 type AppMetum struct {
 	Key       string
 	Value     string
@@ -777,21 +802,22 @@ type NotifierDelivery struct {
 }
 
 type OffloadOperation struct {
-	OperationID string
-	RequestID   string
-	Fingerprint string
-	State       string
-	MediaItemID int64
-	Scope       string
-	Plan        string
-	Result      string
-	FilesTotal  int64
-	BytesTotal  int64
-	BytesFreed  int64
-	LastError   string
-	CreatedAt   int64
-	UpdatedAt   int64
-	DismissedAt int64
+	OperationID        string
+	RequestID          string
+	Fingerprint        string
+	State              string
+	MediaItemID        int64
+	Scope              string
+	Plan               string
+	Result             string
+	FilesTotal         int64
+	BytesTotal         int64
+	BytesFreed         int64
+	LastError          string
+	CreatedAt          int64
+	UpdatedAt          int64
+	DismissedAt        int64
+	AfterWatchingRunID int64
 }
 
 type OffloadOperationFile struct {
@@ -1034,10 +1060,14 @@ type ReplacementStorageIdentityPin struct {
 }
 
 type RootFolder struct {
-	ID      int64
-	Path    string
-	AddedAt int64
-	Kind    string
+	ID                int64
+	Path              string
+	AddedAt           int64
+	Kind              string
+	DeviceID          string
+	DeviceKind        string
+	FreeFloorBytes    sql.NullInt64
+	ImportConcurrency sql.NullInt64
 }
 
 type RunnerClientInstance struct {
