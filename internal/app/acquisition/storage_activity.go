@@ -52,6 +52,9 @@ type StorageOperation struct {
 	FinishedAt int64  `json:"finishedAt,omitempty"`
 	CanDismiss bool   `json:"canDismiss"`
 	CanCancel  bool   `json:"canCancel"`
+	// Reacquire is the scope a completed offload freed, for the title
+	// page's Re-acquire link.
+	Reacquire *OffloadRequest `json:"reacquire,omitempty"`
 }
 
 // StorageStoreRow is one store's capacity line.
@@ -260,6 +263,11 @@ func (s *Service) offloadRow(ctx context.Context, op sqlite.OffloadOperation, st
 		row.FinishedAt = op.UpdatedAt
 		row.Summary = fmt.Sprintf("%s · %s freed", plural(max(result.Files, op.FilesTotal), "file"), storageBytes(op.BytesFreed))
 		row.CanDismiss = true
+		again := OffloadRequest{Scope: stored.Request.Scope, Season: stored.Request.Season, EpisodeID: stored.Request.EpisodeID}
+		if again.Scope == "" {
+			again.Scope = op.Scope
+		}
+		row.Reacquire = &again
 	case sqlite.OffloadOpen(op.State):
 		row.CanCancel = true
 		if st, err := s.GetOffload(ctx, op.ID); err == nil && op.FilesTotal > 0 {

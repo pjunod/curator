@@ -989,6 +989,32 @@ browser (and per phone), defaults to Everything, and an offloaded card carries
 an *offloaded* pill. Cinema's own search always includes offloaded titles. Settings → Connections shows each Cinema notifier’s advertised `offload`
 support beside its Test button, including when it was read. This is advisory.
 
+### After watching: keep only the latest watched episodes
+
+A show's page has an **After watching** panel. **Keep every episode** is the
+default. **Keep only the latest watched episodes** keeps the last *N* watched
+**episodes** (or **seasons**) and offloads older watched ones on its own,
+every hour, as ordinary offloads you can follow in Activity · Storage and
+undo with Re-acquire.
+
+- *Episodes*: watched episodes older than the last N, in air order. A file
+  holding several episodes goes only once all of them qualify.
+- *Seasons*: a season counts once every regular episode in it is watched.
+  The last N finished seasons and the season you are in stay.
+- **Counts as watched when**: *Anyone watches it*, *Everyone in the
+  household has watched it* (every Cinema account seen watching this show;
+  the panel names them and who it is still waiting on) or *Chosen people…*.
+- **Wait before removing**: days after the watch that counts.
+- Never removed: an unwatched episode, season 0 (specials), or an episode
+  whose file arrived after the watch (a re-acquired episode has to be
+  watched again).
+
+The sentence beside **Preview episodes** says what the rule removes right
+now; the preview lists it. Turning the rule on asks you to confirm that
+offloading deletes the files. A run waits while its disk is importing or
+playing, and stops for review if a Cinema would drop the show's watch
+history.
+
 ## The Files table, and getting rid of a bad file
 
 Expand **Files** to see 25 files per page. **Files per page** offers 25, 50,
@@ -1436,6 +1462,25 @@ to retry a job, delete its owned files, or read its log.
 and their events after 30 days by default. Set it to `0` to retain them.
 Pending work, unresolved deletion and durable cleanup obligations survive
 the history sweep.
+
+### Storage and Disks in Activity
+
+**Storage** lists everything changing what is on the library stores:
+offloads, watch cleanups, imports writing to a store or waiting on one,
+re-match moves and source cleanups, each with its progress, store and title.
+A card above shows each store's free space and state (*Saturated*,
+*Strained*, *Below 500 GB floor*, *Idle*). Filter by title or store; finished
+rows can be **Dismiss**ed, a queued move **Cancel**led. A title's page shows
+its own rows under **Storage activity**, with **Re-acquire** on an offload.
+
+**Disks** shows each device: its stores, NFS latency state, free space and
+who is using it right now, Curator and each connected Cinema. A Cinema that
+has not answered for a minute shows as *unknown* and holds nothing back. The
+view is advisory: the only thing it changes is that offloads and watch
+cleanups wait while their disk is importing or playing.
+
+An import that waits says why on its row: its store is below its free-space
+floor, or its disk is saturated or at its import limit.
 
 ## Activity, calendar, wanted
 

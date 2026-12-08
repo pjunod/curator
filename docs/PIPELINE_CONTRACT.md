@@ -993,3 +993,43 @@ transfer is durably failed, payload removed, salvage absent and all stage and
 publication custody settled. The open audit row remains, and no successful
 latency is invented. Closed successful samples and legacy delivery audit
 receipts are unchanged.
+
+## 8. Shared disk I/O view (advisory)
+
+[ADR 0032](adr/0032-storage-io-and-after-watching.md). Curator owns the device
+map and serves `GET /api/v1/system/io` (owner or API key). Field names are
+snake_case; this is the shape a peer serves too:
+
+```json
+{
+  "app": "curator",
+  "generated_at": "2026-12-08T16:21:00Z",
+  "devices": [{
+    "device_id": "qnap-20t", "label": "20T", "kind": "usb",
+    "state": "saturated", "latency_ms": 310, "read_bps": 0, "write_bps": 6291456,
+    "free_bytes": 230854492160, "total_bytes": 19791209299968,
+    "stores": [{ "name": "20T", "path": "/20t", "state": "saturated", "root_id": 1 }]
+  }],
+  "claims": [{
+    "app": "curator", "device_id": "qnap-20t", "class": "import", "kind": "import",
+    "title": "Quem Ama Cuida S01E162", "bytes_est": 8268055552,
+    "started": "2026-12-08T16:20:41Z", "ttl": 60
+  }]
+}
+```
+
+- `state`: `ok | strained | saturated | unknown`. NFS latency per operation,
+  strained above 50 ms (back below 30), saturated above 250 ms (back below
+  150), three samples to change, `ok` after 60 s idle.
+- `class`: `playback > import > offload > scan`. A claim lives while its work
+  runs; a reader drops one older than `ttl` seconds.
+- A peer claim is placed on a Curator device by `device_id`, else by the
+  peer device's store paths.
+- `?include=peers` adds `peers: [{name, state: ok|unknown, fetched_at, error,
+  devices, claims}]`, each claim with the `curator_device_id` it was placed on.
+  Curator reads each enabled Cinema notifier's `/api/v1/system/io` every 30 s;
+  older than 60 s is `unknown`.
+- **Advisory only.** The one behaviour: Curator's offloads and after-watching
+  runs wait while an `import` or `playback` claim is live on the same device.
+  Missing peer data never blocks anything; nothing on the playback or
+  download path reads this.

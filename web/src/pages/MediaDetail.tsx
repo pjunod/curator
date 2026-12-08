@@ -53,6 +53,8 @@ import { ActionDialog, ActionNotice, focusActionTrigger } from '../ActionDialog'
 import { ImportFileDialog } from '../ImportFileDialog'
 import { RematchDialog } from '../RematchDialog'
 import { OffloadDialog, OffloadOperations } from '../OffloadDialog'
+import { TitleStorageActivity } from '../StorageActivity'
+import { AfterWatchingPanel } from '../AfterWatching'
 import { ItemStatusPanel } from '../ItemStatusPanel'
 import { seasonOffload } from '../libraryPresence'
 import { statusPollMs } from '../itemStatus'
@@ -1790,6 +1792,8 @@ export function MediaDetailPage() {
         />
       )}
 
+      <TitleStorageActivity itemId={m.id} reacquiring={reacq.isPending}
+        onReacquire={(request, label) => reacq.mutate({ request, label })} />
       {m.kind === 'series' && (
         <section className="panel item-seasons">
           <details key={m.id}>
@@ -1939,6 +1943,7 @@ export function MediaDetailPage() {
           </details>
         </section>
       )}
+      {m.kind === 'series' && <AfterWatchingPanel key={`after-watching-${m.id}`} itemId={m.id} title={m.title} />}
 
       <FilesPanel key={`files-${m.id}`} item={m} onChanged={() => {
         void qc.invalidateQueries({ queryKey: ['library-item', id] })
