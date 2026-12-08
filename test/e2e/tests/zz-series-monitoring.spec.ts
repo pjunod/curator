@@ -23,6 +23,8 @@ test('series monitoring modes persist and keep manual selections on ordinary edi
   await expect(page.getByRole('checkbox', { name: 'Monitor Season 1', exact: true })).not.toBeChecked()
   await page.reload()
   await page.locator('.item-seasons > details > summary').click()
+  // Every season starts collapsed; open the one this test uses.
+  await page.getByRole('button', { name: /Season 1\b/ }).click()
   await expect(page.getByText('Manual selection', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await picker.selectOption('all')
@@ -39,6 +41,8 @@ test('series monitoring modes persist and keep manual selections on ordinary edi
   await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
   await page.reload()
   await page.locator('.item-seasons > details > summary').click()
+  // Every season starts collapsed; open the one this test uses.
+  await page.getByRole('button', { name: /Season 1\b/ }).click()
   await expect(episode).not.toBeChecked()
   // Leave the shared fixture as it was for later specs.
   await episode.click()

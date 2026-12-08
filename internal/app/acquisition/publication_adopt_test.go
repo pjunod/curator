@@ -92,8 +92,13 @@ func TestAdoptionAttributesUnclaimedDirectoryToItsRowOnce(t *testing.T) {
 	}
 	pub := ports.RunnerPublication{Path: dir, Generation: "236d505c", Kind: "salvage"}
 	f.observe(dl, ports.RunnerFact{Kind: ports.FactPublicationReady, Transfer: dl.Transfer, Publication: &pub, Source: "deliveries 549"})
-	if n := f.count(`SELECT COUNT(*) FROM publications WHERE path=?`, dir); n != 1 {
+	// Counted in every spelling: one directory has one publication, so the
+	// replay must not add a second row under another spelling.
+	if n := f.count(`SELECT COUNT(*) FROM publications`); n != 1 {
 		t.Fatalf("publications for the directory = %d, want 1", n)
+	}
+	if again, ok, err := f.db.PublicationByPath(f.ctx, dir); err != nil || !ok || again.ID != p.ID {
+		t.Fatalf("publication for the directory = %d (%v %v), want %d", again.ID, ok, err, p.ID)
 	}
 }
 

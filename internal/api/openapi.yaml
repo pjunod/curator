@@ -4551,6 +4551,19 @@ paths:
                 items:
                   $ref: "#/components/schemas/WantedItem"
 
+  /acquisition/searches:
+    get:
+      operationId: listOpenSearches
+      summary: Season searches that are queued or running
+      description: >
+        Activity's Searches view. Searching now first, then ones waiting,
+        then the queue in run order. At most 500.
+      responses:
+        "200":
+          description: Open season searches.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenSearchList" }
   /wanted/searches:
     get:
       operationId: listWantedSearches
@@ -6881,6 +6894,7 @@ components:
         title: { type: string }
         detail: { type: string }
         at: { type: integer, format: int64, description: Unix ms the client formats beside the title. }
+        nextAt: { type: integer, format: int64, description: Unix ms an open search next tries; the client shows "next try". }
 
     StatusStage:
       type: object
@@ -6890,6 +6904,7 @@ components:
         state: { type: string, enum: [done, active, waiting, failed, todo] }
         at: { type: integer, format: int64, description: Unix ms; absent when there is no time to show. }
         detail: { type: string }
+        nextAt: { type: integer, format: int64, description: Unix ms a waiting stage next tries; the client shows "next try". }
         actions:
           type: array
           description: Actions that apply to this stage.
@@ -6953,6 +6968,42 @@ components:
         active: { type: boolean }
         summary: { type: string }
         download: { $ref: "#/components/schemas/StatusDownload" }
+        search: { $ref: "#/components/schemas/OpenSearch" }
+
+    OpenSearch:
+      type: object
+      description: >
+        A season search (comparison) that is queued or running. Read-only
+        projection of the job and its stored deferral reason (ADR 0024).
+      required: [jobId, mediaItemId, title, copyId, season, askedBy, state, reason, detail, answered, indexers, releases]
+      properties:
+        jobId: { type: integer, format: int64 }
+        mediaItemId: { type: integer, format: int64 }
+        title: { type: string }
+        copyId: { type: integer, format: int64 }
+        season: { type: integer }
+        askedBy: { type: string, enum: [you, automatic, backlog, retry] }
+        state: { type: string, enum: [comparing, waiting, queued] }
+        position: { type: integer, description: Place in line of a queued search, from 1. }
+        reason:
+          type: string
+          description: Stable code for why it is waiting; empty while comparing.
+          enum: ["", provider_backoff, allowance_spent, behind_comparison, capacity, active_downloads, indexer_retry, library_changed, restarting, regrab, promoted, next_epoch, other]
+        detail: { type: string, description: The reason in the panel's words. }
+        indexer: { type: string, description: The indexer being waited for, if any. }
+        answered: { type: integer, description: Indexers that have answered the season query. }
+        indexers: { type: integer }
+        releases: { type: integer, description: Releases seen so far. }
+        nextAt: { type: integer, format: int64, description: Unix ms it next tries; absent when not waiting on time. }
+        since: { type: integer, format: int64, description: Unix ms the search started. }
+
+    OpenSearchList:
+      type: object
+      required: [searches]
+      properties:
+        searches:
+          type: array
+          items: { $ref: "#/components/schemas/OpenSearch" }
 
     StatusEpisode:
       type: object
@@ -7005,6 +7056,11 @@ components:
             target that disappeared, changed reason, reached its re-grab cap,
             or was left by cancellation.
           enum: [unmonitored, downloading, no_longer_wanted, reason_changed, regrab_capped, cancelled, queued, compared_recently]
+        search:
+          $ref: "#/components/schemas/OpenSearch"
+        alreadyOpen:
+          type: boolean
+          description: The season search was already open before this press; the press joined it.
         seen:
           type: integer
           description: Distinct releases the indexers returned for this target.

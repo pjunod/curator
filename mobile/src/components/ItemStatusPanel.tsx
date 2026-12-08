@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import type { MonarrClient } from '../api'
 import { describeAutoSearch } from '../autosearch'
-import { ACTION_LABELS, REMATCH_STATE, noticeBelongsTo, STAGE_NAMES, STATE_ICON, downloadLine, fmtWhen, rematchCounts, stageActions, statusPollMs } from '../itemStatus'
+import { ACTION_LABELS, REMATCH_STATE, noticeBelongsTo, STAGE_NAMES, STATE_ICON, downloadLine, fmtWhen, rematchCounts, stageActions, statusPollMs, withNextTry } from '../itemStatus'
 import { useTheme, type Theme } from '../theme'
 import type { ItemStatus, ReleaseSearchScope, StatusAction, StatusCinema, StatusEpisode, StatusOffload, StatusRematch, StatusStage, StatusState } from '../types'
 import { Button, Panel, SectionTitle } from './UI'
@@ -93,7 +93,7 @@ export function ItemStatusPanel({ client, id, kind, onInteractiveSearch, onOpenA
               {s.headline.title}
               {s.headline.at ? <Text style={{ color: theme.muted }}> · {fmtWhen(s.headline.at)}</Text> : null}
             </Text>
-            {s.headline.detail ? <Text style={[styles.small, { color: theme.muted }]}>{s.headline.detail}</Text> : null}
+            {s.headline.detail || s.headline.nextAt ? <Text style={[styles.small, { color: theme.muted }]}>{withNextTry(s.headline.detail, s.headline.nextAt)}</Text> : null}
             {kind === 'series' ? (
               <Seasons client={client} id={id} s={s} onInteractiveSearch={onInteractiveSearch} onOpenActivity={onOpenActivity} />
             ) : (
@@ -221,7 +221,7 @@ function Track({ stages }: { stages: StatusStage[] }) {
             </Text>
             <Text style={[styles.small, { color: theme.muted }]}>{st.at ? fmtWhen(st.at) : st.state === 'active' ? 'now' : ''}</Text>
           </View>
-          {st.detail ? <Text style={[styles.small, { color: theme.muted }]}>{st.detail}</Text> : null}
+          {st.detail || st.nextAt ? <Text style={[styles.small, { color: theme.muted }]}>{withNextTry(st.detail, st.nextAt)}</Text> : null}
         </View>
       ))}
     </View>
@@ -245,7 +245,7 @@ function Stepper({ stages }: { stages: StatusStage[] }) {
         const marker = { borderColor: outline }
         const when = st.at ? fmtWhen(st.at) : st.state === 'active' ? 'now' : ''
         return (
-          <View key={st.key} style={styles.step} accessible accessibilityLabel={`${STAGE_NAMES[st.key]}, ${STATUS_VOCABULARY[kind].label}${when ? `, ${when}` : ''}${st.detail ? `. ${st.detail}` : ''}`}>
+          <View key={st.key} style={styles.step} accessible accessibilityLabel={`${STAGE_NAMES[st.key]}, ${STATUS_VOCABULARY[kind].label}${when ? `, ${when}` : ''}${st.detail || st.nextAt ? `. ${withNextTry(st.detail, st.nextAt)}` : ''}`}>
             <View style={styles.stepRail}>
               <View style={[styles.stepMarker, marker]}>
                 {st.state === 'active' ? <View style={[styles.stepFill, { backgroundColor: theme.accent }]} /> : null}
@@ -258,7 +258,7 @@ function Stepper({ stages }: { stages: StatusStage[] }) {
                 <Text style={[styles.stageName, { color: st.state === 'todo' ? theme.muted : theme.text }]}>{STAGE_NAMES[st.key]}</Text>
                 <Text style={[styles.small, { color: theme.muted }]}>{when}</Text>
               </View>
-              {st.detail ? <Text style={[styles.small, { color: theme.muted }]}>{st.detail}</Text> : null}
+              {st.detail || st.nextAt ? <Text style={[styles.small, { color: theme.muted }]}>{withNextTry(st.detail, st.nextAt)}</Text> : null}
             </View>
           </View>
         )

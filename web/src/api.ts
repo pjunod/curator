@@ -1870,6 +1870,37 @@ export function composeHostPort(host: string, port: string): string {
   return `${scheme}${hostPart}:${p}${rest}`
 }
 
+export type OpenSearchAskedBy = 'you' | 'automatic' | 'backlog' | 'retry'
+export type OpenSearchState = 'comparing' | 'waiting' | 'queued'
+
+/** A season search (comparison) that is queued or running. */
+export interface OpenSearch {
+  jobId: number
+  mediaItemId: number
+  title: string
+  copyId: number
+  season: number
+  askedBy: OpenSearchAskedBy
+  state: OpenSearchState
+  position?: number
+  /** Stable code for why it is waiting; empty while comparing. */
+  reason: string
+  /** The reason in the panel's words. */
+  detail: string
+  indexer?: string
+  answered: number
+  indexers: number
+  releases: number
+  /** Unix ms it next tries. */
+  nextAt?: number
+  /** Unix ms the search started. */
+  since?: number
+}
+
+export interface OpenSearchList {
+  searches: OpenSearch[]
+}
+
 export interface AutoSearchTarget {
   wantableId: string
   label: string
@@ -1881,6 +1912,10 @@ export interface AutoSearchTarget {
   error?: string
   // Indexers that could not be fully searched, as "name: reason".
   incomplete?: string[]
+  /** The season's open search, when it has one. */
+  search?: OpenSearch
+  /** The season search was already open before this press. */
+  alreadyOpen?: boolean
 }
 
 export interface AutoSearchResult {
@@ -1888,6 +1923,7 @@ export interface AutoSearchResult {
   targets: AutoSearchTarget[]
 }
 
+export const getOpenSearches = () => get<OpenSearchList>('/acquisition/searches')
 export const autoSearchItem = (id: number) =>
   send<AutoSearchResult>('POST', `/library/${id}/autosearch`)
 export const refreshLibraryItem = (id: number, match?: { previousTmdbId: number; tmdbId: number }) =>
@@ -2375,6 +2411,8 @@ export interface StatusStage {
   state: StatusState
   at?: number
   detail?: string
+  /** Unix ms a waiting stage next tries. */
+  nextAt?: number
   actions?: StatusAction[]
 }
 
@@ -2426,6 +2464,7 @@ export interface StatusSeason {
   active: boolean
   summary: string
   download?: StatusDownload
+  search?: OpenSearch
 }
 
 export interface StatusEpisode {
@@ -2448,7 +2487,7 @@ export interface ItemStatus {
   generatedAt: number
   active: boolean
   done: boolean
-  headline: { state: StatusState; title: string; detail?: string; at?: number }
+  headline: { state: StatusState; title: string; detail?: string; at?: number; nextAt?: number }
   stages?: StatusStage[]
   download?: StatusDownload
   cinema?: StatusCinema

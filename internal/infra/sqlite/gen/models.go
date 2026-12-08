@@ -113,6 +113,11 @@ type Blocklist struct {
 	CreatedAt    int64
 }
 
+type CinemaConfirmSweep struct {
+	MediaItemID int64
+	SweptAt     int64
+}
+
 type CinemaConnection struct {
 	ID           int64
 	BaseUrl      string

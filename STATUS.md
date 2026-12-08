@@ -4,6 +4,11 @@
 
 Activity has **Storage** (offloads, imports, moves, watch cleanups, with each store's free space and state) and **Disks** (who is using each device, Curator and Cinema). Each store gets a free-space floor and a per-device import limit, so a busy USB disk takes one import at a time and stops filling at its floor. A show can keep only its latest watched episodes or seasons and offload the rest on its own ([ADR 0032](docs/adr/0032-storage-io-and-after-watching.md)).
 
+## One path per publication · 0.58.2
+
+A completed folder reached through a symlink is now one publication, whichever spelling found it. It used to be marked historical a second time, or missed when looked up under the other spelling.
+Such a publication can again be deleted whole from Storage once its files are gone.
+
 ## Folder review follows the scan · 0.58.1
 
 The folder review list keeps only folders the latest scan still finds unmatched, so a deleted folder no longer lingers after a rescan.

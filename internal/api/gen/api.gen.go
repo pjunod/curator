@@ -1031,6 +1031,102 @@ func (e OffloadRequestScope) Valid() bool {
 	}
 }
 
+// Defines values for OpenSearchAskedBy.
+const (
+	Automatic OpenSearchAskedBy = "automatic"
+	Backlog   OpenSearchAskedBy = "backlog"
+	Retry     OpenSearchAskedBy = "retry"
+	You       OpenSearchAskedBy = "you"
+)
+
+// Valid indicates whether the value is a known member of the OpenSearchAskedBy enum.
+func (e OpenSearchAskedBy) Valid() bool {
+	switch e {
+	case Automatic:
+		return true
+	case Backlog:
+		return true
+	case Retry:
+		return true
+	case You:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OpenSearchReason.
+const (
+	OpenSearchReasonActiveDownloads  OpenSearchReason = "active_downloads"
+	OpenSearchReasonAllowanceSpent   OpenSearchReason = "allowance_spent"
+	OpenSearchReasonBehindComparison OpenSearchReason = "behind_comparison"
+	OpenSearchReasonCapacity         OpenSearchReason = "capacity"
+	OpenSearchReasonEmpty            OpenSearchReason = ""
+	OpenSearchReasonIndexerRetry     OpenSearchReason = "indexer_retry"
+	OpenSearchReasonLibraryChanged   OpenSearchReason = "library_changed"
+	OpenSearchReasonNextEpoch        OpenSearchReason = "next_epoch"
+	OpenSearchReasonOther            OpenSearchReason = "other"
+	OpenSearchReasonPromoted         OpenSearchReason = "promoted"
+	OpenSearchReasonProviderBackoff  OpenSearchReason = "provider_backoff"
+	OpenSearchReasonRegrab           OpenSearchReason = "regrab"
+	OpenSearchReasonRestarting       OpenSearchReason = "restarting"
+)
+
+// Valid indicates whether the value is a known member of the OpenSearchReason enum.
+func (e OpenSearchReason) Valid() bool {
+	switch e {
+	case OpenSearchReasonActiveDownloads:
+		return true
+	case OpenSearchReasonAllowanceSpent:
+		return true
+	case OpenSearchReasonBehindComparison:
+		return true
+	case OpenSearchReasonCapacity:
+		return true
+	case OpenSearchReasonEmpty:
+		return true
+	case OpenSearchReasonIndexerRetry:
+		return true
+	case OpenSearchReasonLibraryChanged:
+		return true
+	case OpenSearchReasonNextEpoch:
+		return true
+	case OpenSearchReasonOther:
+		return true
+	case OpenSearchReasonPromoted:
+		return true
+	case OpenSearchReasonProviderBackoff:
+		return true
+	case OpenSearchReasonRegrab:
+		return true
+	case OpenSearchReasonRestarting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OpenSearchState.
+const (
+	OpenSearchStateComparing OpenSearchState = "comparing"
+	OpenSearchStateQueued    OpenSearchState = "queued"
+	OpenSearchStateWaiting   OpenSearchState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the OpenSearchState enum.
+func (e OpenSearchState) Valid() bool {
+	switch e {
+	case OpenSearchStateComparing:
+		return true
+	case OpenSearchStateQueued:
+		return true
+	case OpenSearchStateWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PipelineTimingKind.
 const (
 	FailureToNextGrab     PipelineTimingKind = "failure_to_next_grab"
@@ -2614,6 +2710,9 @@ type AutoSearchTarget struct {
 	// Accepted Of the matched, how many the quality profile would take.
 	Accepted int `json:"accepted"`
 
+	// AlreadyOpen The season search was already open before this press; the press joined it.
+	AlreadyOpen *bool `json:"alreadyOpen,omitempty"`
+
 	// Error Why the search or the grab failed.
 	Error *string `json:"error,omitempty"`
 
@@ -2628,6 +2727,9 @@ type AutoSearchTarget struct {
 
 	// Matched Of those, how many the matcher tied to this target.
 	Matched int `json:"matched"`
+
+	// Search A season search (comparison) that is queued or running. Read-only projection of the job and its stored deferral reason (ADR 0024).
+	Search *OpenSearch `json:"search,omitempty"`
 
 	// Seen Distinct releases the indexers returned for this target.
 	Seen int `json:"seen"`
@@ -4174,6 +4276,55 @@ type OffloadRequest struct {
 // OffloadRequestScope item is the whole movie or show.
 type OffloadRequestScope string
 
+// OpenSearch A season search (comparison) that is queued or running. Read-only projection of the job and its stored deferral reason (ADR 0024).
+type OpenSearch struct {
+	// Answered Indexers that have answered the season query.
+	Answered int               `json:"answered"`
+	AskedBy  OpenSearchAskedBy `json:"askedBy"`
+	CopyId   int64             `json:"copyId"`
+
+	// Detail The reason in the panel's words.
+	Detail string `json:"detail"`
+
+	// Indexer The indexer being waited for
+	Indexer     *string `json:"indexer,omitempty"`
+	Indexers    int     `json:"indexers"`
+	JobId       int64   `json:"jobId"`
+	MediaItemId int64   `json:"mediaItemId"`
+
+	// NextAt Unix ms it next tries; absent when not waiting on time.
+	NextAt *int64 `json:"nextAt,omitempty"`
+
+	// Position Place in line of a queued search
+	Position *int `json:"position,omitempty"`
+
+	// Reason Stable code for why it is waiting; empty while comparing.
+	Reason OpenSearchReason `json:"reason"`
+
+	// Releases Releases seen so far.
+	Releases int `json:"releases"`
+	Season   int `json:"season"`
+
+	// Since Unix ms the search started.
+	Since *int64          `json:"since,omitempty"`
+	State OpenSearchState `json:"state"`
+	Title string          `json:"title"`
+}
+
+// OpenSearchAskedBy defines model for OpenSearch.AskedBy.
+type OpenSearchAskedBy string
+
+// OpenSearchReason Stable code for why it is waiting; empty while comparing.
+type OpenSearchReason string
+
+// OpenSearchState defines model for OpenSearch.State.
+type OpenSearchState string
+
+// OpenSearchList defines model for OpenSearchList.
+type OpenSearchList struct {
+	Searches []OpenSearch `json:"searches"`
+}
+
 // OperatorIssue defines model for OperatorIssue.
 type OperatorIssue struct {
 	Id     int64  `json:"id"`
@@ -5386,8 +5537,11 @@ type StatusEpisode struct {
 // StatusHeadline defines model for StatusHeadline.
 type StatusHeadline struct {
 	// At Unix ms the client formats beside the title.
-	At     *int64              `json:"at,omitempty"`
-	Detail *string             `json:"detail,omitempty"`
+	At     *int64  `json:"at,omitempty"`
+	Detail *string `json:"detail,omitempty"`
+
+	// NextAt Unix ms an open search next tries; the client shows "next try".
+	NextAt *int64              `json:"nextAt,omitempty"`
 	State  StatusHeadlineState `json:"state"`
 	Title  string              `json:"title"`
 }
@@ -5494,10 +5648,13 @@ type StatusSeason struct {
 	Known int `json:"known"`
 
 	// NotMonitored Regular episodes that have aired with no file and are not offloaded or selected.
-	NotMonitored int    `json:"notMonitored"`
-	OnDisk       int    `json:"onDisk"`
-	Season       int    `json:"season"`
-	Summary      string `json:"summary"`
+	NotMonitored int `json:"notMonitored"`
+	OnDisk       int `json:"onDisk"`
+
+	// Search A season search (comparison) that is queued or running. Read-only projection of the job and its stored deferral reason (ADR 0024).
+	Search  *OpenSearch `json:"search,omitempty"`
+	Season  int         `json:"season"`
+	Summary string      `json:"summary"`
 }
 
 // StatusStage defines model for StatusStage.
@@ -5506,9 +5663,12 @@ type StatusStage struct {
 	Actions *[]StatusStageActions `json:"actions,omitempty"`
 
 	// At Unix ms; absent when there is no time to show.
-	At     *int64           `json:"at,omitempty"`
-	Detail *string          `json:"detail,omitempty"`
-	Key    StatusStageKey   `json:"key"`
+	At     *int64         `json:"at,omitempty"`
+	Detail *string        `json:"detail,omitempty"`
+	Key    StatusStageKey `json:"key"`
+
+	// NextAt Unix ms a waiting stage next tries; the client shows "next try".
+	NextAt *int64           `json:"nextAt,omitempty"`
 	State  StatusStageState `json:"state"`
 }
 
@@ -6496,6 +6656,9 @@ type PlurxWebhookJSONRequestBody = PlurxWatchedEvent
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListOpenSearches Season searches that are queued or running
+	// (GET /acquisition/searches)
+	ListOpenSearches(w http.ResponseWriter, r *http.Request)
 	// ListActivity Unified download and retained import activity
 	// (GET /activity)
 	ListActivity(w http.ResponseWriter, r *http.Request, params ListActivityParams)
@@ -7184,6 +7347,20 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListOpenSearches operation middleware
+func (siw *ServerInterfaceWrapper) ListOpenSearches(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOpenSearches(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListActivity operation middleware
 func (siw *ServerInterfaceWrapper) ListActivity(w http.ResponseWriter, r *http.Request) {
@@ -13059,6 +13236,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/backups", wrapper.ListBackups)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/calendar", wrapper.GetCalendar)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/wanted", wrapper.ListWanted)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/acquisition/searches", wrapper.ListOpenSearches)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/wanted/searches", wrapper.ListWantedSearches)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/wanted/searches", wrapper.CreateWantedSearch)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/wanted/searches/{runId}", wrapper.GetWantedSearch)
