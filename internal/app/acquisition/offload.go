@@ -716,7 +716,11 @@ func (s *Service) activateQueuedOffload(ctx context.Context, op sqlite.OffloadOp
 	if why := s.offloadMountProblem(stored.Roots); why != "" {
 		return false, s.db.SetQueuedOffloadReason(ctx, op.ID, "Waiting for the library share: "+why)
 	}
+	s.offloadWaits.add(op.ItemID, true) // before the attempt; see tryDriveOffload
 	unlock, err := s.reserveItem(ctx, op.ItemID, 100*time.Millisecond)
+	if err == nil || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+		s.offloadWaits.remove(op.ItemID, true)
+	}
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			return false, s.db.SetQueuedOffloadReason(ctx, op.ID, "Waiting for acquisition work on this title")
@@ -850,6 +854,7 @@ func (s *Service) launchOffload(ctx context.Context, op sqlite.OffloadOperation,
 			delete(s.offloadVolumes, op.ID)
 			s.rematchMu.Unlock()
 			release()
+			s.offloadAttemptEnded(op.ItemID)
 			if ctx.Err() == nil {
 				s.dispatchOffloads(s.rematchBase())
 			}
@@ -915,7 +920,13 @@ func (s *Service) tryDriveOffload(ctx context.Context, op sqlite.OffloadOperatio
 	if err != nil {
 		return false
 	}
+	// Registered before the attempt, so a holder letting go at any moment
+	// from here on wakes this Offload rather than leaving it to the tick.
+	s.offloadWaits.add(op.ItemID, false)
 	leaseCtx, release, ok := s.tryLockImportTarget(workCtx, op.ItemID)
+	if ok {
+		s.offloadWaits.remove(op.ItemID, false)
+	}
 	if !ok {
 		releaseWork()
 		if op.State == "queued" {

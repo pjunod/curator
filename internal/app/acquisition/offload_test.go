@@ -831,3 +831,44 @@ func TestQueuedOffloadKeepsSameTitleOrderAndRevalidatesFiles(t *testing.T) {
 		t.Fatalf("unreviewed replacement did not survive: %q, %v", got, err)
 	}
 }
+
+// An Offload that meets a busy title starts when the title is released, not
+// on the worker's next tick. The fixture runs no worker, so before the wake
+// these Offloads stayed queued for good; in production they waited up to
+// rematchDriveEvery after the work holding the title was done.
+func TestOffloadStartsWhenItsBusyTitleIsReleased(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hold func(f offloadFixture, item int64) func()
+	}{
+		{"publication authority", func(f offloadFixture, item int64) func() {
+			_, release := f.svc.lockImportTarget(context.Background(), item)
+			return release
+		}},
+		{"acquisition reservation", func(f offloadFixture, item int64) func() {
+			unlock, err := f.svc.reserveItem(context.Background(), item, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return unlock
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOffloadFixture(t)
+			m, _, _ := f.movieWithFiles(t)
+			req := OffloadRequest{ItemID: m.ID, Scope: "item"}
+			preview := f.preview(t, req)
+			release := tc.hold(f, m.ID)
+			op := f.start(t, req, preview)
+			time.Sleep(300 * time.Millisecond)
+			if st, err := f.svc.GetOffload(context.Background(), op.ID); err != nil || st.State != "queued" {
+				release()
+				t.Fatalf("the Offload ran while its title was held: %+v err=%v", st, err)
+			}
+			release()
+			if st := f.wait(t, op.ID); st.State != "complete" {
+				t.Fatalf("the Offload did not complete after the title was released: %+v", st)
+			}
+		})
+	}
+}
