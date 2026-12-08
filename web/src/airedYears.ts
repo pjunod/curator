@@ -40,7 +40,8 @@ export function airedYears(item: AiredYearsInput, today: string): string {
     const to = aired.length > 0 ? yearOf(aired[aired.length - 1]) : from
     return to > from ? `${from} – ${to}` : String(from)
   }
-  return item.status.trim() !== '' ? `${from} – present` : String(from)
+  // Older servers and test fixtures can omit status entirely.
+  return (item.status ?? '').trim() !== '' ? `${from} – present` : String(from)
 }
 
 function validDate(s: string | undefined): s is string {

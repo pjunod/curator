@@ -70,6 +70,9 @@ describe('airedYears', () => {
   it('does not claim "present" without a known status', () => {
     expect(airedYears(series({ status: '' }), TODAY)).toBe('2016')
     expect(airedYears(series({ status: '   ' }), TODAY)).toBe('2016')
+    // An older server, or a fixture, can omit status and ended altogether.
+    const bare = { ...series(), status: undefined, ended: undefined } as unknown as AiredYearsInput
+    expect(airedYears(bare, TODAY)).toBe('2016')
   })
 
   it('shows only the year for a series that has not premiered yet', () => {
