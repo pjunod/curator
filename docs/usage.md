@@ -707,7 +707,8 @@ comparing releases, waiting for an indexer that asked Curator to slow down
 (with its next try), or queued behind another season search — instead of
 "not searched", and the season line says the same. Activity → Searches lists
 every open season search with who asked, why it waits, how many indexers
-have answered, and the next try. A season search no longer waits for an
+have answered, and the next try. The list fills the page and scrolls with
+it, however many searches are open. A season search no longer waits for an
 indexer that is backing off, or whose request allowance ran out, once another
 indexer has answered: it decides on what came back and looks again when that
 indexer returns.
