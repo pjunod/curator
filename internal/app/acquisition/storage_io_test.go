@@ -94,6 +94,14 @@ func TestStoreForTakesTheLongestRoot(t *testing.T) {
 			t.Errorf("storeFor(%q) = %d,%v; want %d", tc.path, st.RootID, ok, tc.want)
 		}
 	}
+	// A root of "/" holds everything no longer root holds; a longer root
+	// written with a trailing slash still wins by its cleaned length.
+	wide := []StoreInfo{{RootID: 2, Path: "/mnt/media/"}, {RootID: 1, Path: "/mnt/media/tv"}, {RootID: 9, Path: "/"}}
+	for path, want := range map[string]int64{"/srv/Show": 9, "/mnt/media/Film": 2, "/mnt/media/tv/Show": 1} {
+		if st, ok := storeFor(wide, path); !ok || st.RootID != want {
+			t.Errorf("storeFor(%q) = %d,%v; want %d", path, st.RootID, ok, want)
+		}
+	}
 }
 
 func TestDeviceLimit(t *testing.T) {
@@ -135,7 +143,7 @@ func TestFloorRefusalCountsAdmittedImportsToTheSameStore(t *testing.T) {
 	// Another admitted import to the same store takes its share first.
 	s.importJobs[11] = &importTicket{rootID: 1, bytes: 20 * gb, admitted: true}
 	why := s.floorRefusal(dest, 10, nil)
-	if why != "Waiting on disk: Media is below its 100 GB free-space floor (150 GB free)" {
+	if why != "is below its 100 GB free-space floor (150 GB free)" {
 		t.Fatalf("refusal = %q", why)
 	}
 	// Not admitted, another store, or the job itself: not counted.
@@ -171,7 +179,7 @@ func TestAdmitToDeviceParksInArrivalOrderAndHandsOff(t *testing.T) {
 	withStores(s, usb, StoreInfo{RootID: 2, Name: "Array", DeviceID: "array", ImportConcurrency: 2})
 	dest := importDest{store: usb, device: "usb"}
 	job := func(id int64) importJob {
-		tk := &importTicket{queued: true}
+		tk := &importTicket{queued: true, rootID: 1}
 		s.importJobs[id] = tk
 		return importJob{dl: sqlite.Download{ID: id}, ctx: context.Background(), ticket: tk}
 	}
@@ -223,7 +231,7 @@ func TestAdmitToDeviceParkedJobsGoFirstAndSaturationLimitsToOne(t *testing.T) {
 	withStores(s, store)
 	dest := importDest{store: store, device: "nas"}
 	mk := func(id int64) importJob {
-		tk := &importTicket{queued: true}
+		tk := &importTicket{queued: true, rootID: 1}
 		s.importJobs[id] = tk
 		return importJob{dl: sqlite.Download{ID: id}, ctx: context.Background(), ticket: tk}
 	}
@@ -410,11 +418,11 @@ func TestScopeLabelAndOffloadRow(t *testing.T) {
 
 	svc, _, _ := setup(t, nil, &fakeClient{})
 	ctx := context.Background()
-	storeOf := func(p string) string {
+	storeOf := func(p string) storeRef {
 		if strings.HasPrefix(p, "/mnt/media/") {
-			return "media"
+			return storeRef{"media", 1}
 		}
-		return ""
+		return storeRef{}
 	}
 	done := svc.offloadRow(ctx, sqlite.OffloadOperation{ID: "op1", ItemID: 9, State: "complete", Scope: "season",
 		Plan:   []byte(`{"title":"Show","kind":"series","request":{"scope":"season","season":3},"roots":["/mnt/media/Show"]}`),
@@ -445,7 +453,8 @@ func TestStorageActivityFiltersAndOrders(t *testing.T) {
 	svc, db, seriesID := setup(t, nil, &fakeClient{})
 	ctx := context.Background()
 	mediaDir := mkdir(t, filepath.Join(t.TempDir(), "Media"))
-	if _, err := db.AddRootFolder(ctx, mediaDir, domain.KindMixed); err != nil {
+	mediaRoot, err := db.AddRootFolder(ctx, mediaDir, domain.KindMixed)
+	if err != nil {
 		t.Fatal(err)
 	}
 	movieID, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindMovie, Title: "Dune", SortTitle: "dune", Year: 2021,
@@ -498,8 +507,11 @@ func TestStorageActivityFiltersAndOrders(t *testing.T) {
 	if got := ids(StorageFilter{Search: "  DUNE "}); !slices.Equal(got, []string{"offload:dune-live"}) {
 		t.Fatalf("search: %q", got)
 	}
-	if got := ids(StorageFilter{Store: "Media"}); !slices.Equal(got, []string{"offload:dune-live"}) {
+	if got := ids(StorageFilter{RootID: mediaRoot.ID}); !slices.Equal(got, []string{"offload:dune-live"}) {
 		t.Fatalf("store: %q", got)
+	}
+	if got := ids(StorageFilter{RootID: mediaRoot.ID + 1000}); len(got) != 0 {
+		t.Fatalf("an unknown store matches nothing: %q", got)
 	}
 
 	out, err := svc.StorageActivity(ctx, StorageFilter{ItemID: seriesID})
@@ -598,7 +610,7 @@ func TestPromoteParkedWhenTheLimitRises(t *testing.T) {
 	withStores(s, store)
 	dest := importDest{store: store, device: "nas"}
 	mk := func(id int64) importJob {
-		tk := &importTicket{queued: true}
+		tk := &importTicket{queued: true, rootID: 1}
 		s.importJobs[id] = tk
 		return importJob{dl: sqlite.Download{ID: id}, ctx: context.Background(), ticket: tk}
 	}
@@ -682,5 +694,115 @@ func TestRefreshStoreMapKeepsTheLastReadingWhenAStoreDoesNotAnswer(t *testing.T)
 	if after.Error == "" || after.fsDev != before.fsDev || after.DeviceID != before.DeviceID ||
 		after.FreeBytes == nil || *after.FreeBytes != *before.FreeBytes || !after.CheckedAt.Equal(before.CheckedAt) {
 		t.Fatalf("an unreadable store keeps its last reading:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+// Stores whose folders share a name are told apart by as much of their path
+// as it takes; a store with a name of its own keeps the short one.
+func TestStoreNamesTellLookalikeStoresApart(t *testing.T) {
+	for _, tc := range []struct {
+		paths, want []string
+	}{
+		{[]string{"/mnt/disk1/movies", "/mnt/disk1/tv", "/mnt/disk2/tv", "/mnt/disk3/books"},
+			[]string{"movies", "disk1/tv", "disk2/tv", "books"}},
+		{[]string{"/a/x/media/tv", "/b/x/media/tv/"}, []string{"a/x/media/tv", "b/x/media/tv"}},
+		{[]string{"/tv", "/mnt/tv"}, []string{"/tv", "mnt/tv"}},
+		{[]string{"/"}, []string{"/"}},
+		{nil, []string{}},
+	} {
+		if got := storeNames(tc.paths); !slices.Equal(got, tc.want) {
+			t.Errorf("storeNames(%q) = %q, want %q", tc.paths, got, tc.want)
+		}
+	}
+}
+
+// The store map names lookalike roots apart, and adding one renames the
+// store it now shares a name with.
+func TestRefreshStoreMapNamesLookalikeRootsApart(t *testing.T) {
+	svc, db, _ := setup(t, nil, &fakeClient{})
+	ctx := context.Background()
+	base := t.TempDir()
+	first, err := db.AddRootFolder(ctx, mkdir(t, filepath.Join(base, "disk1", "movies")), domain.KindMixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nameOf := func(id int64) string {
+		t.Helper()
+		if err := svc.RefreshStoreMap(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, st := range svc.StoreMap(ctx) {
+			if st.RootID == id {
+				return st.Name
+			}
+		}
+		t.Fatalf("root %d not in the map", id)
+		return ""
+	}
+	if got := nameOf(first.ID); got != "movies" {
+		t.Fatalf("alone: %q", got)
+	}
+	second, err := db.AddRootFolder(ctx, mkdir(t, filepath.Join(base, "disk2", "movies")), domain.KindMixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := nameOf(first.ID), nameOf(second.ID); a != "disk1/movies" || b != "disk2/movies" {
+		t.Fatalf("lookalikes: %q, %q", a, b)
+	}
+}
+
+// Two stores with the same folder name: each row names its own store, and
+// filtering by one does not list the other's work.
+func TestStorageActivityKeepsLookalikeStoresApart(t *testing.T) {
+	svc, db, seriesID := setup(t, nil, &fakeClient{})
+	ctx := context.Background()
+	base := t.TempDir()
+	roots := map[string]int64{}
+	for _, disk := range []string{"disk1", "disk2"} {
+		r, err := db.AddRootFolder(ctx, mkdir(t, filepath.Join(base, disk, "movies")), domain.KindMixed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots[disk] = r.ID
+		plan := `{"title":"On ` + disk + `","kind":"movie","roots":["` + filepath.Join(r.Path, "Film") + `"]}`
+		if _, err := db.W.ExecContext(ctx, `INSERT INTO offload_operations(operation_id,request_id,fingerprint,state,media_item_id,scope,plan,result,created_at,updated_at)
+			VALUES(?,?,'fp','deleting',?,'item',?,'{}',?,?)`, disk, "req-"+disk, seriesID, plan, time.Now().UnixMilli(), time.Now().UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.RefreshStoreMap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc.importMu.Lock()
+	if svc.importJobs == nil {
+		svc.importJobs = map[int64]*importTicket{}
+	}
+	svc.importJobs[77] = &importTicket{rootID: roots["disk2"], bytes: 10, queued: true, wait: "is saturated"}
+	svc.importMu.Unlock()
+
+	stores := func(f StorageFilter) map[string]StorageOperation {
+		t.Helper()
+		out, err := svc.StorageActivity(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]StorageOperation{}
+		for _, op := range out.Operations {
+			got[op.ID] = op
+		}
+		return got
+	}
+	all := stores(StorageFilter{})
+	if all["offload:disk1"].Store != "disk1/movies" || all["offload:disk2"].Store != "disk2/movies" {
+		t.Fatalf("each offload names its store: %+v", all)
+	}
+	if imp := all["import:77"]; imp.Store != "disk2/movies" || imp.StateLabel != "Waiting on disk: disk2/movies is saturated" {
+		t.Fatalf("an import names its store as it is now: %+v", imp)
+	}
+	if got := stores(StorageFilter{RootID: roots["disk1"]}); len(got) != 1 || got["offload:disk1"].ID == "" {
+		t.Fatalf("disk1 only: %+v", got)
+	}
+	if got := stores(StorageFilter{RootID: roots["disk2"]}); len(got) != 2 || got["import:77"].ID == "" || got["offload:disk2"].ID == "" {
+		t.Fatalf("disk2 only: %+v", got)
 	}
 }

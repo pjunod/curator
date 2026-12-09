@@ -35,8 +35,8 @@ func nonNilStores(in []acquisition.StoreInfo) []acquisition.StoreInfo {
 
 func (s *Server) ListStorageActivity(w http.ResponseWriter, r *http.Request, params apigen.ListStorageActivityParams) {
 	f := acquisition.StorageFilter{}
-	if params.Store != nil {
-		f.Store = *params.Store
+	if params.Root != nil {
+		f.RootID = *params.Root
 	}
 	if params.Search != nil {
 		f.Search = *params.Search

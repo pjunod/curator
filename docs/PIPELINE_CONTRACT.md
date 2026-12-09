@@ -1023,6 +1023,9 @@ snake_case; this is the shape a peer serves too:
   150), three samples to change, `ok` after 60 s idle.
 - `class`: `playback > import > offload > scan`. A claim lives while its work
   runs; a reader drops one older than `ttl` seconds.
+- A store's `name` is a display label, unique within one report but not
+  stable: adding a store that shares its folder name lengthens it
+  (`movies` becomes `disk1/movies`). Key on `root_id` or `path`, never `name`.
 - A peer claim is placed on a Curator device by `device_id`, else by the
   peer device's store paths. An undeclared NFS store's `device_id` is its
   export as mounted (`nas:/20T`), so a peer that reports the export matches

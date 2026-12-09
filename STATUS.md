@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Stores you can tell apart · 0.59.1
+
+Stores that share a folder name are no longer all called `movies` or `tv`. Each name takes as much of its path as it needs to be unique (`disk1/movies`, `disk2/movies`), and the Storage tab shows each store's full path under its name. The store filter now picks one store by its id; picking `movies` used to match every store with that name.
+
 ## Storage activity, disk limits and after watching · 0.59.0
 
 Activity has **Storage** (offloads, imports, moves, watch cleanups, with each store's free space and state) and **Disks** (who is using each device, Curator and Cinema). Each store gets a free-space floor and a per-device import limit, so a busy USB disk takes one import at a time and stops filling at its floor. A show can keep only its latest watched episodes or seasons and offload the rest on its own ([ADR 0032](docs/adr/0032-storage-io-and-after-watching.md)).

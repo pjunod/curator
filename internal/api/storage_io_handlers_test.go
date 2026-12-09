@@ -173,7 +173,7 @@ func TestStorageActivityEndpoints(t *testing.T) {
 		Stores     []json.RawMessage `json:"stores"`
 		Operations []json.RawMessage `json:"operations"`
 	}
-	e.get(t, "/api/v1/activity/storage?store=x&search=y").expect(t, http.StatusOK).into(t, &out)
+	e.get(t, "/api/v1/activity/storage?root=1&search=y").expect(t, http.StatusOK).into(t, &out)
 	if out.Stores == nil || out.Operations == nil {
 		t.Fatalf("lists are never null: %+v", out)
 	}
