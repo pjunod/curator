@@ -445,7 +445,8 @@ func TestStorageActivityFiltersAndOrders(t *testing.T) {
 	svc, db, seriesID := setup(t, nil, &fakeClient{})
 	ctx := context.Background()
 	mediaDir := mkdir(t, filepath.Join(t.TempDir(), "Media"))
-	if _, err := db.AddRootFolder(ctx, mediaDir, domain.KindMixed); err != nil {
+	mediaRoot, err := db.AddRootFolder(ctx, mediaDir, domain.KindMixed)
+	if err != nil {
 		t.Fatal(err)
 	}
 	movieID, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindMovie, Title: "Dune", SortTitle: "dune", Year: 2021,
@@ -498,8 +499,11 @@ func TestStorageActivityFiltersAndOrders(t *testing.T) {
 	if got := ids(StorageFilter{Search: "  DUNE "}); !slices.Equal(got, []string{"offload:dune-live"}) {
 		t.Fatalf("search: %q", got)
 	}
-	if got := ids(StorageFilter{Store: "Media"}); !slices.Equal(got, []string{"offload:dune-live"}) {
+	if got := ids(StorageFilter{RootID: mediaRoot.ID}); !slices.Equal(got, []string{"offload:dune-live"}) {
 		t.Fatalf("store: %q", got)
+	}
+	if got := ids(StorageFilter{RootID: mediaRoot.ID + 1000}); len(got) != 0 {
+		t.Fatalf("an unknown store matches nothing: %q", got)
 	}
 
 	out, err := svc.StorageActivity(ctx, StorageFilter{ItemID: seriesID})
@@ -682,5 +686,59 @@ func TestRefreshStoreMapKeepsTheLastReadingWhenAStoreDoesNotAnswer(t *testing.T)
 	if after.Error == "" || after.fsDev != before.fsDev || after.DeviceID != before.DeviceID ||
 		after.FreeBytes == nil || *after.FreeBytes != *before.FreeBytes || !after.CheckedAt.Equal(before.CheckedAt) {
 		t.Fatalf("an unreadable store keeps its last reading:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+// Stores whose folders share a name are told apart by as much of their path
+// as it takes; a store with a name of its own keeps the short one.
+func TestStoreNamesTellLookalikeStoresApart(t *testing.T) {
+	for _, tc := range []struct {
+		paths, want []string
+	}{
+		{[]string{"/mnt/disk1/movies", "/mnt/disk1/tv", "/mnt/disk2/tv", "/mnt/disk3/books"},
+			[]string{"movies", "disk1/tv", "disk2/tv", "books"}},
+		{[]string{"/a/x/media/tv", "/b/x/media/tv/"}, []string{"a/x/media/tv", "b/x/media/tv"}},
+		{[]string{"/tv", "/mnt/tv"}, []string{"/tv", "mnt/tv"}},
+		{[]string{"/"}, []string{"/"}},
+		{nil, []string{}},
+	} {
+		if got := storeNames(tc.paths); !slices.Equal(got, tc.want) {
+			t.Errorf("storeNames(%q) = %q, want %q", tc.paths, got, tc.want)
+		}
+	}
+}
+
+// The store map names lookalike roots apart, and adding one renames the
+// store it now shares a name with.
+func TestRefreshStoreMapNamesLookalikeRootsApart(t *testing.T) {
+	svc, db, _ := setup(t, nil, &fakeClient{})
+	ctx := context.Background()
+	base := t.TempDir()
+	first, err := db.AddRootFolder(ctx, mkdir(t, filepath.Join(base, "disk1", "movies")), domain.KindMixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nameOf := func(id int64) string {
+		t.Helper()
+		if err := svc.RefreshStoreMap(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, st := range svc.StoreMap(ctx) {
+			if st.RootID == id {
+				return st.Name
+			}
+		}
+		t.Fatalf("root %d not in the map", id)
+		return ""
+	}
+	if got := nameOf(first.ID); got != "movies" {
+		t.Fatalf("alone: %q", got)
+	}
+	second, err := db.AddRootFolder(ctx, mkdir(t, filepath.Join(base, "disk2", "movies")), domain.KindMixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := nameOf(first.ID), nameOf(second.ID); a != "disk1/movies" || b != "disk2/movies" {
+		t.Fatalf("lookalikes: %q, %q", a, b)
 	}
 }

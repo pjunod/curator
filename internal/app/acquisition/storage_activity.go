@@ -84,7 +84,7 @@ type StorageActivity struct {
 // StorageFilter narrows the list.
 type StorageFilter struct {
 	ItemID int64  // one title (the title page)
-	Store  string // a store name
+	RootID int64  // one store
 	Search string // title or release text
 }
 
@@ -105,6 +105,14 @@ func (s *Service) StorageActivity(ctx context.Context, f StorageFilter) (Storage
 		out.Stores = append(out.Stores, row)
 	}
 	since := time.Now().Add(-storageRecent).UnixMilli()
+	nameOf := func(root int64) string {
+		for _, st := range stores {
+			if st.RootID == root {
+				return st.Name
+			}
+		}
+		return ""
+	}
 	storeOf := func(path string) string {
 		if st, ok := storeFor(stores, path); ok {
 			return st.Name
@@ -156,7 +164,7 @@ func (s *Service) StorageActivity(ctx context.Context, f StorageFilter) (Storage
 		}
 		row := StorageOperation{ID: fmt.Sprintf("import:%d", imp.DownloadID), Kind: "import", ItemID: imp.ItemID,
 			Title: s.importTitle(ctx, imp, titleOf), Action: "Import", State: "running", StateLabel: "Copying to library",
-			Store: imp.Store, Done: imp.Done, Total: imp.Bytes, Unit: "bytes"}
+			Store: nameOf(imp.RootID), Done: imp.Done, Total: imp.Bytes, Unit: "bytes"}
 		if imp.State == "waiting" {
 			row.State, row.StateLabel = "waiting", imp.Wait
 			if row.StateLabel == "" {
@@ -199,9 +207,12 @@ func (s *Service) StorageActivity(ctx context.Context, f StorageFilter) (Storage
 		}
 	}
 
+	// Names are unique within one map, so the store's name stands for it on
+	// the rows built from that map; an unknown root matches nothing.
+	store := nameOf(f.RootID)
 	needle := strings.ToLower(strings.TrimSpace(f.Search))
 	for _, op := range ops {
-		if f.Store != "" && op.Store != f.Store && op.StoreTo != f.Store {
+		if f.RootID != 0 && (store == "" || op.Store != store && op.StoreTo != store) {
 			continue
 		}
 		if needle != "" && !strings.Contains(strings.ToLower(op.Title), needle) {

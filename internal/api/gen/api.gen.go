@@ -5953,7 +5953,8 @@ type CreateActivitySelectionJSONBody map[string]interface{}
 
 // ListStorageActivityParams defines parameters for ListStorageActivity.
 type ListStorageActivityParams struct {
-	Store  *string `form:"store,omitempty" json:"store,omitempty"`
+	// Root Only operations on this store (its root folder id).
+	Root   *int64  `form:"root,omitempty" json:"root,omitempty"`
 	Search *string `form:"search,omitempty" json:"search,omitempty"`
 }
 
@@ -7536,15 +7537,15 @@ func (siw *ServerInterfaceWrapper) ListStorageActivity(w http.ResponseWriter, r 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListStorageActivityParams
 
-	// ------------- Optional query parameter "store" -------------
+	// ------------- Optional query parameter "root" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "store", r.URL.Query(), &params.Store, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "store"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "store", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
 		}
 		return
 	}

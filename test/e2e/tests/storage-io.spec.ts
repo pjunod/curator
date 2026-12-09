@@ -58,7 +58,9 @@ async function fixture(page: Page) {
     const id = decodeURIComponent(url.pathname.split('/')[5] ?? '')
     if (url.pathname.endsWith('/dismiss')) { calls.dismissed.push(id); return route.fulfill({ status: 204, body: '' }) }
     if (url.pathname.endsWith('/cancel')) { calls.cancelled.push(id); return route.fulfill({ status: 204, body: '' }) }
-    const store = url.searchParams.get('store')
+    const root = Number(url.searchParams.get('root') ?? 0)
+    const store = stores.find(st => st.rootId === root)?.name
+    if (root && !store) return route.fulfill({ json: { stores, operations: [] } })
     return route.fulfill({ json: { stores, operations: operations.filter(o => !store || o.store === store || o.storeTo === store) } })
   })
   await page.route('**/api/v1/system/io**', route => route.fulfill({ json: {
@@ -115,6 +117,7 @@ test('Activity · Storage shows every store and operation, and its actions answe
   await expect(storesCard).toContainText('215 GB free of 18 TB')
   await expect(storesCard).toContainText('Saturated · writes 6 MB/s')
   await expect(storesCard).toContainText('2.2 TB free · RAID')
+  await expect(storesCard.locator('.storage-path').first()).toHaveText('/20t')
   const ops = page.getByLabel('Storage operations')
   await expect(ops.locator('[data-storage-op="import:162"]')).toContainText('Import · Waiting on disk: 20T is saturated')
   await expect(ops.locator('[data-storage-op="import:162"]')).toContainText('6.9 of 7.7 GB')
@@ -133,7 +136,9 @@ test('Activity · Storage shows every store and operation, and its actions answe
   expect(calls.dismissed).toEqual(['offload:of-bb'])
   expect(calls.cancelled).toEqual(['move:mv-1'])
 
-  await page.getByLabel('Store', { exact: true }).selectOption('8t-2')
+  const filtered = page.waitForRequest(r => new URL(r.url()).pathname === '/api/v1/activity/storage' && new URL(r.url()).searchParams.get('root') === '2')
+  await page.getByLabel('Store', { exact: true }).selectOption({ label: '8t-2' })
+  await filtered
   await expect(ops.locator('[data-storage-op]')).toHaveCount(1)
 })
 

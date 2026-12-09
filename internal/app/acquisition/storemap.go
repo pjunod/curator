@@ -37,7 +37,10 @@ const (
 type StoreInfo struct {
 	RootID int64  `json:"rootId"`
 	Path   string `json:"path"`
-	Name   string `json:"name"`
+	// Name is a display label: the shortest end of Path no other store
+	// shares. It changes when a root is added that shares it, so nothing
+	// keys on it; filters and joins use RootID or Path.
+	Name string `json:"name"`
 	// DeviceID is the declared id, else "fs:<device number>" of the
 	// store's filesystem (the identity Offload already uses per volume).
 	DeviceID       string `json:"deviceId"`
@@ -182,7 +185,7 @@ func (s *Service) RefreshStoreMap(ctx context.Context) error {
 	out := make([]StoreInfo, 0, len(roots))
 	for _, r := range roots {
 		st := settings[r.ID]
-		info := StoreInfo{RootID: r.ID, Path: r.Path, Name: storeName(r.Path), DeviceKind: st.DeviceKind, CheckedAt: now}
+		info := StoreInfo{RootID: r.ID, Path: r.Path, DeviceKind: st.DeviceKind, CheckedAt: now}
 		free, total, dev, statErr := boundedStatfs(r.Path)
 		info.FreeBytes, info.TotalBytes, info.fsDev = free, total, dev
 		if statErr != "" {
@@ -221,6 +224,13 @@ func (s *Service) RefreshStoreMap(ctx context.Context) error {
 		}
 		out = append(out, info)
 	}
+	paths := make([]string, len(out))
+	for i := range out {
+		paths[i] = out[i].Path
+	}
+	for i, name := range storeNames(paths) {
+		out[i].Name = name
+	}
 	s.stores.mu.Lock()
 	s.stores.stores, s.stores.at, s.stores.workers = out, now, workers
 	s.stores.mu.Unlock()
@@ -245,12 +255,34 @@ func (s *Service) RunStoreMap(ctx context.Context) {
 	}
 }
 
-func storeName(path string) string {
-	name := filepath.Base(filepath.Clean(path))
-	if name == "." || name == string(filepath.Separator) {
-		return path
+// storeNames labels each store by the shortest trailing part of its path
+// that no other store's path ends with: /mnt/a/movies and /mnt/b/movies are
+// "a/movies" and "b/movies", while a lone /mnt/a/books stays "books". A path
+// whose every ending is shared is shown whole.
+func storeNames(paths []string) []string {
+	parts := make([][]string, len(paths))
+	for i, p := range paths {
+		parts[i] = strings.FieldsFunc(filepath.Clean(p), func(r rune) bool { return r == filepath.Separator })
 	}
-	return name
+	suffix := func(p []string, k int) string { return strings.Join(p[max(0, len(p)-k):], "/") }
+	names := make([]string, len(paths))
+	for i, p := range parts {
+		names[i] = filepath.Clean(paths[i])
+		for k := 1; k <= len(p); k++ {
+			want, shared := suffix(p, k), false
+			for j, q := range parts {
+				if j != i && suffix(q, k) == want {
+					shared = true
+					break
+				}
+			}
+			if !shared {
+				names[i] = want
+				break
+			}
+		}
+	}
+	return names
 }
 
 // boundedStatfs reads capacity without letting a hung share hold the caller.

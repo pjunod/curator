@@ -227,8 +227,8 @@ func TestStorageImports(t *testing.T) {
 	s := newAdmissionService()
 	reg := transfers.New()
 	s.SetRegistry(reg)
-	s.importJobs[1] = &importTicket{rootID: 1, store: "20T", bytes: 100, itemID: 9, release: "Show.S01E01"}
-	s.importJobs[2] = &importTicket{rootID: 1, store: "20T", bytes: 50, queued: true, wait: "Waiting on disk: 20T is busy"}
+	s.importJobs[1] = &importTicket{rootID: 1, bytes: 100, itemID: 9, release: "Show.S01E01"}
+	s.importJobs[2] = &importTicket{rootID: 1, bytes: 50, queued: true, wait: "Waiting on disk: 20T is busy"}
 	s.importJobs[3] = &importTicket{queued: true} // no store yet: not listed
 	h := reg.Begin(transfers.Transfer{DownloadID: 1, Stage: "importing"})
 	h.Bytes(40, 200)
@@ -241,7 +241,7 @@ func TestStorageImports(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("imports = %+v", got)
 	}
-	if r := got[1]; r.State != "running" || r.Done != 40 || r.Bytes != 200 || r.ItemID != 9 || r.Release != "Show.S01E01" || r.Store != "20T" {
+	if r := got[1]; r.State != "running" || r.Done != 40 || r.Bytes != 200 || r.ItemID != 9 || r.Release != "Show.S01E01" || r.RootID != 1 {
 		t.Fatalf("running: %+v", r)
 	}
 	if w := got[2]; w.State != "waiting" || w.Wait != "Waiting on disk: 20T is busy" || w.Bytes != 50 || w.Done != 0 {

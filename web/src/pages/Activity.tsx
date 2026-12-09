@@ -139,8 +139,8 @@ export function ActivityPage() {
   // keeps running for the tab counts.
   const [panel, setPanel] = useState<'jobs' | 'storage' | 'disks' | 'searches'>(() => hash === 'storage' || hash === 'disks' || hash === 'searches' ? hash : 'jobs')
   const [storageSearch, setStorageSearch] = useState('')
-  const [storageStore, setStorageStore] = useState('')
-  const storageAll = useQuery({ queryKey: storageActivityKey('', ''), queryFn: () => getStorageActivity(), refetchInterval: 4000, retry: false })
+  const [storageRoot, setStorageRoot] = useState(0)
+  const storageAll = useQuery({ queryKey: storageActivityKey(0, ''), queryFn: () => getStorageActivity(), refetchInterval: 4000, retry: false })
   const [scope, setScope] = useState<ActivityScope>(() => new URLSearchParams(window.location.search).get('scope') === 'imports' ? 'imports' : 'all')
   const [linkedJob] = useState(() => new URLSearchParams(window.location.search).get('job'))
   const [search, setSearch] = useState(() => linkedJob && /^\d+$/.test(linkedJob) ? `#${linkedJob}` : '')
@@ -345,11 +345,11 @@ export function ActivityPage() {
     {activityTabs}
     {panel === 'storage' && <><div className="activity-toolbar">
       <input type="search" aria-label="Find a title or release" placeholder="Find a title or release" value={storageSearch} onChange={event => setStorageSearch(event.target.value)} />
-      <select aria-label="Store" value={storageStore} onChange={event => setStorageStore(event.target.value)}>
-        <option value="">All stores</option>
-        {storageAll.data?.stores.map(s => <option key={s.rootId} value={s.name}>{s.name}</option>)}
+      <select aria-label="Store" value={storageRoot} onChange={event => setStorageRoot(Number(event.target.value))}>
+        <option value={0}>All stores</option>
+        {storageAll.data?.stores.map(s => <option key={s.rootId} value={s.rootId} title={s.path}>{s.name}</option>)}
       </select>
-    </div><StorageView store={storageStore} search={storageSearch} /></>}
+    </div><StorageView root={storageRoot} search={storageSearch} /></>}
     {panel === 'disks' && <DisksView />}
     {panel === 'jobs' && <><div className="activity-toolbar">
       <input type="search" aria-label="Find a title or release" placeholder="Find a title or release" value={search} disabled={chooseAll.isPending}

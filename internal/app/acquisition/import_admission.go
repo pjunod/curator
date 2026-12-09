@@ -267,7 +267,7 @@ func (s *Service) runAdmitted(job importJob) {
 	t := job.ticket
 	current := t != nil && s.importJobs[job.dl.ID] == t
 	if current {
-		t.rootID, t.bytes, t.store, t.itemID, t.release = dest.store.RootID, dest.bytes, dest.store.Name, job.dl.MediaItemID, job.dl.ReleaseTitle
+		t.rootID, t.bytes, t.itemID, t.release = dest.store.RootID, dest.bytes, job.dl.MediaItemID, job.dl.ReleaseTitle
 	}
 	s.importMu.Unlock()
 	var admit *importTicket
@@ -371,7 +371,7 @@ type StorageImport struct {
 	DownloadID int64
 	ItemID     int64
 	Release    string
-	Store      string
+	RootID     int64  // the store it writes to
 	State      string // running | waiting
 	Wait       string
 	Bytes      int64
@@ -390,7 +390,7 @@ func (s *Service) StorageImports() []StorageImport {
 		if t.queued {
 			st = "waiting"
 		}
-		out = append(out, StorageImport{DownloadID: id, State: st, Wait: t.wait, Bytes: t.bytes, Store: t.store, ItemID: t.itemID, Release: t.release})
+		out = append(out, StorageImport{DownloadID: id, State: st, Wait: t.wait, Bytes: t.bytes, RootID: t.rootID, ItemID: t.itemID, Release: t.release})
 	}
 	s.importMu.Unlock()
 	for i := range out {

@@ -191,9 +191,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return (text ? JSON.parse(text) : undefined) as T
 }
 
-export function getStorageActivity(store = '', search = '') {
+/** root is a store's root folder id; 0 is every store. */
+export function getStorageActivity(root = 0, search = '') {
   const q = new URLSearchParams()
-  if (store) q.set('store', store)
+  if (root) q.set('root', String(root))
   if (search) q.set('search', search)
   const qs = q.toString()
   return call<StorageActivity>('GET', `/activity/storage${qs ? `?${qs}` : ''}`)
