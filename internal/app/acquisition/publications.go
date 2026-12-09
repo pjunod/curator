@@ -273,7 +273,11 @@ func (s *Service) runPublicationImport(ctx context.Context, dl sqlite.Download, 
 		}
 		bg := context.WithoutCancel(ctx)
 		if cur, gerr := s.db.GetPublication(bg, pub.ID); gerr == nil && cur.State == "importing" {
-			s.returnPublication(bg, &dl, pub, err.Error(), false)
+			if s.interruptedByCurator(ctx, dl, err) {
+				s.returnInterruptedPublication(bg, &dl, pub, err.Error())
+			} else {
+				s.returnPublication(bg, &dl, pub, err.Error(), false)
+			}
 		}
 	}()
 	if pub.Kind == "completed" && dl.State != "importing" && !pub.Held() {
@@ -536,11 +540,13 @@ func (s *Service) holdPublication(ctx context.Context, dl *sqlite.Download, pub 
 }
 
 // interruptedByCurator reports whether an import stopped only because Curator
-// stopped working it (shutdown, drain): its context was cancelled, and the
+// stopped working it (shutdown, drain): its context was cancelled (wherever
+// the cancellation surfaced), and the
 // durable attempt shows no operator cancellation (ADR 0025: an operator's
 // cancel is recorded on the attempt before the worker is signalled).
 func (s *Service) interruptedByCurator(ctx context.Context, dl sqlite.Download, importErr error) bool {
-	if !errors.Is(importErr, context.Canceled) || errors.Is(importErr, ErrImportControl) {
+	cancelled := errors.Is(importErr, context.Canceled) || ctx.Err() != nil
+	if !cancelled || errors.Is(importErr, ErrImportControl) {
 		return false
 	}
 	local, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)

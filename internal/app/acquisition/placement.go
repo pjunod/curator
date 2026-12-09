@@ -473,7 +473,17 @@ func (s *Service) commitPlacement(ctx context.Context, item domain.MediaItem, sc
 	p, err := s.db.GetPlacement(ctx, id)
 	// A committed ordinary attempt is idempotent while its library result
 	// exists. A deliberate reimport after removal gets a new durable generation.
-	for generation := 0; recovery == nil && err == nil && (p.State == "committed" || p.State == "cleaned"); generation++ {
+	for generation := 0; recovery == nil && err == nil && (p.State == "committed" || p.State == "cleaned" || p.State == "rolled_back"); generation++ {
+		if generation >= 1000 {
+			return 0, fmt.Errorf("placement generation limit reached")
+		}
+		// A stage the superseded sweep rolled back is dead: an import in the
+		// same epoch prepares a new generation instead of conflicting with it.
+		if p.State == "rolled_back" {
+			id = fmt.Sprintf("%x", sha256.Sum256([]byte(key+"/"+id)))
+			p, err = s.db.GetPlacement(ctx, id)
+			continue
+		}
 		intact, e := committedPlacementIntact(ctx, p)
 		var present int
 		dbErr := s.db.R.QueryRowContext(ctx, `SELECT count(*) FROM media_files WHERE path=? AND media_item_id=?`, p.Target, p.ItemID).Scan(&present)

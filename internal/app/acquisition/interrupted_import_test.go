@@ -128,3 +128,73 @@ func TestStageOfAnEndedPublicationIsSwept(t *testing.T) {
 		t.Fatalf("library file touched: %q (%v)", got, err)
 	}
 }
+
+// A process that dies mid-import (killed, crashed, its stop timed out) leaves
+// the publication importing with its old deadline. At start it is returned
+// with no deadline before any sweep, so the first poll cannot end it as
+// stalled; an operator-cancelled attempt is left alone.
+func TestImportLeftRunningByThePreviousProcessIsNotEndedAsStalled(t *testing.T) {
+	f := setupV2(t, nil)
+	dl := f.grab(1, epOne)
+	restore := cancelPlacement(t)
+	pub := f.publish("Test.Show.S01E01.job-703.runner-kill", "kill", map[string]string{epOne + ".mkv": "video"})
+	f.complete(dl, pub)
+	if _, err := f.db.W.ExecContext(f.ctx, `UPDATE publications SET state='importing', deadline_at=1`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.db.ReturnPublicationsLeftImporting(f.ctx); err != nil || n != 1 {
+		t.Fatalf("returned %d (%v), want 1", n, err)
+	}
+	p, _ := f.publicationFiles(pub.Path)
+	if p.State != "discovered" || !p.DeadlineAt.IsZero() {
+		t.Fatalf("after start: %s deadline %v, want discovered with no deadline", p.State, p.DeadlineAt)
+	}
+	f.svc.sweepDeadlines(f.ctx, f.cfg, f.runner)
+	if p, _ = f.publicationFiles(pub.Path); p.State != "discovered" {
+		t.Fatalf("after the sweep: %s %q", p.State, p.Error)
+	}
+	restore()
+	f.svc.kickPublicationImports(f.ctx, f.row(dl.ID), f.cfg)
+	if got := f.row(dl.ID); got.State != "imported" {
+		t.Fatalf("after resuming: row %s (%s)", got.State, got.Error)
+	}
+	// An operator's cancellation stands: that publication is not touched.
+	if _, err := f.db.W.ExecContext(f.ctx, `UPDATE publications SET state='importing', deadline_at=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.W.ExecContext(f.ctx, `UPDATE import_attempt_controls SET outcome='pending', requested_at=1, finalized_at=NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.db.ReturnPublicationsLeftImporting(f.ctx); err != nil || n != 0 {
+		t.Fatalf("returned %d (%v) with an operator cancel pending, want 0", n, err)
+	}
+}
+
+// Review finding: the sweep may roll back a stage of the still-open epoch; a
+// later import in that same epoch (a publication requeued for pending media)
+// must prepare a new placement generation, not conflict with the dead one.
+func TestImportAfterItsStageWasSweptPreparesAgain(t *testing.T) {
+	f := setupV2(t, nil)
+	dl := f.grab(1, epOne)
+	restore := cancelPlacement(t)
+	pub := f.publish("Test.Show.S01E01.job-704.runner-sw", "sw", map[string]string{epOne + ".mkv": "video"})
+	f.complete(dl, pub)
+	if n := f.count(`SELECT COUNT(*) FROM import_placements WHERE state='prepared'`); n != 1 {
+		t.Fatalf("prepared placements = %d, want the interrupted one", n)
+	}
+	if _, err := f.db.W.ExecContext(f.ctx, `UPDATE publications SET state='import_failed'`); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.reconcilePlacements(f.ctx)
+	if n := f.count(`SELECT COUNT(*) FROM import_placements WHERE json_extract(data,'$.state')='rolled_back'`); n != 1 {
+		t.Fatalf("rolled back placements = %d, want the swept stage", n)
+	}
+	if _, err := f.db.W.ExecContext(f.ctx, `UPDATE publications SET state='discovered', deadline_at=0`); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+	f.svc.kickPublicationImports(f.ctx, f.row(dl.ID), f.cfg)
+	if got := f.row(dl.ID); got.State != "imported" {
+		t.Fatalf("import after the sweep: row %s (%s)", got.State, got.Error)
+	}
+}

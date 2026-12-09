@@ -145,6 +145,14 @@ func (s *Service) StartImporters(ctx context.Context) {
 		} else if n > 0 {
 			s.log.Info("marked delivery attempts interrupted by the previous process", "attempts", n)
 		}
+		// Imports the previous process left importing (it was killed, crashed
+		// or timed out stopping) were interrupted by Curator, not stalled:
+		// they wait for a fresh start, before any deadline sweep can end them.
+		if n, err := s.db.ReturnPublicationsLeftImporting(ctx); err != nil {
+			s.log.Warn("could not return imports the previous process left running", "err", err)
+		} else if n > 0 {
+			s.log.Info("returned imports interrupted by the previous process", "publications", n)
+		}
 		// A Remove original journaled by the previous process is finished.
 		s.importWG.Add(1)
 		go func() {

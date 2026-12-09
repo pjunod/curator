@@ -901,6 +901,22 @@ func (d *DB) ReturnInterruptedPublication(ctx context.Context, id int64, reason 
 	return d.returnPublicationUncounted(ctx, id, reason, true)
 }
 
+// ReturnPublicationsLeftImporting runs at start, before any poll: every
+// publication still importing belonged to the previous process, which stopped
+// without returning it. Unless an operator cancelled its attempt, it goes back
+// to discovered with no deadline, exactly as ReturnInterruptedPublication.
+func (d *DB) ReturnPublicationsLeftImporting(ctx context.Context) (int64, error) {
+	res, err := d.W.ExecContext(ctx, `UPDATE publications SET state='discovered',
+		error='interrupted: Curator stopped before this import finished', last_stop='', hold_since=0, holds=0, deadline_at=0, updated_at=?
+		WHERE state='importing' AND download_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM import_attempt_controls c JOIN downloads dl
+			ON dl.id=c.download_id AND dl.generation_key=c.generation_key WHERE c.download_id=publications.download_id AND c.outcome IN ('pending','cancelled'))`,
+		time.Now().UnixMilli())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func (d *DB) returnPublicationUncounted(ctx context.Context, id int64, reason string, interrupted bool) (wasHeld bool, err error) {
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
