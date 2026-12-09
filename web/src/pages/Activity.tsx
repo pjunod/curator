@@ -518,7 +518,7 @@ function SearchesView() {
       <button onClick={() => void query.refetch()}>Refresh searches</button>
     </div>}
     {query.data && searches.length === 0 && <section className="activity-empty"><h2>No searches in progress.</h2></section>}
-    {searches.length > 0 && <div className="log-scroll">
+    {searches.length > 0 && <div className="activity-searches">
       <table aria-label="Searches in progress">
         <thead>
           <tr><th>Title</th><th>Season</th><th>Asked by</th><th>State</th><th>Why</th><th>Indexers</th><th>Next try</th></tr>

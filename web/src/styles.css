@@ -3250,6 +3250,19 @@ a.pill-info:hover {
   background: var(--bg-raised);
 }
 
+/* The Searches tab is the whole page, so its table takes the page's height
+   and scrolls with it. Only a table sharing the screen with other work
+   belongs in .log-scroll. Narrow screens scroll it sideways. */
+.activity-searches {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.activity-searches table {
+  margin: 0;
+}
+
 @media (max-width: 900px) {
   /* Narrow screens cannot honour the fixed layout; let the table scroll
      sideways instead of crushing every column. */

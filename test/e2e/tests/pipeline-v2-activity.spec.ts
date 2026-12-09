@@ -64,3 +64,24 @@ test('Choose files imports only an unresolved file of the selected job with an e
   await chooser.getByRole('button', { name: 'Import 1 file', exact: true }).click()
   await expect.poll(() => submitted).toEqual({ mediaItemId: 23, files: [{ path: 'eligible.mkv', season: 1, episodes: [2] }] })
 })
+
+test('Searches fills the page instead of a short scroll box', async ({ page }) => {
+  await mockActivity(page, () => [])
+  const searches = Array.from({ length: 30 }, (_, i) => ({
+    jobId: 500 + i, mediaItemId: 40 + i, title: `Show ${i + 1}`, copyId: 0, season: 1, askedBy: 'automatic',
+    state: 'queued', position: i + 1, reason: 'season_queue', detail: 'queued behind another season search',
+    answered: 0, indexers: 0, releases: 0,
+  }))
+  await page.route('**/api/v1/acquisition/searches', route => route.fulfill({ json: { searches } }))
+  await page.goto('/activity#searches')
+  const table = page.getByRole('table', { name: 'Searches in progress' })
+  await expect(table.getByRole('row')).toHaveCount(31)
+  // The wrapper must not cap the height: every row is laid out, and the page scrolls.
+  const box = table.locator('xpath=..')
+  const [scrollHeight, clientHeight] = await box.evaluate(el => [el.scrollHeight, el.clientHeight])
+  expect(scrollHeight).toBe(clientHeight)
+  expect(clientHeight).toBeGreaterThan(1000)
+  const last = table.getByRole('row', { name: /Show 30/ })
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport({ ratio: 1 })
+})
