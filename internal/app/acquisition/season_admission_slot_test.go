@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -215,5 +218,161 @@ func TestShortDeferralKeepsTheAdmissionSlot(t *testing.T) {
 	_, err = runStep(t, svc, db)
 	if deferralReason(err) != "waiting for admitted season comparison" {
 		t.Fatalf("second season = %v, want it to wait behind the holder", err)
+	}
+}
+
+// addSeries queues one more season comparison, for another series.
+func addSeries(t *testing.T, svc *Service, db *sqlite.DB, tmdb int) {
+	t.Helper()
+	ctx := context.Background()
+	id, err := db.CreateMediaItem(ctx, domain.MediaItem{
+		Kind: domain.KindSeries, Title: "Show " + strconv.Itoa(tmdb), SortTitle: "show " + strconv.Itoa(tmdb), Year: 2022,
+		IDs: domain.ExternalIDs{TMDB: int64(tmdb)}, Monitored: true, Path: t.TempDir(),
+		Seasons: []domain.Season{{Number: 1, Monitored: true, Episodes: []domain.Episode{
+			{SeasonNumber: 1, EpisodeNumber: 1, Title: "Start", Monitored: true, AirDate: "2022-01-01"},
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.enqueueSeason(ctx, id, 0, 1, "test", true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Workers that find the slot free at the same moment cannot both take it:
+// the claim is one conditional write, so exactly one wins.
+func TestConcurrentAdmissionsTakeTheSlotOnce(t *testing.T) {
+	ctx := context.Background()
+	svc, db, _, _ := admissionFixture(t)
+	for i := 0; i < 6; i++ {
+		addSeries(t, svc, db, 300+i)
+	}
+	var jobs []domain.Job
+	for i := 0; i < 8; i++ {
+		j, err := db.ClaimJob(ctx, "worker-"+strconv.Itoa(i), nil, time.Hour)
+		if err != nil {
+			t.Fatalf("claim %d: %v", i, err)
+		}
+		jobs = append(jobs, j)
+	}
+	var ready, start sync.WaitGroup
+	ready.Add(len(jobs))
+	start.Add(1)
+	results := make(chan bool, len(jobs))
+	errs := make(chan error, len(jobs))
+	for _, j := range jobs {
+		go func(j domain.Job) {
+			var p seasonCheckpoint
+			_ = json.Unmarshal([]byte(j.Payload), &p)
+			taken, err := db.SeasonSlotTaken(ctx, j.ID, p.Manual, false)
+			if err != nil || taken {
+				errs <- fmt.Errorf("job %d saw the slot taken before anyone claimed it: %v", j.ID, err)
+			}
+			ready.Done()
+			start.Wait()
+			p.Started, p.Deadline, p.Stage = time.Now(), time.Now().Add(24*time.Hour), "season"
+			ok, err := svc.claimSeasonSlot(ctx, j, p, false)
+			if err != nil {
+				errs <- err
+			}
+			results <- ok
+		}(j)
+	}
+	ready.Wait()
+	start.Done()
+	won := 0
+	for range jobs {
+		if <-results {
+			won++
+		}
+	}
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if won != 1 {
+		t.Fatalf("%d comparisons took the slot at once, want 1", won)
+	}
+}
+
+// A released comparison that is ready and kept out only by the slot waits
+// in line ahead of seasons not yet started, so the holder finishing hands
+// the slot to it rather than to a newcomer.
+func TestReadyReleasedComparisonGoesBeforeNewOnes(t *testing.T) {
+	ctx := context.Background()
+	svc, db, _, indexerID := admissionFixture(t)
+	addSeries(t, svc, db, 400)
+
+	first, _ := runStep(t, svc, db) // backed off for an hour: releases
+	if !checkpointOf(t, db, first.ID).SlotReleased {
+		t.Fatalf("first comparison kept the slot")
+	}
+	second, err := db.ClaimJob(ctx, "holder", nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := checkpointOf(t, db, second.ID)
+	p.Started, p.Deadline, p.Stage = time.Now(), time.Now().Add(24*time.Hour), "season"
+	if ok, err := svc.claimSeasonSlot(ctx, second, p, false); err != nil || !ok {
+		t.Fatalf("second claim = %v %v", ok, err)
+	}
+
+	setRetryAt(t, db, indexerID, time.Time{})
+	makeDue(t, db, first.ID)
+	resumed, err := runStep(t, svc, db)
+	if resumed.ID != first.ID || deferralReason(err) != waitingForSlot {
+		t.Fatalf("resumed job %d = %v, want the first comparison waiting for the slot", resumed.ID, err)
+	}
+	if !checkpointOf(t, db, first.ID).SlotWaiting {
+		t.Fatalf("ready comparison not marked waiting")
+	}
+
+	// The holder finishes. The third season, never started, must not take
+	// the slot from the comparison waiting for it.
+	if err = db.CompleteJob(ctx, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	var third int64
+	if err = db.R.QueryRowContext(ctx, `SELECT id FROM jobs WHERE kind=? AND state='queued' AND id NOT IN (?,?)`, SeasonSearchJobKind, first.ID, second.ID).Scan(&third); err != nil {
+		t.Fatal(err)
+	}
+	if taken, err := db.SeasonSlotTaken(ctx, third, false, false); err != nil || !taken {
+		t.Fatalf("new season may overtake the waiting comparison: taken=%v err=%v", taken, err)
+	}
+	if taken, err := db.SeasonSlotTaken(ctx, first.ID, false, true); err != nil || taken {
+		t.Fatalf("waiting comparison kept out after the holder finished: taken=%v err=%v", taken, err)
+	}
+}
+
+// Short waits in a row without progress count as one long wait: the holder
+// lets the slot go instead of keeping it for hours a minute at a time.
+func TestRepeatedShortWaitsReleaseTheAdmissionSlot(t *testing.T) {
+	ctx := context.Background()
+	svc, db, _, indexerID := admissionFixture(t)
+	setRetryAt(t, db, indexerID, time.Now().Add(time.Minute))
+	first, err := runStep(t, svc, db)
+	if deferralReason(err) != "provider retry delay" {
+		t.Fatalf("first comparison = %v, want a short provider back-off", err)
+	}
+	p := checkpointOf(t, db, first.ID)
+	if p.SlotReleased || p.WaitingSince.IsZero() {
+		t.Fatalf("first short wait = %+v, want the slot kept and the wait timed", p)
+	}
+
+	// It has been waiting, a minute at a time, for longer than the limit.
+	p.WaitingSince = time.Now().Add(-slotReleaseAfter - time.Minute)
+	raw, _ := json.Marshal(p)
+	if _, err = db.W.ExecContext(ctx, `UPDATE jobs SET payload=?, run_after=0 WHERE id=?`, string(raw), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := runStep(t, svc, db); again.ID != first.ID || deferralReason(err) != "provider retry delay" {
+		t.Fatalf("second step job %d = %v", again.ID, err)
+	}
+	if !checkpointOf(t, db, first.ID).SlotReleased {
+		t.Fatalf("comparison kept the slot through repeated short waits")
+	}
+	if _, err = runStep(t, svc, db); deferralReason(err) == waitingForSlot {
+		t.Fatalf("second season still queued behind the waiting comparison")
 	}
 }
