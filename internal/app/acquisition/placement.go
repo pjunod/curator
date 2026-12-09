@@ -302,6 +302,63 @@ func committedPlacementIntact(ctx context.Context, p sqlite.Placement) (bool, er
 	return placementPublishedByIdentity(p, info), nil
 }
 
+// priorLibraryIdentity is the identity a placement records for the library
+// file it will replace (PreviousSHA256 and its file generation). Hash once
+// applies to it as to every other library file: when the target is the file
+// Curator's library records at that path (its media_files row's generation
+// is a committed placement) and still the object that placement published
+// (inode, size and mtime, design principle 5), its digest is the recorded
+// one and the file is not read. Only a target with no such record (a
+// historical or scanned file) or whose generation moved is hashed, once.
+// Field data 2026-12-09: reading a 61.5 GB remux over NFS here took hours
+// before the upgrade's stage was even created. A missing target is
+// os.ErrNotExist, as from fileDigestSnapshot.
+func (s *Service) priorLibraryIdentity(ctx context.Context, dest string) (string, string, error) {
+	info, err := os.Lstat(dest)
+	if err != nil {
+		return "", "", err
+	}
+	if info.Mode().IsRegular() {
+		digest, ok, err := s.recordedLibraryDigest(ctx, dest, info)
+		if err != nil {
+			return "", "", err
+		}
+		if ok {
+			return digest, deliveryFileGeneration(info), nil
+		}
+	}
+	digest, _, generation, err := fileDigestSnapshot(ctx, dest)
+	return digest, generation, err
+}
+
+// recordedLibraryDigest returns the digest Curator recorded for the library
+// file at path, when info is still the object its committed placement
+// published. ok is false when there is no such record or the file moved.
+func (s *Service) recordedLibraryDigest(ctx context.Context, path string, info os.FileInfo) (string, bool, error) {
+	custody, err := s.db.GetMediaFileCustodyByPath(ctx, path)
+	if errors.Is(err, sqlite.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if custody.PlacementID == "" || custody.SHA256 == "" {
+		return "", false, nil
+	}
+	p, err := s.db.GetPlacement(ctx, custody.PlacementID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if (p.State != "committed" && p.State != "cleaned") || p.SHA256 != custody.SHA256 ||
+		p.Size != info.Size() || !sameContentGeneration(p.PublishedFileGeneration, info) {
+		return "", false, nil
+	}
+	return custody.SHA256, true, nil
+}
+
 func fileDigestSnapshot(ctx context.Context, path string) (string, int64, string, error) {
 	if err := rejectSymlinks(path, false); err != nil {
 		return "", 0, "", err
@@ -509,7 +566,7 @@ func (s *Service) commitPlacement(ctx context.Context, item domain.MediaItem, sc
 		if err = rejectSymlinks(dest, true); err != nil {
 			return 0, err
 		}
-		previous, _, targetGeneration, e := fileDigestSnapshot(ctx, dest)
+		previous, targetGeneration, e := s.priorLibraryIdentity(ctx, dest)
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return 0, e
 		}

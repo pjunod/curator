@@ -375,7 +375,10 @@ other client keeps the established path and records its failures the same way.
   authority, and the placement proves each file it copies against it in the
   copy stream (nothing is read back; a same-filesystem placement is a hard
   link). When the publication was copied across volumes a linked file is
-  hashed once, so every placed byte is verified once.
+  hashed once, so every placed byte is verified once. The library file an
+  upgrade replaces is not read either when Curator placed it and it is
+  still that object (its recorded size, inode and mtime); only a file with
+  no record, or one changed since, is hashed.
 - **Which attempt wins a destination** is Curator's own record
   (`wantable_attempts`: the download it last chose for each wantable), never
   generation ids or arrival time. A file from another attempt is

@@ -775,8 +775,11 @@ the authority for its bytes: the placement hashes its copy as it writes and
 compares that with the manifest, and later decisions (resuming an import,
 reconciling after a restart, cleaning up the publication) are made from the
 identity Curator recorded — size, inode and modification time — not by
-reading the file again. A library file with no such record (a historical or
-v1 import) is hashed once when cleanup needs it.
+reading the file again. That includes the library file an upgrade
+replaces: its digest is the one recorded when Curator placed it, as long as
+the file is still that object. A library file with no such record (a
+historical or v1 import, or a file changed since Curator placed it) is
+hashed once when an upgrade or cleanup needs it.
 
 What still reads whole files is background proof work: a duplicate is hashed
 against the library file it matches before its payload is deleted, and
