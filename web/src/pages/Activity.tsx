@@ -141,6 +141,8 @@ export function ActivityPage() {
   const [storageSearch, setStorageSearch] = useState('')
   const [storageRoot, setStorageRoot] = useState(0)
   const storageAll = useQuery({ queryKey: storageActivityKey(0, ''), queryFn: () => getStorageActivity(), refetchInterval: 4000, retry: false })
+  // A store removed while chosen falls back to every store, as the select shows.
+  const storageRootShown = storageAll.data?.stores.some(s => s.rootId === storageRoot) ? storageRoot : 0
   const [scope, setScope] = useState<ActivityScope>(() => new URLSearchParams(window.location.search).get('scope') === 'imports' ? 'imports' : 'all')
   const [linkedJob] = useState(() => new URLSearchParams(window.location.search).get('job'))
   const [search, setSearch] = useState(() => linkedJob && /^\d+$/.test(linkedJob) ? `#${linkedJob}` : '')
@@ -345,11 +347,11 @@ export function ActivityPage() {
     {activityTabs}
     {panel === 'storage' && <><div className="activity-toolbar">
       <input type="search" aria-label="Find a title or release" placeholder="Find a title or release" value={storageSearch} onChange={event => setStorageSearch(event.target.value)} />
-      <select aria-label="Store" value={storageRoot} onChange={event => setStorageRoot(Number(event.target.value))}>
+      <select aria-label="Store" value={storageRootShown} onChange={event => setStorageRoot(Number(event.target.value))}>
         <option value={0}>All stores</option>
         {storageAll.data?.stores.map(s => <option key={s.rootId} value={s.rootId} title={s.path}>{s.name}</option>)}
       </select>
-    </div><StorageView root={storageRoot} search={storageSearch} /></>}
+    </div><StorageView root={storageRootShown} search={storageSearch} /></>}
     {panel === 'disks' && <DisksView />}
     {panel === 'jobs' && <><div className="activity-toolbar">
       <input type="search" aria-label="Find a title or release" placeholder="Find a title or release" value={search} disabled={chooseAll.isPending}

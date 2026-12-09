@@ -312,10 +312,12 @@ func storeFor(stores []StoreInfo, path string) (StoreInfo, bool) {
 	var best StoreInfo
 	found := false
 	clean := filepath.Clean(path)
+	bestLen := -1
 	for _, st := range stores {
 		root := filepath.Clean(st.Path)
-		if (clean == root || strings.HasPrefix(clean, root+string(filepath.Separator))) && (!found || len(root) > len(best.Path)) {
-			best, found = st, true
+		prefix := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
+		if (clean == root || strings.HasPrefix(clean, prefix)) && len(root) > bestLen {
+			best, found, bestLen = st, true, len(root)
 		}
 	}
 	return best, found
