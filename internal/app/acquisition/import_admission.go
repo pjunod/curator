@@ -112,8 +112,8 @@ func (s *Service) floorRefusal(dest importDest, downloadID int64, admit *importT
 	if left >= dest.store.FloorBytes {
 		return ""
 	}
-	return fmt.Sprintf("Waiting on disk: %s is below its %s free-space floor (%s free)",
-		dest.store.Name, storageBytes(dest.store.FloorBytes), storageBytes(*dest.store.FreeBytes))
+	return fmt.Sprintf("is below its %s free-space floor (%s free)",
+		storageBytes(dest.store.FloorBytes), storageBytes(*dest.store.FreeBytes))
 }
 
 // admitToDevice takes a device slot for job, or parks it. It reports whether
@@ -142,9 +142,9 @@ func (s *Service) admitToDevice(dest importDest, job importJob) bool {
 		slot.active++
 		return true
 	}
-	reason := fmt.Sprintf("Waiting on disk: %s is busy (%d of %d imports running)", dest.store.Name, slot.active, limit)
+	reason := fmt.Sprintf("is busy (%d of %d imports running)", slot.active, limit)
 	if dest.store.State() == diskio.StateSaturated {
-		reason = fmt.Sprintf("Waiting on disk: %s is saturated", dest.store.Name)
+		reason = "is saturated"
 	}
 	if job.ticket != nil && s.importJobs[job.dl.ID] == job.ticket {
 		job.ticket.wait = reason
@@ -267,7 +267,7 @@ func (s *Service) runAdmitted(job importJob) {
 	t := job.ticket
 	current := t != nil && s.importJobs[job.dl.ID] == t
 	if current {
-		t.rootID, t.bytes, t.store, t.itemID, t.release = dest.store.RootID, dest.bytes, dest.store.Name, job.dl.MediaItemID, job.dl.ReleaseTitle
+		t.rootID, t.bytes, t.itemID, t.release = dest.store.RootID, dest.bytes, job.dl.MediaItemID, job.dl.ReleaseTitle
 	}
 	s.importMu.Unlock()
 	var admit *importTicket
@@ -323,11 +323,31 @@ func (s *Service) recordFloorDone(job importJob) {
 // waiting on its store or device).
 func (s *Service) ImportWait(download int64) string {
 	s.importMu.Lock()
-	defer s.importMu.Unlock()
+	var root int64
+	why := ""
 	if t := s.importJobs[download]; t != nil && t.queued {
-		return t.wait
+		root, why = t.rootID, t.wait
 	}
-	return ""
+	s.importMu.Unlock()
+	if why == "" {
+		return ""
+	}
+	name := ""
+	for _, st := range s.StoreMap(context.Background()) {
+		if st.RootID == root {
+			name = st.Name
+		}
+	}
+	return waitText(name, why)
+}
+
+// waitText words a store's condition with the store's current name: a
+// ticket keeps only the condition, since the name can change while it waits.
+func waitText(store, why string) string {
+	if store == "" {
+		return "Waiting on disk: its store " + why
+	}
+	return "Waiting on disk: " + store + " " + why
 }
 
 // reviveFloorParked re-offers jobs parked on a floor to the workers once
@@ -371,9 +391,9 @@ type StorageImport struct {
 	DownloadID int64
 	ItemID     int64
 	Release    string
-	Store      string
+	RootID     int64  // the store it writes to
 	State      string // running | waiting
-	Wait       string
+	Wait       string // the store's condition, for waitText
 	Bytes      int64
 	Done       int64
 }
@@ -390,7 +410,7 @@ func (s *Service) StorageImports() []StorageImport {
 		if t.queued {
 			st = "waiting"
 		}
-		out = append(out, StorageImport{DownloadID: id, State: st, Wait: t.wait, Bytes: t.bytes, Store: t.store, ItemID: t.itemID, Release: t.release})
+		out = append(out, StorageImport{DownloadID: id, State: st, Wait: t.wait, Bytes: t.bytes, RootID: t.rootID, ItemID: t.itemID, Release: t.release})
 	}
 	s.importMu.Unlock()
 	for i := range out {

@@ -26,7 +26,7 @@ function Track({ percent, warning }: { percent: number; warning?: boolean }) {
   </div>
 }
 
-export const storageActivityKey = (store: string, search: string) => ['storage-activity', store, search]
+export const storageActivityKey = (root: number, search: string) => ['storage-activity', root, search]
 
 function useOperationActions(onDone: () => void) {
   const [notice, setNotice] = useState<{ text: string; warning: boolean; at: number } | null>(null)
@@ -47,10 +47,13 @@ function StoreRow({ s }: { s: StorageStoreRow }) {
   const state = storeStateLabel(s)
   return <div className="storage-row storage-store-row">
     <StorageIcon name={s.deviceKind === 'raid' ? 'server' : 'database'} />
-    <span className="storage-strong" title={s.path}>{s.name}</span>
+    <div className="storage-store-name" title={s.path}>
+      <div className="storage-strong storage-ellipsis">{s.name}</div>
+      <div className="storage-path storage-ellipsis">{s.path}</div>
+    </div>
     {used === null ? <span /> : <Track percent={used} warning={s.state === 'saturated' || s.belowFloor} />}
-    <span className="muted small">{storeCapacityLabel(s)}</span>
-    <span className={`small${state.warning ? ' storage-warning' : ' muted'}`}>{state.text}</span>
+    <span className="storage-store-capacity muted small">{storeCapacityLabel(s)}</span>
+    <span className={`storage-store-state small${state.warning ? ' storage-warning' : ' muted'}`}>{state.text}</span>
   </div>
 }
 
@@ -82,9 +85,9 @@ function OperationRow({ op, busy, onAct }: { op: StorageOperation; busy: boolean
 }
 
 /** Activity · Storage. */
-export function StorageView({ store, search }: { store: string; search: string }) {
+export function StorageView({ root, search }: { root: number; search: string }) {
   const qc = useQueryClient()
-  const query = useQuery({ queryKey: storageActivityKey(store, search), queryFn: () => getStorageActivity(store, search), refetchInterval: 4000, retry: false })
+  const query = useQuery({ queryKey: storageActivityKey(root, search), queryFn: () => getStorageActivity(root, search), refetchInterval: 4000, retry: false })
   const { act, notice } = useOperationActions(() => void qc.invalidateQueries({ queryKey: ['storage-activity'] }))
   const data = query.data
   return <div className="storage-view">
@@ -95,19 +98,13 @@ export function StorageView({ store, search }: { store: string; search: string }
       {data.stores.map(s => <StoreRow key={s.rootId} s={s} />)}
     </div>}
     {data && data.operations.length === 0 && <section className="activity-empty">
-      <h2>{search || store ? 'No storage activity matches' : 'No storage activity'}</h2>
+      <h2>{search || root ? 'No storage activity matches' : 'No storage activity'}</h2>
       <p className="muted">Offloads, imports writing to a store, moves and watch cleanups show here.</p>
     </section>}
     {data && data.operations.length > 0 && <div className="storage-card" aria-label="Storage operations">
       {data.operations.map(op => <OperationRow key={op.id} op={op} busy={act.isPending} onAct={kind => act.mutate({ op, kind })} />)}
     </div>}
   </div>
-}
-
-/** Store names for the "All stores" select. */
-export function useStoreNames(): string[] {
-  const query = useQuery({ queryKey: storageActivityKey('', ''), queryFn: () => getStorageActivity(), refetchInterval: 4000, retry: false })
-  return query.data?.stores.map(s => s.name) ?? []
 }
 
 /** A title page's Storage activity. Renders nothing when there is none. */

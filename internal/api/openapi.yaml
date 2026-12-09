@@ -2072,9 +2072,10 @@ paths:
       operationId: listStorageActivity
       summary: Offloads, imports in flight, moves and watch cleanups, with per-store capacity
       parameters:
-        - name: store
+        - name: root
           in: query
-          schema: { type: string }
+          description: Only operations on this store (its root folder id).
+          schema: { type: integer, format: int64 }
         - name: search
           in: query
           schema: { type: string }

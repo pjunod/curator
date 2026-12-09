@@ -114,7 +114,6 @@ type importTicket struct {
 	// whether it passed the store's floor, and why it is still waiting.
 	rootID   int64
 	bytes    int64
-	store    string
 	itemID   int64
 	release  string
 	admitted bool

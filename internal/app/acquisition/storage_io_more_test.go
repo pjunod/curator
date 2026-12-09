@@ -3,6 +3,7 @@ package acquisition
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -107,20 +108,20 @@ func TestOffloadRowStateCoversEveryState(t *testing.T) {
 }
 
 func TestMoveRow(t *testing.T) {
-	storeOf := func(p string) string {
+	storeOf := func(p string) storeRef {
 		switch {
 		case len(p) >= 5 && p[:5] == "/mnt/":
-			return "media"
+			return storeRef{"media", 1}
 		case len(p) >= 5 && p[:5] == "/20t/":
-			return "20T"
+			return storeRef{"20T", 2}
 		}
-		return ""
+		return storeRef{}
 	}
 	plan := func(v rematchStored) json.RawMessage { b, _ := json.Marshal(v); return b }
 	queued := moveRow(sqlite.RematchOperation{ID: "m1", TargetItemID: 7, State: "queued", BytesDone: 1, BytesTotal: 10,
 		Plan: plan(rematchStored{Preview: RematchPreview{Source: RematchItemRef{Title: "Old", Folder: "/mnt/Old"}, Target: RematchItemRef{Title: "New", Folder: "/20t/New"}}})}, storeOf)
 	if queued.ID != "move:m1" || queued.Title != "New" || queued.Store != "media" || queued.StoreTo != "20T" ||
-		queued.State != "queued" || queued.Done != 1 || queued.Total != 10 || queued.Unit != "bytes" || !queued.CanCancel {
+		!slices.Equal(queued.roots, []int64{1, 2}) || queued.State != "queued" || queued.Done != 1 || queued.Total != 10 || queued.Unit != "bytes" || !queued.CanCancel {
 		t.Fatalf("queued move: %+v", queued)
 	}
 	same := moveRow(sqlite.RematchOperation{ID: "m2", State: "moving",
@@ -148,7 +149,7 @@ func TestAfterWatchingRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	titleOf := func(int64) string { return "Show" }
-	storeOf := func(string) string { return "media" }
+	storeOf := func(string) storeRef { return storeRef{"media", 1} }
 	row := func(run sqlite.AfterWatchingRun) (StorageOperation, bool) {
 		t.Helper()
 		r, ok, err := svc.afterWatchingRow(ctx, run, titleOf, storeOf)
@@ -227,8 +228,8 @@ func TestStorageImports(t *testing.T) {
 	s := newAdmissionService()
 	reg := transfers.New()
 	s.SetRegistry(reg)
-	s.importJobs[1] = &importTicket{rootID: 1, store: "20T", bytes: 100, itemID: 9, release: "Show.S01E01"}
-	s.importJobs[2] = &importTicket{rootID: 1, store: "20T", bytes: 50, queued: true, wait: "Waiting on disk: 20T is busy"}
+	s.importJobs[1] = &importTicket{rootID: 1, bytes: 100, itemID: 9, release: "Show.S01E01"}
+	s.importJobs[2] = &importTicket{rootID: 1, bytes: 50, queued: true, wait: "is busy"}
 	s.importJobs[3] = &importTicket{queued: true} // no store yet: not listed
 	h := reg.Begin(transfers.Transfer{DownloadID: 1, Stage: "importing"})
 	h.Bytes(40, 200)
@@ -241,10 +242,10 @@ func TestStorageImports(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("imports = %+v", got)
 	}
-	if r := got[1]; r.State != "running" || r.Done != 40 || r.Bytes != 200 || r.ItemID != 9 || r.Release != "Show.S01E01" || r.Store != "20T" {
+	if r := got[1]; r.State != "running" || r.Done != 40 || r.Bytes != 200 || r.ItemID != 9 || r.Release != "Show.S01E01" || r.RootID != 1 {
 		t.Fatalf("running: %+v", r)
 	}
-	if w := got[2]; w.State != "waiting" || w.Wait != "Waiting on disk: 20T is busy" || w.Bytes != 50 || w.Done != 0 {
+	if w := got[2]; w.State != "waiting" || w.Wait != "is busy" || w.Bytes != 50 || w.Done != 0 {
 		t.Fatalf("waiting: %+v", w)
 	}
 	// A finished import's bytes are remembered against its store's floor.
@@ -275,7 +276,7 @@ func TestRunAdmittedParksOrRuns(t *testing.T) {
 	store := StoreInfo{RootID: root.ID, Name: "Media", Path: root.Path, DeviceID: "d", ImportConcurrency: 1, FreeBytes: i64(100), FloorBytes: 80}
 	withStores(svc, store)
 	job := func(id int64) importJob {
-		tk := &importTicket{queued: true, cancel: func() {}}
+		tk := &importTicket{queued: true, rootID: root.ID, cancel: func() {}}
 		svc.importMu.Lock()
 		if svc.importJobs == nil {
 			svc.importJobs = map[int64]*importTicket{}
