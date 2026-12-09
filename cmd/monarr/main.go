@@ -47,6 +47,7 @@ import (
 	"github.com/pjunod/monarr/internal/api"
 	"github.com/pjunod/monarr/internal/app/acquisition"
 	"github.com/pjunod/monarr/internal/app/discover"
+	"github.com/pjunod/monarr/internal/app/diskio"
 	"github.com/pjunod/monarr/internal/app/health"
 	"github.com/pjunod/monarr/internal/app/household"
 	"github.com/pjunod/monarr/internal/app/importlist"
@@ -239,6 +240,13 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	// stop them; WaitImporters drains, in the same shape the jobs queue uses.
 	inflight := transfers.New()
 	acq.SetRegistry(inflight)
+	// Shared disk I/O view (ADR 0032): advisory claims per device, NFS
+	// latency per store and the store map that admission and offloads read.
+	// Nothing here is on the playback or download path.
+	ioClaims := diskio.NewRegistry()
+	ioLatency := diskio.NewMonitor()
+	acq.SetDiskIO(ioClaims, ioLatency)
+	lib.SetScanClaim(acq.HoldScanClaims)
 	// Pipeline v2 cutover, once: every completed directory no publication
 	// claims is frozen as the historical cohort before anything can import
 	// or clean (contract section 3.4). A later start does nothing.
@@ -263,6 +271,26 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	// has no bus event to wake it, and a dead server must not stall the
 	// event loop while it times out.
 	loops.Go(func() { dispatcher.RunDeliveries(ctx) })
+	loops.Go(func() { ioLatency.RunSampler(ctx, nil, diskio.SampleEvery) })
+	loops.Go(func() { acq.RunStoreMap(ctx) })
+	loops.Go(func() {
+		ioClaims.PollPeers(ctx, func(ctx context.Context) []diskio.PeerSource {
+			configs, err := db.ListNotifiers(ctx)
+			if err != nil {
+				return nil
+			}
+			var peers []diskio.PeerSource
+			for _, cfg := range configs {
+				if cfg.Type != "plurx" || !cfg.Enabled {
+					continue
+				}
+				if src, ok := notifierFactory(cfg).(ports.SystemIOSource); ok {
+					peers = append(peers, diskio.PeerSource{Name: cfg.Name, Fetch: src.SystemIO})
+				}
+			}
+			return peers
+		}, diskio.PeerEvery)
+	})
 
 	// API key (Phase 4 compat auth; Phase 5 hardens the native API with it).
 	apiKey, err := db.GetMeta(ctx, api.APIKeySetting)
@@ -545,6 +573,13 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 		Interval:   time.Hour,
 		RunOnStart: true,
 		Fn:         lib.SweepIdentity,
+	}); err != nil {
+		return err
+	}
+	if err := sched.Register(scheduler.Task{
+		Name:     acquisition.JobAfterWatching,
+		Interval: acquisition.AfterWatchingInterval,
+		Fn:       acq.RunAfterWatching,
 	}); err != nil {
 		return err
 	}

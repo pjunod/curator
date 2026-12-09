@@ -11,11 +11,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/pjunod/monarr/internal/app/diskio"
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/filename"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
@@ -67,6 +69,9 @@ type OffloadRequest struct {
 	// Execution only.
 	RequestID       string `json:"requestId,omitempty"`
 	PlanFingerprint string `json:"fingerprint,omitempty"`
+	// AfterWatchingRunID links an offload the after-watching rule started to
+	// its run (ADR 0032); a person's Offload leaves it 0.
+	AfterWatchingRunID int64 `json:"-"`
 }
 
 // OffloadFilePlan is one file the Offload deletes.
@@ -695,7 +700,7 @@ func (s *Service) reviewedOffload(ctx context.Context, req OffloadRequest) (sqli
 	}
 	return sqlite.OffloadRecord{
 		Op: sqlite.OffloadOperation{ID: newOffloadID(), RequestID: req.RequestID, Fingerprint: req.PlanFingerprint, State: "queued", ItemID: req.ItemID,
-			Scope: p.Scope, Plan: raw, FilesTotal: len(plan.files), BytesTotal: p.Bytes},
+			Scope: p.Scope, Plan: raw, FilesTotal: len(plan.files), BytesTotal: p.Bytes, AfterWatchingRunID: req.AfterWatchingRunID},
 		Files: plan.files, Movie: plan.movie, Whole: plan.whole, Seasons: plan.seasons, Episodes: plan.episodes,
 	}, plan, nil
 }
@@ -807,15 +812,85 @@ func (s *Service) reserveItem(ctx context.Context, itemID int64, wait time.Durat
 	}, nil
 }
 
+// offloadDevices is the devices an operation's roots sit on, from the store
+// map (ADR 0032), so the per-volume limit and the claims both name the
+// device Settings declares. A root outside every store is its own volume.
+func (s *Service) offloadDevices(ctx context.Context, roots []string) []string {
+	stores := s.StoreMap(ctx)
+	var out []string
+	for _, root := range roots {
+		device := ""
+		if st, ok := storeFor(stores, root); ok {
+			device = st.DeviceID
+		} else {
+			volume, _, _ := strings.Cut(offloadPathIdentity(root, false), ":")
+			device = "fs:" + volume
+		}
+		if !slices.Contains(out, device) {
+			out = append(out, device)
+		}
+	}
+	return out
+}
+
+// offloadYield is why an offload waits for higher-class work on its devices:
+// an import or a playback (Curator's own, or a peer's fresh report). A store
+// below its free-space floor waits only for playback, because the offload is
+// what frees it. "" when nothing outranks it.
+func (s *Service) offloadYield(devices []string) string {
+	reg := s.DiskIO()
+	if reg == nil {
+		return ""
+	}
+	stores := s.StoreMap(context.Background())
+	for _, device := range devices {
+		c, ok := reg.Outranking(device, diskio.ClassOffload)
+		if !ok {
+			continue
+		}
+		name, below := device, false
+		for _, st := range stores {
+			if st.DeviceID == device {
+				name = st.Name
+				below = below || st.BelowFloor()
+			}
+		}
+		if below && c.Class != diskio.ClassPlayback {
+			continue
+		}
+		return offloadWaitReason(name, c)
+	}
+	return ""
+}
+
+func offloadWaitReason(store string, c diskio.Claim) string {
+	who := "Curator"
+	if c.App != "" && c.App != "curator" {
+		who = strings.ToUpper(c.App[:1]) + c.App[1:]
+	}
+	switch c.Class {
+	case diskio.ClassPlayback:
+		return fmt.Sprintf("Waiting on %s: %s is playing from it", store, who)
+	case diskio.ClassImport:
+		return fmt.Sprintf("Waiting on %s: %s is importing to it", store, who)
+	}
+	return fmt.Sprintf("Waiting on %s: %s has higher-priority work on it", store, who)
+}
+
 // launchOffload drives one operation within the process and volume limits.
 func (s *Service) launchOffload(ctx context.Context, op sqlite.OffloadOperation, retryNow bool, release func()) bool {
 	var stored offloadStored
 	_ = json.Unmarshal(op.Plan, &stored)
-	var volumes []string
-	for _, root := range stored.Roots {
-		id := offloadPathIdentity(root, false)
-		volume, _, _ := strings.Cut(id, ":")
-		volumes = append(volumes, volume)
+	volumes := s.offloadDevices(context.WithoutCancel(ctx), stored.Roots)
+	// Only a start waits on the disk. A Stop, or an offload already part
+	// way through (resumed after a restart, or retrying a file), goes on:
+	// holding it would leave the title fenced and half-deleted.
+	if op.State == "queued" {
+		if why := s.offloadYield(volumes); why != "" {
+			release()
+			_ = s.db.SetQueuedOffloadReason(context.WithoutCancel(ctx), op.ID, why)
+			return false
+		}
 	}
 	s.rematchMu.Lock()
 	if s.offloadVolumes == nil {
@@ -843,10 +918,18 @@ func (s *Service) launchOffload(ctx context.Context, op sqlite.OffloadOperation,
 	}
 	s.offloadVolumes[op.ID] = volumes
 	s.rematchMu.Unlock()
+	var claims []func()
+	for _, device := range volumes {
+		claims = append(claims, s.DiskIO().Hold(diskio.Claim{DeviceID: device, Class: diskio.ClassOffload, Kind: "offload",
+			Title: stored.Label, BytesEst: op.BytesTotal}))
+	}
 	s.importWG.Add(1)
 	go func() {
 		defer s.importWG.Done()
 		defer func() {
+			for _, done := range claims {
+				done()
+			}
 			current, err := s.db.GetOffloadOperation(ctx, op.ID)
 			s.rematchMu.Lock()
 			if err != nil || sqlite.OffloadOpen(current.State) {

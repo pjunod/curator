@@ -1,9 +1,13 @@
 # Monarr — Project Status
 
-## A waiting season search lets others go first · 0.58.4
+## A waiting season search lets others go first · 0.59.1
 
 A season search that has to wait more than a few minutes, for instance because every indexer asked Curator to slow down, no longer holds up every other season search.
 The next one starts meanwhile, and the waiting one resumes from where it stopped once no other is running.
+
+## Storage activity, disk limits and after watching · 0.59.0
+
+Activity has **Storage** (offloads, imports, moves, watch cleanups, with each store's free space and state) and **Disks** (who is using each device, Curator and Cinema). Each store gets a free-space floor and a per-device import limit, so a busy USB disk takes one import at a time and stops filling at its floor. A show can keep only its latest watched episodes or seasons and offload the rest on its own ([ADR 0032](docs/adr/0032-storage-io-and-after-watching.md)).
 
 ## One path per publication · 0.58.2
 

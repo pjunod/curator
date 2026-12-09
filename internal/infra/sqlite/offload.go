@@ -33,6 +33,9 @@ type OffloadOperation struct {
 	CreatedAt   int64           `json:"createdAt"`
 	UpdatedAt   int64           `json:"updatedAt"`
 	DismissedAt int64           `json:"-"`
+	// AfterWatchingRunID is the after-watching run that started it (0 = a
+	// person did, from the Offload dialog).
+	AfterWatchingRunID int64 `json:"afterWatchingRunId,omitempty"`
 }
 
 // OffloadOpen reports whether the operation still has work to do.
@@ -50,13 +53,13 @@ func OffloadWorking(state string) bool {
 	return state != "queued" && state != "stopping" && OffloadOpen(state)
 }
 
-const offloadSelect = `SELECT operation_id,request_id,fingerprint,state,media_item_id,scope,plan,result,files_total,bytes_total,bytes_freed,last_error,created_at,updated_at,dismissed_at FROM offload_operations`
+const offloadSelect = `SELECT operation_id,request_id,fingerprint,state,media_item_id,scope,plan,result,files_total,bytes_total,bytes_freed,last_error,created_at,updated_at,dismissed_at,after_watching_run_id FROM offload_operations`
 
 func scanOffload(row rowScanner) (OffloadOperation, error) {
 	var op OffloadOperation
 	var plan, result string
 	err := row.Scan(&op.ID, &op.RequestID, &op.Fingerprint, &op.State, &op.ItemID, &op.Scope, &plan, &result,
-		&op.FilesTotal, &op.BytesTotal, &op.BytesFreed, &op.LastError, &op.CreatedAt, &op.UpdatedAt, &op.DismissedAt)
+		&op.FilesTotal, &op.BytesTotal, &op.BytesFreed, &op.LastError, &op.CreatedAt, &op.UpdatedAt, &op.DismissedAt, &op.AfterWatchingRunID)
 	op.Plan, op.Result = json.RawMessage(plan), json.RawMessage(result)
 	return op, err
 }
@@ -167,9 +170,9 @@ func (d *DB) createOffloadOperation(ctx context.Context, rec OffloadRecord, link
 	if len(op.Result) == 0 {
 		op.Result = json.RawMessage(`{}`)
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO offload_operations(operation_id,request_id,fingerprint,state,media_item_id,scope,plan,result,files_total,bytes_total,bytes_freed,last_error,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,0,'',?,?)`,
-		op.ID, op.RequestID, op.Fingerprint, op.State, op.ItemID, op.Scope, string(op.Plan), string(op.Result), op.FilesTotal, op.BytesTotal, now, now); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO offload_operations(operation_id,request_id,fingerprint,state,media_item_id,scope,plan,result,files_total,bytes_total,bytes_freed,last_error,created_at,updated_at,after_watching_run_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,0,'',?,?,?)`,
+		op.ID, op.RequestID, op.Fingerprint, op.State, op.ItemID, op.Scope, string(op.Plan), string(op.Result), op.FilesTotal, op.BytesTotal, now, now, op.AfterWatchingRunID); err != nil {
 		return op, false, err
 	}
 	for _, f := range rec.Files {

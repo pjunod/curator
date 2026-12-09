@@ -88,7 +88,7 @@ code has no code. These payload fields and codes are now a contract. The
 admission rule is unchanged: a started comparison holds the slot; a manual
 one waits only behind open manual ones, an automatic one behind any.
 
-## Addendum — a waiting comparison lets the admission slot go (0.58.4, 2026-12-08)
+## Addendum — a waiting comparison lets the admission slot go (0.59.1, 2026-12-08)
 
 **Why.** The 0.58.3 addendum lets a comparison decide without an indexer
 that is backing off, but only once another indexer has answered. When every

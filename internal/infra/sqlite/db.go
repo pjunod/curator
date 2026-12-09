@@ -134,6 +134,8 @@ var requiredColumns = []struct{ table, column string }{
 	{"rematch_operations", "dismissed_at"}, {"notifier_deliveries", "media_item_id"}, {"notifier_deliveries", "file_results_json"}, {"search_records", "trigger"},
 	{"runner_history_cursors", "deliveries_after"}, {"runner_history_cursors", "history_read"}, {"storage_change_review_paths", "path"},
 	{"media_files", "hdr_tier"}, {"media_items", "disc_el"},
+	{"root_folders", "device_id"}, {"root_folders", "free_floor_bytes"}, {"root_folders", "import_concurrency"},
+	{"after_watching_rules", "acknowledged_at"}, {"after_watching_runs", "state"}, {"offload_operations", "after_watching_run_id"},
 }
 
 // verifySchema refuses to start on a database that goose considers migrated

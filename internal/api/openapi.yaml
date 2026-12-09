@@ -2037,6 +2037,162 @@ paths:
             application/json:
               schema: { type: object, additionalProperties: true }
 
+  /system/io:
+    get:
+      operationId: getSystemIO
+      summary: Shared disk I/O view (ADR 0032), advisory only
+      description: >
+        Curator's device map, its live claims and the NFS latency state it
+        observes per store. Field names are snake_case: this is the
+        cross-app contract peers (Cinema) read. With include=peers, each
+        configured peer's last report is added; a peer older than 60 s is
+        unknown and never blocks anything.
+      parameters:
+        - name: include
+          in: query
+          schema: { type: string, enum: [peers] }
+      responses:
+        "200":
+          description: Devices, claims and, on request, peers.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /system/stores:
+    get:
+      operationId: getStoreMap
+      summary: Every library store with its device, free-space floor and import limit
+      responses:
+        "200":
+          description: The cached store map; settings that are not set show their automatic value.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /activity/storage:
+    get:
+      operationId: listStorageActivity
+      summary: Offloads, imports in flight, moves and watch cleanups, with per-store capacity
+      parameters:
+        - name: store
+          in: query
+          schema: { type: string }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Live work first, then recent finished work.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /activity/storage/{id}/dismiss:
+    post:
+      operationId: dismissStorageOperation
+      summary: Hide a finished storage operation
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Dismissed. }
+        "404": { description: No such operation. }
+        "409": { description: The operation cannot be dismissed. }
+  /activity/storage/{id}/cancel:
+    post:
+      operationId: cancelStorageOperation
+      summary: Stop a storage operation that can be stopped
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Stop requested. }
+        "404": { description: No such operation. }
+        "409": { description: The operation cannot be stopped. }
+  /library/{id}/storage-activity:
+    get:
+      operationId: getItemStorageActivity
+      summary: Storage operations for one title
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: This title's offloads, imports, moves and watch cleanups.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /library/{id}/after-watching:
+    get:
+      operationId: getAfterWatching
+      summary: A show's after-watching rule and what it would do now
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: The rule (null keeps every episode), its plan and the known Cinema users.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+    put:
+      operationId: putAfterWatching
+      summary: Set a show's after-watching rule
+      description: >
+        Saving needs acknowledged=true: what the rule offloads is deleted
+        from this server like any offload.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: The saved rule and its plan.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400": { description: Invalid rule or acknowledgement missing. }
+        "404": { description: No such show. }
+    delete:
+      operationId: deleteAfterWatching
+      summary: Keep every episode of this show
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Rule removed. }
+  /library/{id}/after-watching/preview:
+    post:
+      operationId: previewAfterWatching
+      summary: Dry run of an unsaved after-watching rule
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: What the rule would offload right now; nothing changes.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400": { description: Invalid rule. }
+  /rootfolders/{id}/storage:
+    patch:
+      operationId: updateRootFolderStorage
+      summary: Set a store's device, free-space floor and import concurrency
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: The store as the map now sees it.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400": { description: Invalid settings. }
+        "404": { description: No such store. }
   /activity/selections:
     post:
       operationId: createActivitySelection
@@ -7825,6 +7981,12 @@ components:
             The in-memory importer state. `queued` means the job was accepted
             and is waiting for one of the bounded import workers; `running`
             means a worker owns it. Absent means no importer owns this row.
+        importWait:
+          type: string
+          description: >
+            Why a queued import has not started: its store is below its
+            free-space floor, or its disk is saturated or at its import
+            limit (ADR 0032). Absent when nothing is holding it.
         importControl: { $ref: "#/components/schemas/ImportAttemptStatus" }
         importRetryAttempts: { type: integer, minimum: 0 }
         importBlockedSince: { type: string, format: date-time }

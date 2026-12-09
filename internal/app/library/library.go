@@ -88,8 +88,11 @@ func (MediaAdded) EventType() string { return "media.added" }
 
 // Service wires storage, the metadata providers, and the bus.
 type Service struct {
-	db   *sqlite.DB
-	meta ports.MetadataProvider
+	// scanClaim, when set, records a scan claim on every store's device for
+	// the length of a scan and returns its release (ADR 0032).
+	scanClaim func() func()
+	db        *sqlite.DB
+	meta      ports.MetadataProvider
 	// series is the rest of the chain from ADR 0011, in order, consulted
 	// only when the link before it has nothing usable. TMDB (meta) is the
 	// always-present last link and is not in here.
@@ -1570,3 +1573,6 @@ func (s *Service) DeleteRootFolder(ctx context.Context, id int64) error {
 	}
 	return s.db.DeleteRootFolder(ctx, id)
 }
+
+// SetScanClaim installs the advisory scan claim (ADR 0032).
+func (s *Service) SetScanClaim(hold func() func()) { s.scanClaim = hold }

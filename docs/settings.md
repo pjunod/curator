@@ -147,6 +147,25 @@ accessibility and free space. Deleting a root folder only removes the
 registration — nothing on disk is touched. Items keep their absolute paths,
 so re-adding the same root restores the association.
 
+### Library stores: device, free-space floor, concurrent imports
+
+Under the root folders, **Library stores** sets, per store:
+
+- **Device** — what kind of disk it is (USB disk, Disk, RAID pool, SSD).
+  Click the store's name to give it a device id: stores with the same id are
+  treated as one disk even on different filesystems (two shares of one USB
+  disk). Blank uses the NFS export (`nas:/20T`, the id Cinema reports the same
+  disk under), else the filesystem.
+- **Free-space floor** — an import that would leave less than this waits
+  instead (it is offered again every 15 seconds). Blank is automatic: the
+  smaller of 100 GB and 2% of the store. Type a size such as `500 GB`.
+- **Concurrent imports** — how many imports may write to the device at once
+  (stores on one device share the smallest limit). Blank is automatic: 1 for
+  a USB disk, 2 for a disk, otherwise the worker count. A device whose NFS
+  latency is saturated takes one at a time whatever this says.
+
+Each change saves on its own and says so.
+
 ### Disk scan — repairing folders with recorded media
 
 **Scan now** opens the same **Disk scan** window as **Scan disk** on the
@@ -795,6 +814,9 @@ warning. Read at start.
 ```bash
 MONARR_IMPORT_WORKERS=6
 ```
+
+This is the total; each store's device has its own limit within it (see
+*Library stores* under Root folders).
 
 ## Custom formats
 
