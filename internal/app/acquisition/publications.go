@@ -406,7 +406,11 @@ func (s *Service) runPublicationImport(ctx context.Context, dl sqlite.Download, 
 		return importErr
 	}
 	if importErr != nil && (errors.Is(importErr, context.Canceled) || errors.Is(importErr, ErrImportControl)) {
-		s.returnPublication(ctx, &dl, pub, importErr.Error(), false)
+		if s.interruptedByCurator(ctx, dl, importErr) {
+			s.returnInterruptedPublication(ctx, &dl, pub, importErr.Error())
+		} else {
+			s.returnPublication(ctx, &dl, pub, importErr.Error(), false)
+		}
 		return importErr
 	}
 	if importErr != nil && missingLibraryDestination(importErr, item, dl.CopyID) {
@@ -531,6 +535,34 @@ func (s *Service) holdPublication(ctx context.Context, dl *sqlite.Download, pub 
 	_ = s.db.AddHistory(bg, "import_held", dl.MediaItemID, dl.ReleaseTitle, map[string]any{"publication": pub.Path, "reason": reason})
 }
 
+// interruptedByCurator reports whether an import stopped only because Curator
+// stopped working it (shutdown, drain): its context was cancelled, and the
+// durable attempt shows no operator cancellation (ADR 0025: an operator's
+// cancel is recorded on the attempt before the worker is signalled).
+func (s *Service) interruptedByCurator(ctx context.Context, dl sqlite.Download, importErr error) bool {
+	if !errors.Is(importErr, context.Canceled) || errors.Is(importErr, ErrImportControl) {
+		return false
+	}
+	local, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	a, err := s.db.GetImportAttempt(local, dl.ID, dl.GenerationKey)
+	return err == nil && a.Outcome == ""
+}
+
+// returnInterruptedPublication puts an import Curator itself stopped back to
+// discovered without charging the stop to it: uncounted, and with a fresh
+// deadline on its next start, so the overdue sweep cannot end it as stalled
+// before it resumes (download 3523, 2026-12-09: a finished 61 GB stage was
+// discarded and the title grabbed again).
+func (s *Service) returnInterruptedPublication(ctx context.Context, dl *sqlite.Download, pub sqlite.Publication, reason string) {
+	wasHeld, err := s.db.ReturnInterruptedPublication(context.WithoutCancel(ctx), pub.ID, reason)
+	if err != nil {
+		s.log.Warn("interrupted publication could not be returned", "publication", pub.ID, "err", err)
+		return
+	}
+	s.publicationReturned(ctx, dl, pub, reason, wasHeld)
+}
+
 // returnPublication puts an interrupted import back to discovered (counted on
 // the retry ladder when it failed on the payload, else uncounted). A hold it
 // was in is over: that is recorded once, and the stale "import held:" error
@@ -548,6 +580,12 @@ func (s *Service) returnPublication(ctx context.Context, dl *sqlite.Download, pu
 		s.log.Warn("publication could not be returned", "publication", pub.ID, "err", err)
 		return
 	}
+	s.publicationReturned(ctx, dl, pub, reason, wasHeld)
+}
+
+// publicationReturned records, once, that a returned publication's hold ended.
+func (s *Service) publicationReturned(ctx context.Context, dl *sqlite.Download, pub sqlite.Publication, reason string, wasHeld bool) {
+	bg := context.WithoutCancel(ctx)
 	if !wasHeld {
 		return
 	}

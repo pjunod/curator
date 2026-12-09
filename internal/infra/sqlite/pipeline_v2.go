@@ -888,6 +888,20 @@ func (d *DB) HoldPublicationForEnvironment(ctx context.Context, id int64, reason
 // worker): not counted, bounded by its deadline. A hold it was in is over
 // (wasHeld reports it, so the caller records that once).
 func (d *DB) ReturnPublicationUncounted(ctx context.Context, id int64, reason string) (wasHeld bool, err error) {
+	return d.returnPublicationUncounted(ctx, id, reason, false)
+}
+
+// ReturnInterruptedPublication returns an importing publication that Curator
+// itself stopped (its process shut down or drained; nobody cancelled the
+// attempt). That is not the payload stalling: the time Curator was not working
+// the import is not charged to it, so its deadline is cleared and the next
+// start gives it a fresh one, as after an environment hold. The resumed attempt
+// reuses whatever stage the interrupted one finished.
+func (d *DB) ReturnInterruptedPublication(ctx context.Context, id int64, reason string) (wasHeld bool, err error) {
+	return d.returnPublicationUncounted(ctx, id, reason, true)
+}
+
+func (d *DB) returnPublicationUncounted(ctx context.Context, id int64, reason string, interrupted bool) (wasHeld bool, err error) {
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -900,8 +914,9 @@ func (d *DB) ReturnPublicationUncounted(ctx context.Context, id int64, reason st
 		}
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE publications SET state='discovered', error=?, last_stop='', hold_since=0, holds=0, updated_at=? WHERE id=?`,
-		reason, time.Now().UnixMilli(), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE publications SET state='discovered', error=?, last_stop='', hold_since=0, holds=0,
+		deadline_at=CASE WHEN ? THEN 0 ELSE deadline_at END, updated_at=? WHERE id=?`,
+		reason, interrupted, time.Now().UnixMilli(), id); err != nil {
 		return false, err
 	}
 	return was == "environment", tx.Commit()

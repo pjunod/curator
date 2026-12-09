@@ -540,7 +540,7 @@ they wrap), and the per-row admission-receipt pacing are deleted.
 | `submitting` | 10 min of runner answering "no such token" (unreachable does not count) | `failed{submit}` (provisional) |
 | `downloading` with no `tick` for | 30 min (torrents: 24 h) | reconcile via `/jobs`; absent → `gone` grace |
 | `held` | runner's `deadline_in_s` as received + 5 min | **`held (stale)`** + forced reconciliation; never a curator terminal |
-| publication `discovered`/`importing` | 6 h | `import_failed{stalled}` on the publication; row shows it; a later runner fact cannot change it (it is curator's own work) |
+| publication `discovered`/`importing` | 6 h from the first start; an environment hold or curator's own interruption (shutdown, drain; no operator cancel on the attempt) clears it and the next start sets a fresh one | `import_failed{stalled}` on the publication; row shows it; a later runner fact cannot change it (it is curator's own work) |
 | `awaiting_import` | none — operator-only exit, age shown | — |
 | publication `imported` → `notified` | never fails; outbox owns it | — |
 
