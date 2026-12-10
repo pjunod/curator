@@ -334,8 +334,22 @@ func (d *DB) ParkDownload(ctx context.Context, id int64, reason string) error {
 	return err
 }
 func (d *DB) UpdateJobCheckpoint(ctx context.Context, id int64, owner, payload string, manualSpent bool, backgroundPriority int64) error {
+	n, err := d.updateJobCheckpoint(ctx, id, owner, payload, manualSpent, backgroundPriority, "")
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("discovery lease lost")
+	}
+	return nil
+}
+
+// updateJobCheckpoint writes a leased job's checkpoint if the lease still
+// holds and the extra predicate (SQL over the updated row, "jobs") is true.
+// It reports how many rows it wrote.
+func (d *DB) updateJobCheckpoint(ctx context.Context, id int64, owner, payload string, manualSpent bool, backgroundPriority int64, extra string, extraArgs ...any) (int64, error) {
 	if len(payload) > 2<<20 {
-		return fmt.Errorf("discovery checkpoint exceeds 2 MiB")
+		return 0, fmt.Errorf("discovery checkpoint exceeds 2 MiB")
 	}
 	// The request can land before or after this write. Keep a newer stored
 	// generation, or let the later promotion overwrite this checkpoint. A
@@ -360,17 +374,10 @@ func (d *DB) UpdateJobCheckpoint(ctx context.Context, id int64, owner, payload s
             ELSE jobs.priority END,
           updated_at=incoming.ts
         FROM incoming
-        WHERE jobs.id=? AND state='leased' AND lease_owner=? AND lease_expires_at>incoming.ts`,
-		payload, manualSpent, backgroundPriority, now, domain.JobPriorityInteractive, id, owner)
+        WHERE jobs.id=? AND state='leased' AND lease_owner=? AND lease_expires_at>incoming.ts`+extra,
+		append([]any{payload, manualSpent, backgroundPriority, now, domain.JobPriorityInteractive, id, owner}, extraArgs...)...)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return errors.New("discovery lease lost")
-	}
-	return nil
+	return res.RowsAffected()
 }

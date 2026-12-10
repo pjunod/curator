@@ -87,3 +87,54 @@ deferral reason the queue stores on the row. Reasons map to stable codes
 code has no code. These payload fields and codes are now a contract. The
 admission rule is unchanged: a started comparison holds the slot; a manual
 one waits only behind open manual ones, an automatic one behind any.
+
+## Addendum — a waiting comparison lets the admission slot go (0.59.4, 2026-12-08)
+
+**Why.** The 0.58.3 addendum lets a comparison decide without an indexer
+that is backing off, but only once another indexer has answered. When every
+indexer is backing off, or none has answered yet, the comparison still
+waits, and because a started comparison held the single admission slot while
+it waited, every other season search queued behind it for hours (field
+report 2026-12-08: The Gilded Age S4 waited on a backed-off indexer with
+about 36 season searches behind it). The slot exists so that one season's
+discovery runs at a time, not so that a comparison can reserve the queue
+while it is not running.
+
+**Release.** A started comparison lets the slot go (`slotReleased` in its
+checkpoint) once it has waited without progress for more than five minutes:
+either one step ends deferred more than five minutes ahead, or several
+shorter waits in a row add up to it (`waitingSince` is set at the first wait
+after progress, where progress is starting, another page asked, a scope
+finished or releases found; failures and retry times are not progress). Its
+evidence (`started`, `deadline`, `revision`, `scopes`, `releases`) is kept as
+it was. A single short wait (an indexer retry, the two-minute stall grace)
+keeps the slot, so a comparison about to go on is not overtaken. Settling
+the slot never changes a step's outcome: if the write fails it is logged and
+settled again after the next step.
+
+**Claim.** Taking the slot, on first admission and on resume, is one
+conditional write of the checkpoint: it succeeds only if no other comparison
+keeps this one out, so workers that find the slot free at the same moment
+cannot both take it. The count read before first admission is advisory, to
+skip the capacity reads when the slot is plainly taken.
+
+**Resume.** When a released comparison runs again it first claims the slot.
+If it is kept out (same allowance rule: a manual one waits only behind
+manual holders), it sets `slotWaiting`, defers a minute with "waiting for
+admitted season comparison" and keeps its checkpoint. A comparison that is
+`slotWaiting` keeps every comparison not yet started out of the slot, and
+later waiting ones (by job id), so the holder finishing hands the slot to
+the oldest comparison ready to go on and a resumer cannot be overtaken until
+its deadline. Any other outcome of its step clears `slotWaiting`. A holder
+never yields to a resumer, so the two cannot livelock, and at most one
+comparison per allowance class holds the slot at any time. The capacity
+check that gated the first admission is not repeated: it was paid when the
+comparison started, and its 24-hour deadline still applies (a resumer past
+it refreshes as before). Every path that discards the evidence (refresh,
+replan, a changed snapshot or revision) clears the slot fields too.
+
+**Contract.** `slotReleased`, `slotWaiting` and `waitingSince` are checkpoint
+fields, omitted when unset; checkpoints written before them read as holding
+the slot. The admission rule in the 0.58.3 addendum now reads: a started
+comparison holds the slot unless it has released it, and a released one
+ready to go on waits ahead of comparisons not yet started.
