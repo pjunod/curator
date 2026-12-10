@@ -35,6 +35,44 @@ async function emptyActivity(page: Page) {
   await page.route('**/api/v1/system/tasks', route => route.fulfill({ json: [] }))
 }
 
+test('storage comparison previews impact, waits for refresh and accepts exact reviewed identities', async ({ page }) => {
+  await emptyActivity(page)
+  const expectedIdentity = 'linux-v1\u0000ext4\u0000UUID=original-volume\u0000/'
+  const observedIdentity = 'linux-v1\u0000ext4\u0000UUID=replacement-volume\u0000/'
+  let accepted = false
+  let submitted: Record<string, unknown> | undefined
+  const root = { owner: 'Curator', role: 'downloads', status: 'unavailable', path: '/completed/replacement', observedAt: new Date().toISOString(), storageIdentity: expectedIdentity, observedStorageIdentity: observedIdentity, error: 'Expected storage changed: original volume; observed replacement volume' }
+  await page.route('**/api/v1/system/storage-observations', route => route.fulfill({ json: { roots: [{ ...root, ...(accepted ? { storageIdentity: observedIdentity, error: '' } : {}) }], cleanup: {} } }))
+  let previews = 0
+  let releasePreview: (() => void) | undefined
+  await page.route('**/api/v1/downloads/inventory/storage-change/preview', async route => {
+    previews++
+    if (previews > 1) await new Promise<void>(resolve => { releasePreview = resolve })
+    expect(route.request().postDataJSON()).toMatchObject({ root: root.path, expectedIdentity, observedIdentity })
+    await route.fulfill({ json: { root: root.path, expectedIdentity, observedIdentity, reviewToken: `exact-review-${previews}`, expectedDescription: 'ext4 · original volume', observedDescription: 'ext4 · replacement volume', existingPayloads: 2, existingRequests: 3, inFlightRequests: 1, activeImports: 0 } })
+  })
+  await page.route('**/api/v1/downloads/inventory/storage-change/accept', async route => { submitted = route.request().postDataJSON(); accepted = true; await route.fulfill({ status: 204 }) })
+  await page.goto('/settings#library-folders')
+  await page.getByRole('button', { name: 'Review replacement storage' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Review replacement storage' })
+  await expect(dialog.getByText(/Existing jobs keep their original storage requirements/)).toBeVisible()
+  await expect(dialog.getByText('ext4 · original volume')).toBeVisible()
+  await expect(dialog.getByText('ext4 · replacement volume')).toBeVisible()
+  await inViewport(dialog.getByRole('heading'))
+  await screenshot(page, 'storage-comparison')
+  const accept = dialog.getByRole('button', { name: 'Accept replacement storage' })
+  await dialog.getByRole('button', { name: 'Refresh review' }).click()
+  await expect(dialog.getByText('Checking the current drive and affected requests…')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Accept replacement storage', disabled: false })).toHaveCount(0)
+  await expect.poll(() => releasePreview !== undefined).toBe(true)
+  releasePreview!()
+  await expect(accept).toBeEnabled()
+  await accept.click()
+  await expect(dialog).toHaveCount(0)
+  expect(submitted).toMatchObject({ root: root.path, expectedIdentity, observedIdentity, reviewToken: 'exact-review-2' })
+  await inViewport(page.getByRole('status').filter({ hasText: 'Replacement storage accepted' }))
+})
+
 async function fileReviewFixture(page: Page, kind: 'movie' | 'series' = 'movie') {
   let files = [{ id: 44, path: '/library/Reviewed/file.mkv', size: 1234, episodeIds: kind === 'series' ? [101, 102] : [], copyId: 0,
     fileGeneration: 'file-generation-44', sourceGeneration: 'source-generation-44', sourceTransfer: 'transfer-44', sourceRelease: 'Reviewed.Source', sourceGuid: 'source-guid', sourceIndexerId: 8, sourceIndexer: 'Indexer' }]

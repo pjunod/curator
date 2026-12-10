@@ -2021,14 +2021,14 @@ review fences when you select a parent or child of the recorded payload folder.
 
 ### Review intentional replacement of download storage
 
-Returning the expected mount recovers automatically. An intentional
-replacement is reviewed with `POST /api/v1/downloads/inventory/storage-change/preview`,
-which compares both identities and the counts of existing payloads and
-pre-change requests, including work still in flight, and accepted with
-`POST /api/v1/downloads/inventory/storage-change/accept`. The web app has no
-screen for this review.
+Settings → Library folders lists any download folder whose drive no longer
+matches the recorded one under **Changed download drives**. Returning the
+expected mount recovers automatically. For an intentional replacement, open
+**Review replacement storage** to compare both identities and the counts of
+existing payloads and pre-change requests, including work still in flight.
+Refresh the review if custody changes before acceptance.
 
-Acceptance verifies future work in that root. Existing
+**Accept replacement storage** verifies future work in that root. Existing
 payload paths and acquisition generations stay fenced for fresh review in that
 root; unrelated roots keep their own custody rules. Acceptance grants no cleanup
 permission over old bytes. Active imports must finish or be cancelled first.

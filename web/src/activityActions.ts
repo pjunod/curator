@@ -97,6 +97,26 @@ export function newActivityRequestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
+export type StorageObservation = {
+  owner: 'Curator' | 'Runner'
+  role: string
+  name?: string
+  path: string
+  status: 'available' | 'unavailable' | 'unknown'
+  observedAt?: string
+  freeBytes?: number
+  totalBytes?: number
+  error?: string
+  storageIdentity?: string
+  observedStorageIdentity?: string
+}
+export type StorageObservations = {
+  roots: StorageObservation[]
+  cleanup: { logicalBytesRemoved?: number; filesRemoved?: number; lastRemovalAt?: string }
+}
+
+export const getStorageObservations = () => request<StorageObservations>('/system/storage-observations')
+
 const operationKeyPrefix = 'curator.activity.operation.'
 export const activityOperationChange = 'curator-activity-operation-change'
 let localOperationIds: string[] = []
