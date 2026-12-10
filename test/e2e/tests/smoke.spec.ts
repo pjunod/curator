@@ -75,17 +75,6 @@ test.describe('API', () => {
 })
 
 test.describe('UI', () => {
-  test('dashboard renders live status from the API', async ({ page, request }) => {
-    const status = await (await request.get('/api/v1/system/status')).json()
-
-    await page.goto('/dashboard')
-    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
-    // The version card shows the real version reported by the API.
-    await expect(page.locator('.card-value').first()).toHaveText(status.version)
-    // The health pill settles on healthy.
-    await expect(page.locator('.pill')).toHaveText('healthy')
-  })
-
   test('system page lists health checks and scheduled tasks', async ({ page }) => {
     await page.goto('/system')
     await expect(page.getByRole('heading', { name: 'System' })).toBeVisible()

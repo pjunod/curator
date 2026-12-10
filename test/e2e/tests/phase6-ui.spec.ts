@@ -37,7 +37,7 @@ test('display picker: layout, palette, and appearance persist independently', as
 })
 
 test('sidebar search finds media and settings sections', async ({ page }) => {
-  await page.goto('/dashboard')
+  await page.goto('/')
   const box = page.getByRole('searchbox', { name: 'Search media and settings' })
 
   await box.fill('test movie')

@@ -16,7 +16,6 @@ import { useQuery } from '@tanstack/react-query'
 import { GlobalSearch } from './globalsearch'
 import { useIsMobile } from './useIsMobile'
 import { useViewportChromeScrollPadding } from './viewportChrome'
-import { Dashboard } from './pages/Dashboard'
 import { SystemPage } from './pages/System'
 import { LibraryPage } from './pages/Library'
 import { AddMediaPage } from './pages/AddMedia'
@@ -146,9 +145,6 @@ function MobileShell(props: { overall: string; version: string; children: React.
             <GlobalSearch />
             <nav className="sheet-nav"><Link to="/requests">Requests</Link><Link to="/account">Account</Link>
               <Link to="/calendar" activeProps={{ className: 'active' }}>Calendar</Link>
-              <Link to="/dashboard" activeProps={{ className: 'active' }}>
-                Dashboard
-              </Link>
               <Link to="/system" activeProps={{ className: 'active' }}>
                 System
                 {props.overall !== 'ok' && <span className={`dot dot-${props.overall}`} aria-label={props.overall} />}
@@ -227,9 +223,6 @@ function OwnerLayout() {
           <Link to="/activity" activeProps={{ className: 'active' }}>
             Activity
           </Link>
-          <Link to="/dashboard" activeProps={{ className: 'active' }}>
-            Dashboard
-          </Link>
           <Link to="/system" activeProps={{ className: 'active' }}>
             System
             {overall !== 'ok' && <span className={`dot dot-${overall}`} aria-label={overall} />}
@@ -261,12 +254,6 @@ const libraryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: LibraryPage,
-})
-
-const dashboardRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/dashboard',
-  component: Dashboard,
 })
 
 interface MediaDetailSearch {
@@ -373,7 +360,6 @@ const accessRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   libraryRoute,
-  dashboardRoute,
   mediaDetailRoute,
   addRoute,
   discoverRoute,

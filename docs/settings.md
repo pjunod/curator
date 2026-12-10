@@ -373,8 +373,8 @@ produce a configuration error rather than a scan of library media.
 Inventory runs at startup and every five minutes through
 `downloads.inventory`. Scans respect server shutdown and keep the
 100,000-entry limit per root. A failed scan preserves the last complete
-inventory. System → Storage shows the last drive observation and cleanup
-status. See [completed folders](usage.md#completed-folders--accounting-survives-an-empty-queue).
+inventory. The System health list reports scan errors and entries that need
+attention. See [completed folders](usage.md#completed-folders--accounting-survives-an-empty-queue).
 
 Storage verification accepts ordinary remounts automatically, including device
 number changes and configured bind aliases. The currently observed mount source
@@ -391,7 +391,7 @@ retention never deletes these file associations or cached inventory.
 
 When a download storage mount is replaced, the inventory keeps its last complete
 counts and reports the changed identity. Restore the original mount to recover automatically. For an intentional
-replacement, use **Review replacement storage** in System → Storage. Existing
+replacement, use **Review replacement storage** in Settings → Library folders. Existing
 jobs keep their prior storage requirements.
 
 ### Completed downloads: where files land, and how Monarr finds them
@@ -1246,8 +1246,8 @@ importing. An explicit Activity Delete can authorize cleanup for that exact
 job generation after Curator verifies its manifest and storage. Saving settings
 or accepting a replacement mount grants no cleanup authority over old files.
 
-Intentional download-storage replacement is reviewed from System → Storage
-under **Download folders**. The action compares the exact expected and observed identities and
+Intentional download-storage replacement is reviewed from Settings → Library
+folders under **Changed download drives**. The action compares the exact expected and observed identities and
 previews affected custody. It applies only to the selected root and cannot grant
 old acquisitions cleanup authority on the replacement volume. Ordinary return of
 the expected storage still recovers automatically without changing settings.

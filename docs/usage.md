@@ -444,7 +444,7 @@ The UI is a PWA: open `http://<host>:7676` on your phone and install it —
 *Add to Home screen* (or the install prompt). It launches full-screen
 with its own icon, and below tablet width the whole app switches to a
 phone layout: bottom tabs for Library / Wanted / Calendar / Activity,
-with a **More** sheet holding Dashboard, System, Settings, Add, the
+with a **More** sheet holding System, Settings, Add, the
 global search, and the Display controls. The selected Plex and Theater
 layouts also adapt the phone navigation. The calendar becomes the agenda —
 the same rich list the desktop view offers, full width: poster, episode,
@@ -1137,15 +1137,11 @@ newly observed history row cannot silently authorize deletion.
 
 ### Completed folders — accounting survives an empty queue
 
-System → Storage shows the last observed capacity and accessibility of Library
-and download folders. Capacity comes from an observation of the root volume and is unavailable
-when there is no valid measurement. A hard-linked file can remain on the volume
-after its download path is removed, so job cleanup does not promise that a
-given number of bytes will become free.
-
-The automatic cleanup panel shows whether cleanup is running and the last
-recorded run or error. Follow **Jobs needing attention** for blocked work or
-**Job history** for job outcomes. **Manage storage folders** opens Settings.
+Settings → Library folders shows the library and download folders. A
+hard-linked file can remain on the volume after its download path is removed,
+so job cleanup does not promise that a given number of bytes will become free.
+When the System health check reports completed-folder entries that need
+attention, it lists them and links to **Manage storage folders**.
 If a download mount has changed, use **Review replacement storage** only for
 an intentional change. See [storage replacement](#review-intentional-replacement-of-download-storage).
 
@@ -2025,11 +2021,12 @@ review fences when you select a parent or child of the recorded payload folder.
 
 ### Review intentional replacement of download storage
 
-System → Storage → Download storage shows the expected and observed mount when storage
-changes. Returning the expected mount recovers automatically. For an intentional
-replacement, open **Review replacement storage** to compare both identities and the
-counts of existing payloads and pre-change requests, including work still in
-flight. Refresh the review if custody changes before acceptance.
+Settings → Library folders lists any download folder whose drive no longer
+matches the recorded one under **Changed download drives**. Returning the
+expected mount recovers automatically. For an intentional replacement, open
+**Review replacement storage** to compare both identities and the counts of
+existing payloads and pre-change requests, including work still in flight.
+Refresh the review if custody changes before acceptance.
 
 **Accept replacement storage** verifies future work in that root. Existing
 payload paths and acquisition generations stay fenced for fresh review in that
@@ -2163,7 +2160,7 @@ The server keeps processing accepted actions after you close the app.
 
 Choose **Move selected to History (keep files)** to clear stopped jobs from
 Needs attention. History keeps the job log. A blocked deletion keeps its
-cleanup record and can be retried from History. System drops its held and overdue import warnings. After the next completed-folder scan, System → Storage shows the retained download and links back to the job. Moving a job to History
+cleanup record and can be retried from History. System drops its held and overdue import warnings. Moving a job to History
 changes its visibility. Use **Delete selected** to request file removal.
 
 If an import stopped because its destination filled up, free space and use

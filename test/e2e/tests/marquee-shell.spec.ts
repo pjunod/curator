@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test'
 // test is the regression for the shell remounting the page: choosing or
 // leaving Marquee must restyle the current page in place at every width.
 
-const DESTINATIONS = 11
+const DESTINATIONS = 10
 
 function useLayout(page: Page, layout: string) {
   return page.addInitScript((value) => localStorage.setItem('monarr-layout', value), layout)
