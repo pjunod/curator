@@ -1,4 +1,4 @@
-.activity-page-head,.activity-storage-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.activity-page-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
 .activity-feed .activity-tabs { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:10px; }
 .activity-tabs button[aria-pressed='true'] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); }
 .activity-tabs button span { margin-left:6px; color:var(--text-muted); }
@@ -11,7 +11,7 @@
 .activity-attention-row>input { align-self:start; margin-top:3px; }
 .activity-attempt-heading { display:flex; gap:12px; align-items:flex-start; justify-content:space-between; }
 .activity-attempt-heading>div,.activity-row-content { min-width:0; }
-.activity-title,.activity-row-message,.activity-operation-targets,.activity-job-log,.activity-storage-observation { overflow-wrap:anywhere; }
+.activity-title,.activity-row-message,.activity-operation-targets,.activity-job-log { overflow-wrap:anywhere; }
 .activity-title { font-weight:600; }
 .activity-row-message { margin-top:4px; }
 .activity-attempt-heading .pill { flex-shrink:0; max-width:45%; white-space:normal; }
@@ -28,12 +28,6 @@
 .activity-job-log time { color:var(--text-muted); font-size:0.875em; }
 .activity-feed progress { width:100%; accent-color:var(--accent); }
 .activity-release { max-width:65ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.system-tabs { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:20px; }
-.system-tabs button[aria-pressed='true'] { background:var(--accent-soft);color:var(--accent); }
-.system-storage>section { margin-top:22px; }
-.activity-storage-heading { flex-wrap:wrap; }
-.activity-storage-observation { margin:10px 0; }
-.activity-storage-observation p { margin-top:6px; }
 @media(max-width:640px) {
   .activity-attempt { grid-template-columns:minmax(0,1fr); gap:8px; }
   .activity-attention-row { grid-template-columns:auto minmax(0,1fr); }
