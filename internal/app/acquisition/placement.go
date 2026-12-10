@@ -307,27 +307,16 @@ func committedPlacementIntact(ctx context.Context, p sqlite.Placement) (bool, er
 // applies to it as to every other library file: when the target is the file
 // Curator's library records at that path (its media_files row's generation
 // is a committed placement) and still the object that placement published
-// (inode, size and mtime, design principle 5), its digest is the recorded
-// one and the file is not read. Only a target with no such record (a
+// (placementPublishedByIdentity: inode, size and mtime, design principle 5),
+// its digest is the recorded one and the file is not read. Only a target with no such record (a
 // historical or scanned file) or whose generation moved is hashed, once.
 // Field data 2026-12-09: reading a 61.5 GB remux over NFS here took hours
 // before the upgrade's stage was even created. A missing target is
 // os.ErrNotExist, as from fileDigestSnapshot.
 func (s *Service) priorLibraryIdentity(ctx context.Context, dest string) (string, string, error) {
-	info, err := os.Lstat(dest)
-	if err != nil {
-		return "", "", err
-	}
-	if info.Mode().IsRegular() {
-		digest, ok, err := s.recordedLibraryDigest(ctx, dest, info)
-		if err != nil {
-			return "", "", err
-		}
-		if ok {
-			return digest, deliveryFileGeneration(info), nil
-		}
-	}
-	digest, _, generation, err := fileDigestSnapshot(ctx, dest)
+	digest, _, generation, err := fileDigestSnapshotUnlessRecorded(ctx, dest, func(info os.FileInfo) (string, bool, error) {
+		return s.recordedLibraryDigest(ctx, dest, info)
+	})
 	return digest, generation, err
 }
 
@@ -352,14 +341,21 @@ func (s *Service) recordedLibraryDigest(ctx context.Context, path string, info o
 	if err != nil {
 		return "", false, err
 	}
-	if (p.State != "committed" && p.State != "cleaned") || p.SHA256 != custody.SHA256 ||
-		p.Size != info.Size() || !sameContentGeneration(p.PublishedFileGeneration, info) {
+	if (p.State != "committed" && p.State != "cleaned") || p.SHA256 != custody.SHA256 || !placementPublishedByIdentity(p, info) {
 		return "", false, nil
 	}
 	return custody.SHA256, true, nil
 }
 
 func fileDigestSnapshot(ctx context.Context, path string) (string, int64, string, error) {
+	return fileDigestSnapshotUnlessRecorded(ctx, path, nil)
+}
+
+// fileDigestSnapshotUnlessRecorded is fileDigestSnapshot for a file whose
+// identity Curator may already hold: recorded, when not nil, is asked with
+// the file's current stat first, and a digest it returns stands for the
+// file, unread, at that stat's generation.
+func fileDigestSnapshotUnlessRecorded(ctx context.Context, path string, recorded func(os.FileInfo) (string, bool, error)) (string, int64, string, error) {
 	if err := rejectSymlinks(path, false); err != nil {
 		return "", 0, "", err
 	}
@@ -367,6 +363,15 @@ func fileDigestSnapshot(ctx context.Context, path string) (string, int64, string
 	// verify_reads.go). The key is the generation this caller sees now; the
 	// shared result must end at that same generation, as a private read would.
 	pre, err := os.Lstat(path)
+	if recorded != nil && err == nil && pre.Mode().IsRegular() {
+		digest, ok, recordErr := recorded(pre)
+		if recordErr != nil {
+			return "", 0, "", recordErr
+		}
+		if ok {
+			return digest, pre.Size(), deliveryFileGeneration(pre), nil
+		}
+	}
 	if err != nil || !pre.Mode().IsRegular() || deliveryFileGeneration(pre) == "" {
 		return readFileDigestSnapshot(ctx, path)
 	}
@@ -1710,8 +1715,12 @@ func (s *Service) removeCancelledSupersededScratch(ctx context.Context, p sqlite
 //   - the target exists (it verifies as the committed import, holds the prior
 //     file, or holds bytes someone else put there, which are kept): the backup
 //     is superseded and removed;
-//   - the target is missing: a backup whose bytes are the recorded prior file
-//     is renamed back onto it; any other backup is removed;
+//   - the target is missing: a backup that is the prior file is renamed back
+//     onto it; any other backup is removed. The backup is this placement's
+//     own link of the reviewed target, so one that is still that object (the
+//     generation recorded for the target or for the link) is the prior file
+//     by identity, unread, whatever digest was recorded for it; only a
+//     backup that is not is hashed and compared with PreviousSHA256;
 //   - nothing can be proven (an I/O error, a target directory that is not the
 //     one recorded): false, and the next pass decides.
 func (s *Service) settleSupersededBackup(ctx context.Context, p sqlite.Placement) bool {
@@ -1751,7 +1760,10 @@ func (s *Service) settleSupersededBackup(ctx context.Context, p sqlite.Placement
 	if !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	b, _, err := fileDigest(ctx, p.Backup)
+	b, _, _, err := fileDigestSnapshotUnlessRecorded(ctx, p.Backup, func(info os.FileInfo) (string, bool, error) {
+		linked := sameContentGeneration(p.TargetAfterBackupGen, info) || sameContentGeneration(p.TargetFileGeneration, info)
+		return p.PreviousSHA256, linked && p.PreviousSHA256 != "", nil
+	})
 	if err != nil {
 		return false
 	}

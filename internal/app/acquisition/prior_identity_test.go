@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
 // An upgrade records the identity of the library file it replaces. When that
@@ -49,9 +51,23 @@ func TestPriorLibraryIdentityUsesTheRecordUnlessTheFileMoved(t *testing.T) {
 		t.Fatalf("recorded, unchanged target: %s %s (%v), want the recorded digest and current generation unread", digest, generation, err)
 	}
 
-	// The same path, new bytes (a new mtime): the record no longer names
-	// this object, so the file is read.
-	changed := "changed under the record"
+	// A record whose placement is not committed is not trusted.
+	if _, err = f.db.W.ExecContext(f.ctx, `UPDATE import_placements SET data=json_set(data,'$.state','retained') WHERE id=?`, custody.PlacementID); err != nil {
+		t.Fatal(err)
+	}
+	if digest, _, err = f.svc.priorLibraryIdentity(f.ctx, lib); err != nil || digest != truth {
+		t.Fatalf("uncommitted record: %s (%v), want the file read (%s)", digest, err, truth)
+	}
+	if _, err = f.db.W.ExecContext(f.ctx, `UPDATE import_placements SET data=json_set(data,'$.state','committed') WHERE id=?`, custody.PlacementID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same path and size, new bytes and mtime: the record no longer
+	// names this object, so the file is read.
+	changed := "THE LIBRARY COPY"
+	if len(changed) != len(body) {
+		t.Fatal("the rewrite must keep the size, so only the generation decides")
+	}
 	if err = os.WriteFile(lib, []byte(changed), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -77,5 +93,52 @@ func TestPriorLibraryIdentityUsesTheRecordUnlessTheFileMoved(t *testing.T) {
 	// No target at all is os.ErrNotExist, as before.
 	if _, _, err = f.svc.priorLibraryIdentity(f.ctx, filepath.Join(filepath.Dir(lib), "absent.mkv")); !os.IsNotExist(err) {
 		t.Fatalf("missing target: %v, want not exist", err)
+	}
+}
+
+// A superseded upgrade whose target went missing restores its backup when
+// the backup is still the object it linked from the reviewed target, even
+// when the digest recorded for the prior file is not what the bytes hash to
+// (the backup is the prior file by identity). Only a backup that is not that
+// object is decided by its digest.
+func TestSettleSupersededBackupRestoresItsOwnLinkByIdentity(t *testing.T) {
+	f := setupV2(t, nil)
+	dir := t.TempDir()
+	target := filepath.Join(dir, "Episode.mkv")
+	backup := filepath.Join(dir, ".monarr-prior-test")
+	if err := os.WriteFile(backup, []byte("the prior library file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notTheBytes := fmt.Sprintf("%x", sha256.Sum256([]byte("a digest these bytes do not have")))
+	p := sqlite.Placement{ID: "test", Target: target, Backup: backup, PreviousSHA256: notTheBytes,
+		TargetObserved: true, TargetAfterBackupGen: deliveryFileGeneration(info)}
+	if !f.svc.settleSupersededBackup(f.ctx, p) {
+		t.Fatal("the backup was not settled")
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "the prior library file" {
+		t.Fatalf("target %q (%v), want the prior file restored from its own link", got, err)
+	}
+
+	// A backup that is not the linked object, and not the recorded bytes,
+	// is not the prior file: it is removed, as before.
+	if err = os.Rename(target, backup); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Minute)
+	if err = os.Chtimes(backup, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if !f.svc.settleSupersededBackup(f.ctx, p) {
+		t.Fatal("the backup was not settled")
+	}
+	if _, err = os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("target %v, want nothing restored from a backup that is not the prior file", err)
+	}
+	if _, err = os.Lstat(backup); !os.IsNotExist(err) {
+		t.Fatalf("backup %v, want it removed", err)
 	}
 }
