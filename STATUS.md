@@ -1,9 +1,13 @@
 # Monarr — Project Status
 
-## A waiting season search lets others go first · 0.59.1
+## A waiting season search lets others go first · 0.59.4
 
 A season search that has to wait more than a few minutes, for instance because every indexer asked Curator to slow down, no longer holds up every other season search.
 The next one starts meanwhile, and the waiting one resumes from where it stopped once no other is running.
+
+## Stores you can tell apart · 0.59.1
+
+Stores that share a folder name are no longer all called `movies` or `tv`. Each name takes as much of its path as it needs to be unique (`disk1/movies`, `disk2/movies`), and the Storage tab shows each store's full path under its name. The store filter now picks one store by its id; picking `movies` used to match every store with that name.
 
 ## Storage activity, disk limits and after watching · 0.59.0
 

@@ -540,7 +540,7 @@ they wrap), and the per-row admission-receipt pacing are deleted.
 | `submitting` | 10 min of runner answering "no such token" (unreachable does not count) | `failed{submit}` (provisional) |
 | `downloading` with no `tick` for | 30 min (torrents: 24 h) | reconcile via `/jobs`; absent → `gone` grace |
 | `held` | runner's `deadline_in_s` as received + 5 min | **`held (stale)`** + forced reconciliation; never a curator terminal |
-| publication `discovered`/`importing` | 6 h | `import_failed{stalled}` on the publication; row shows it; a later runner fact cannot change it (it is curator's own work) |
+| publication `discovered`/`importing` | 6 h from the first start; an environment hold or curator's own interruption (shutdown, drain; no operator cancel on the attempt) clears it and the next start sets a fresh one | `import_failed{stalled}` on the publication; row shows it; a later runner fact cannot change it (it is curator's own work) |
 | `awaiting_import` | none — operator-only exit, age shown | — |
 | publication `imported` → `notified` | never fails; outbox owns it | — |
 
@@ -1023,6 +1023,9 @@ snake_case; this is the shape a peer serves too:
   150), three samples to change, `ok` after 60 s idle.
 - `class`: `playback > import > offload > scan`. A claim lives while its work
   runs; a reader drops one older than `ttl` seconds.
+- A store's `name` is a display label, unique within one report but not
+  stable: adding a store that shares its folder name lengthens it
+  (`movies` becomes `disk1/movies`). Key on `root_id` or `path`, never `name`.
 - A peer claim is placed on a Curator device by `device_id`, else by the
   peer device's store paths. An undeclared NFS store's `device_id` is its
   export as mounted (`nas:/20T`), so a peer that reports the export matches

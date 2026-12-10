@@ -375,7 +375,10 @@ other client keeps the established path and records its failures the same way.
   authority, and the placement proves each file it copies against it in the
   copy stream (nothing is read back; a same-filesystem placement is a hard
   link). When the publication was copied across volumes a linked file is
-  hashed once, so every placed byte is verified once.
+  hashed once, so every placed byte is verified once. The library file an
+  upgrade replaces is not read either when Curator placed it and it is
+  still that object (its recorded size, inode and mtime); only a file with
+  no record, or one changed since, is hashed.
 - **Which attempt wins a destination** is Curator's own record
   (`wantable_attempts`: the download it last chose for each wantable), never
   generation ids or arrival time. A file from another attempt is
@@ -425,7 +428,10 @@ second generation and the historical directories all take the same path.
 
 - **States**: `discovered → importing → imported | import_failed` (and
   `removed` once every file is gone). Six hours from the first import start
-  is `import_failed{stalled}`, and the want is grabbed again. A directory with no manifest yet waits and is
+  is `import_failed{stalled}`, and the want is grabbed again. Time Curator
+  was not working the import (it shut down or drained mid-copy) does not count:
+  the import resumes with a fresh six hours and reuses the stage it finished.
+  A stage whose download has no publication left to import is swept. A directory with no manifest yet waits and is
   checked again each poll.
 - **The manifest** is `.runner-manifest.json` in the directory, written last as
   the commit marker (a directory without it is not a publication). The digest is

@@ -165,6 +165,21 @@ restart, and publications left in Resolve for their subtitles and `.nfo`s.
     library copy still matching it" is now "still the object the placement
     journal recorded". The verification read budget paces only background
     proofs; reads an import or operator waits on are unpaced.
+    *Amended 2026-12-09 (v0.59.3):* the same holds for the library file an
+    upgrade replaces. The placement's `PreviousSHA256` is the digest of the
+    committed placement that the target's `media_files` row records, when
+    the target is still that placement's published object (size, inode,
+    mtime); only a target with no such record, or whose generation moved,
+    is hashed before its stage is created. Field data from nuc3: reading a
+    61.5 GB library remux over NFS here took six and a half hours, which
+    pushed that upgrade import past the stall deadline. `PreviousSHA256` can
+    now be a digest recorded long before the preview, so no decision deletes
+    a prior file on it alone: a superseded upgrade whose target went missing
+    restores its `.monarr-prior-` backup when the backup is still the object
+    it linked from the reviewed target (by identity, unread), and only a
+    backup that is not that object is decided by its digest. Publication,
+    the rollback-link proof, reconciliation and scratch cleanup still refuse
+    on a mismatch, as before.
 18. **A stage is scratch.** A stage left by an interrupted attempt is
     reused only when the journal recorded it as fully copied and proven;
     otherwise the next attempt deletes it and copies again. This amends ADR

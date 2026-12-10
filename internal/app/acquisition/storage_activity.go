@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +42,8 @@ type StorageOperation struct {
 	StateLabel string `json:"stateLabel"`
 	Store      string `json:"store,omitempty"`
 	StoreTo    string `json:"storeTo,omitempty"`
+	// roots are the stores Store and StoreTo name, for the store filter.
+	roots []int64
 	// Done and Total are the progress, in Unit (bytes | files); Total 0 is
 	// no measured progress.
 	Done       int64  `json:"done,omitempty"`
@@ -84,7 +87,7 @@ type StorageActivity struct {
 // StorageFilter narrows the list.
 type StorageFilter struct {
 	ItemID int64  // one title (the title page)
-	Store  string // a store name
+	RootID int64  // one store
 	Search string // title or release text
 }
 
@@ -105,11 +108,19 @@ func (s *Service) StorageActivity(ctx context.Context, f StorageFilter) (Storage
 		out.Stores = append(out.Stores, row)
 	}
 	since := time.Now().Add(-storageRecent).UnixMilli()
-	storeOf := func(path string) string {
-		if st, ok := storeFor(stores, path); ok {
-			return st.Name
+	nameOf := func(root int64) string {
+		for _, st := range stores {
+			if st.RootID == root {
+				return st.Name
+			}
 		}
 		return ""
+	}
+	storeOf := func(path string) storeRef {
+		if st, ok := storeFor(stores, path); ok {
+			return storeRef{name: st.Name, root: st.RootID}
+		}
+		return storeRef{}
 	}
 	titles := map[int64]string{}
 	titleOf := func(id int64) string {
@@ -156,11 +167,11 @@ func (s *Service) StorageActivity(ctx context.Context, f StorageFilter) (Storage
 		}
 		row := StorageOperation{ID: fmt.Sprintf("import:%d", imp.DownloadID), Kind: "import", ItemID: imp.ItemID,
 			Title: s.importTitle(ctx, imp, titleOf), Action: "Import", State: "running", StateLabel: "Copying to library",
-			Store: imp.Store, Done: imp.Done, Total: imp.Bytes, Unit: "bytes"}
+			Store: nameOf(imp.RootID), roots: []int64{imp.RootID}, Done: imp.Done, Total: imp.Bytes, Unit: "bytes"}
 		if imp.State == "waiting" {
-			row.State, row.StateLabel = "waiting", imp.Wait
-			if row.StateLabel == "" {
-				row.StateLabel = "Waiting for an import worker"
+			row.State, row.StateLabel = "waiting", "Waiting for an import worker"
+			if imp.Wait != "" {
+				row.StateLabel = waitText(row.Store, imp.Wait)
 			}
 		}
 		if live, ok := s.registry.Stage(imp.DownloadID); ok {
@@ -201,7 +212,7 @@ func (s *Service) StorageActivity(ctx context.Context, f StorageFilter) (Storage
 
 	needle := strings.ToLower(strings.TrimSpace(f.Search))
 	for _, op := range ops {
-		if f.Store != "" && op.Store != f.Store && op.StoreTo != f.Store {
+		if f.RootID != 0 && !slices.Contains(op.roots, f.RootID) {
 			continue
 		}
 		if needle != "" && !strings.Contains(strings.ToLower(op.Title), needle) {
@@ -244,7 +255,7 @@ func scopeLabel(kind, scope string, season int, episodes []string) string {
 	return "Whole show"
 }
 
-func (s *Service) offloadRow(ctx context.Context, op sqlite.OffloadOperation, storeOf func(string) string) StorageOperation {
+func (s *Service) offloadRow(ctx context.Context, op sqlite.OffloadOperation, storeOf func(string) storeRef) StorageOperation {
 	var stored offloadStored
 	_ = json.Unmarshal(op.Plan, &stored)
 	var result offloadResult
@@ -255,7 +266,7 @@ func (s *Service) offloadRow(ctx context.Context, op sqlite.OffloadOperation, st
 		row.Title = stored.Label
 	}
 	if len(stored.Roots) > 0 {
-		row.Store = storeOf(stored.Roots[0])
+		row.setStore(storeOf(stored.Roots[0]))
 	}
 	row.State, row.StateLabel = offloadRowState(op)
 	switch {
@@ -312,7 +323,7 @@ func orElse(s, fallback string) string {
 	return fallback
 }
 
-func (s *Service) afterWatchingRow(ctx context.Context, run sqlite.AfterWatchingRun, titleOf func(int64) string, storeOf func(string) string) (StorageOperation, bool, error) {
+func (s *Service) afterWatchingRow(ctx context.Context, run sqlite.AfterWatchingRun, titleOf func(int64) string, storeOf func(string) storeRef) (StorageOperation, bool, error) {
 	row := StorageOperation{ID: fmt.Sprintf("after_watching:%d", run.ID), Kind: "after_watching", ItemID: run.ItemID,
 		Title: titleOf(run.ItemID), Action: "Watch cleanup", StartedAt: run.StartedAt, UpdatedAt: run.UpdatedAt, CanDismiss: true}
 	row.Scope = "After watching"
@@ -320,7 +331,7 @@ func (s *Service) afterWatchingRow(ctx context.Context, run sqlite.AfterWatching
 		row.Scope = fmt.Sprintf("Watched %d+ %s ago", run.WaitDays, map[bool]string{true: "day", false: "days"}[run.WaitDays == 1])
 	}
 	if path, err := s.db.ImportDestination(ctx, run.ItemID, 0); err == nil {
-		row.Store = storeOf(path)
+		row.setStore(storeOf(path))
 	}
 	switch run.State {
 	case "waiting":
@@ -380,7 +391,7 @@ func (s *Service) afterWatchingRow(ctx context.Context, run sqlite.AfterWatching
 	return row, true, nil
 }
 
-func moveRow(op sqlite.RematchOperation, storeOf func(string) string) StorageOperation {
+func moveRow(op sqlite.RematchOperation, storeOf func(string) storeRef) StorageOperation {
 	var stored rematchStored
 	_ = json.Unmarshal(op.Plan, &stored)
 	title := stored.Preview.Target.Title
@@ -388,10 +399,10 @@ func moveRow(op sqlite.RematchOperation, storeOf func(string) string) StorageOpe
 		title = stored.Preview.Source.Title
 	}
 	row := StorageOperation{ID: "move:" + op.ID, Kind: "move", ItemID: op.TargetItemID, Title: title, Action: "Move", Scope: "Re-match",
-		Store: storeOf(stored.Preview.Source.Folder), StoreTo: storeOf(orElse(stored.TargetPath, stored.Preview.Target.Folder)),
 		StartedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, CanCancel: true}
-	if row.StoreTo == row.Store {
-		row.StoreTo = ""
+	row.setStore(storeOf(stored.Preview.Source.Folder))
+	if to := storeOf(orElse(stored.TargetPath, stored.Preview.Target.Folder)); to.root != 0 && !slices.Contains(row.roots, to.root) {
+		row.StoreTo, row.roots = to.name, append(row.roots, to.root)
 	}
 	switch op.State {
 	case "queued", "":
@@ -469,4 +480,18 @@ func (s *Service) CancelStorageOperation(ctx context.Context, id string) error {
 		return s.CancelRematch(ctx, ref)
 	}
 	return fmt.Errorf("%w: %s cannot be cancelled here", ErrStorageOperation, kind)
+}
+
+// storeRef is the store a path is on: its name, shown, and its root, which
+// the store filter matches.
+type storeRef struct {
+	name string
+	root int64
+}
+
+func (op *StorageOperation) setStore(st storeRef) {
+	op.Store = st.name
+	if st.root != 0 {
+		op.roots = append(op.roots, st.root)
+	}
 }

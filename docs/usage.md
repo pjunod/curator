@@ -707,7 +707,8 @@ comparing releases, waiting for an indexer that asked Curator to slow down
 (with its next try), or queued behind another season search — instead of
 "not searched", and the season line says the same. Activity → Searches lists
 every open season search with who asked, why it waits, how many indexers
-have answered, and the next try. A season search no longer waits for an
+have answered, and the next try. The list fills the page and scrolls with
+it, however many searches are open. A season search no longer waits for an
 indexer that is backing off, or whose request allowance ran out, once another
 indexer has answered: it decides on what came back and looks again when that
 indexer returns. One that must wait longer than a few minutes (every indexer
@@ -1490,7 +1491,11 @@ the history sweep.
 offloads, watch cleanups, imports writing to a store or waiting on one,
 re-match moves and source cleanups, each with its progress, store and title.
 A card above shows each store's free space and state (*Saturated*,
-*Strained*, *Below 500 GB floor*, *Idle*). Filter by title or store; finished
+*Strained*, *Below 500 GB floor*, *Idle*), with its full path under its name.
+A store is named by its folder; when two stores share a folder name, each
+name takes as much of the path as it needs to differ (`disk1/movies`,
+`disk2/movies`), so adding a store can lengthen an existing store's name.
+Filter by title or store; finished
 rows can be **Dismiss**ed, a queued move **Cancel**led. A title's page shows
 its own rows under **Storage activity**, with **Re-acquire** on an offload.
 
