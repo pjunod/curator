@@ -114,7 +114,7 @@ Open `http://<host>:7676`. Three things make the app functional, all under
    Add one per collection type. A healthy root shows green with free space.
 3. **An indexer and a download client** — see
    [settings.md](settings.md#indexers). Use the **Test** buttons before
-   adding.
+   adding; an indexer has two, **Test reachability** and **Test search**.
 
 The **System** page shows health checks; anything missing from the list
 above appears there as a warning.
@@ -1858,7 +1858,9 @@ different set of libraries. Library changes apply to subsequent deliveries.
   download client reported. Fix the container mounts so both see the same
   path, or set a **remote path mapping** on the client (Settings →
   Download clients — see `docs/settings.md`).
-- **Search finds nothing** — check the indexer Test passes. With categories
+- **Search finds nothing** — check the indexer's **Test reachability**
+  passes, then run **Test search** for the title: it shows what the indexer
+  returns for those terms before any profile filtering. With categories
   left empty, Monarr routes ebooks to 7000/7020 and audiobooks to 3030;
   explicitly configured indexer categories still override those defaults.
 - **Everything rejected** — read the rejection reasons; usually the

@@ -3645,6 +3645,43 @@ type IndexerInput struct {
 // IndexerInputProtocol defines model for IndexerInput.Protocol.
 type IndexerInputProtocol string
 
+// IndexerSearchTestInput defines model for IndexerSearchTestInput.
+type IndexerSearchTestInput struct {
+	Indexer IndexerInput `json:"indexer"`
+
+	// Query Search terms; blank asks for the latest releases.
+	Query *string `json:"query,omitempty"`
+}
+
+// IndexerSearchTestQuery defines model for IndexerSearchTestQuery.
+type IndexerSearchTestQuery struct {
+	// Query Search terms; blank asks for the latest releases.
+	Query *string `json:"query,omitempty"`
+}
+
+// IndexerSearchTestRelease defines model for IndexerSearchTestRelease.
+type IndexerSearchTestRelease struct {
+	PublishDate *time.Time `json:"publishDate,omitempty"`
+
+	// Seeders Present only when the indexer reported seeders.
+	Seeders *int   `json:"seeders,omitempty"`
+	Size    int64  `json:"size"`
+	Title   string `json:"title"`
+}
+
+// IndexerSearchTestResult defines model for IndexerSearchTestResult.
+type IndexerSearchTestResult struct {
+	// Count Releases that matched, as the indexer reported; when it reports no total, those on the one page returned.
+	Count      int   `json:"count"`
+	DurationMs int64 `json:"durationMs"`
+
+	// Query The terms searched; blank for latest releases.
+	Query string `json:"query"`
+
+	// Releases The first few releases returned, as a sample.
+	Releases []IndexerSearchTestRelease `json:"releases"`
+}
+
 // ItemStatus defines model for ItemStatus.
 type ItemStatus struct {
 	// Active A download is moving; poll every 2 s.
@@ -6511,11 +6548,17 @@ type AddImportListJSONRequestBody = ImportListInput
 // AddIndexerJSONRequestBody defines body for AddIndexer for application/json ContentType.
 type AddIndexerJSONRequestBody = IndexerInput
 
+// TestIndexerSearchJSONRequestBody defines body for TestIndexerSearch for application/json ContentType.
+type TestIndexerSearchJSONRequestBody = IndexerSearchTestInput
+
 // TestIndexerJSONRequestBody defines body for TestIndexer for application/json ContentType.
 type TestIndexerJSONRequestBody = IndexerInput
 
 // UpdateIndexerBudgetJSONRequestBody defines body for UpdateIndexerBudget for application/json ContentType.
 type UpdateIndexerBudgetJSONRequestBody UpdateIndexerBudgetJSONBody
+
+// TestIndexerSearchByIdJSONRequestBody defines body for TestIndexerSearchById for application/json ContentType.
+type TestIndexerSearchByIdJSONRequestBody = IndexerSearchTestQuery
 
 // AddLibraryItemJSONRequestBody defines body for AddLibraryItem for application/json ContentType.
 type AddLibraryItemJSONRequestBody = AddMediaRequest
@@ -6948,7 +6991,10 @@ type ServerInterface interface {
 	// AddIndexer Add an indexer
 	// (POST /indexers)
 	AddIndexer(w http.ResponseWriter, r *http.Request)
-	// TestIndexer Test an indexer config (t=caps)
+	// TestIndexerSearch Search test for an unsaved indexer config
+	// (POST /indexers/search-test)
+	TestIndexerSearch(w http.ResponseWriter, r *http.Request)
+	// TestIndexer Reachability test for an unsaved indexer config
 	// (POST /indexers/test)
 	TestIndexer(w http.ResponseWriter, r *http.Request)
 	// DeleteIndexer Remove an indexer
@@ -6957,7 +7003,10 @@ type ServerInterface interface {
 	// UpdateIndexerBudget Set the saved indexer's rolling daily request cap
 	// (PATCH /indexers/{id})
 	UpdateIndexerBudget(w http.ResponseWriter, r *http.Request, id int64)
-	// TestIndexerById Test a saved indexer with its stored credentials
+	// TestIndexerSearchById Search test for a saved indexer with its stored credentials
+	// (POST /indexers/{id}/search-test)
+	TestIndexerSearchById(w http.ResponseWriter, r *http.Request, id int64)
+	// TestIndexerById Reachability test for a saved indexer with its stored credentials
 	// (POST /indexers/{id}/test)
 	TestIndexerById(w http.ResponseWriter, r *http.Request, id int64)
 	// ListLanguages List the audio languages a profile can require
@@ -9591,6 +9640,20 @@ func (siw *ServerInterfaceWrapper) AddIndexer(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// TestIndexerSearch operation middleware
+func (siw *ServerInterfaceWrapper) TestIndexerSearch(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestIndexerSearch(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // TestIndexer operation middleware
 func (siw *ServerInterfaceWrapper) TestIndexer(w http.ResponseWriter, r *http.Request) {
 
@@ -9648,6 +9711,32 @@ func (siw *ServerInterfaceWrapper) UpdateIndexerBudget(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateIndexerBudget(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestIndexerSearchById operation middleware
+func (siw *ServerInterfaceWrapper) TestIndexerSearchById(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestIndexerSearchById(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13090,6 +13179,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/indexers", wrapper.ListIndexers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers", wrapper.AddIndexer)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers/test", wrapper.TestIndexer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers/search-test", wrapper.TestIndexerSearch)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers/{id}/search-test", wrapper.TestIndexerSearchById)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/indexers/{id}", wrapper.DeleteIndexer)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/indexers/{id}", wrapper.UpdateIndexerBudget)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers/{id}/test", wrapper.TestIndexerById)
