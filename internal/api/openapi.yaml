@@ -1592,7 +1592,10 @@ paths:
   /indexers/test:
     post:
       operationId: testIndexer
-      summary: Test an indexer config (t=caps)
+      summary: Reachability test for an unsaved indexer config
+      description: >-
+        Sends a fresh t=caps request, which costs no API hits. Fails unless the
+        indexer answers with capabilities now; a cached snapshot does not count.
       requestBody:
         required: true
         content:
@@ -1608,6 +1611,67 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+
+  /indexers/search-test:
+    post:
+      operationId: testIndexerSearch
+      summary: Search test for an unsaved indexer config
+      description: >-
+        Runs one real search (t=search, the config's categories) and reports
+        what came back. A blank query asks for the latest releases. A config
+        with the endpoint and API key of a saved indexer is charged as that
+        indexer's search test.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerSearchTestInput" }
+      responses:
+        "200":
+          description: The indexer answered the search.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IndexerSearchTestResult" }
+        "400":
+          description: Search failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /indexers/{id}/search-test:
+    post:
+      operationId: testIndexerSearchById
+      summary: Search test for a saved indexer with its stored credentials
+      description: >-
+        Runs one real search with the saved config. Like a manual search, it
+        is charged to the indexer's interactive request allowance and refused
+        while a provider retry delay is running.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerSearchTestQuery" }
+      responses:
+        "200":
+          description: The indexer answered the search.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IndexerSearchTestResult" }
+        "400":
+          description: Search failed, or the request allowance or a retry delay refused it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /indexers/{id}:
     patch:
@@ -1655,7 +1719,7 @@ paths:
   /indexers/{id}/test:
     post:
       operationId: testIndexerById
-      summary: Test a saved indexer with its stored credentials
+      summary: Reachability test for a saved indexer with its stored credentials
       parameters:
         - name: id
           in: path
@@ -6351,6 +6415,47 @@ components:
           default: 0
           description: Local API-call allowance per rolling day; zero means unlimited. Provider retry delays still apply.
         enabled: { type: boolean, default: true }
+
+    IndexerSearchTestQuery:
+      type: object
+      properties:
+        query:
+          type: string
+          description: Search terms; blank asks for the latest releases.
+
+    IndexerSearchTestInput:
+      type: object
+      required: [indexer]
+      properties:
+        indexer: { $ref: "#/components/schemas/IndexerInput" }
+        query:
+          type: string
+          description: Search terms; blank asks for the latest releases.
+
+    IndexerSearchTestRelease:
+      type: object
+      required: [title, size]
+      properties:
+        title: { type: string }
+        size: { type: integer, format: int64 }
+        publishDate: { type: string, format: date-time }
+        seeders:
+          type: integer
+          description: Present only when the indexer reported seeders.
+
+    IndexerSearchTestResult:
+      type: object
+      required: [query, count, releases, durationMs]
+      properties:
+        query: { type: string, description: The terms searched; blank for latest releases. }
+        count:
+          type: integer
+          description: Releases that matched, as the indexer reported; when it reports no total, those on the one page returned.
+        releases:
+          type: array
+          description: The first few releases returned, as a sample.
+          items: { $ref: "#/components/schemas/IndexerSearchTestRelease" }
+        durationMs: { type: integer, format: int64 }
 
     Indexer:
       allOf:

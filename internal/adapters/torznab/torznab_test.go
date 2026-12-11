@@ -2,8 +2,11 @@ package torznab
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/pjunod/monarr/internal/domain"
@@ -176,6 +179,50 @@ func TestCapsAndErrors(t *testing.T) {
 	bad := New(ports.IndexerConfig{Name: "idx", URL: srv.URL, APIKey: "", Protocol: "torrent"})
 	if _, err := bad.Search(context.Background(), domain.SearchQuery{Q: "x"}); err == nil {
 		t.Error("newznab error XML should surface as an error")
+	}
+}
+
+// TestReachabilityFailsWhenNothingAnswers: the reachability test is the one
+// caller that must not be forgiving. An address with nothing listening is a
+// failed test, not a degraded success.
+func TestReachabilityFailsWhenNothingAnswers(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+	c := New(ports.IndexerConfig{ID: 9101, Name: "gone", URL: url, APIKey: "secret-key", Protocol: "torrent"})
+	err := c.Test(context.Background())
+	var remote *ports.RemoteError
+	if !errors.As(err, &remote) || remote.Category != ports.RemoteTransport {
+		t.Fatalf("Test on a closed port = %v, want a transport failure", err)
+	}
+	// The cause is kept so the failure can be diagnosed, but never the
+	// request URL, which carries the API key.
+	var dial *net.OpError
+	if !errors.As(err, &dial) {
+		t.Errorf("transport cause dropped: %v", err)
+	}
+	if strings.Contains(err.Error(), "secret-key") {
+		t.Errorf("error leaks the API key: %v", err)
+	}
+}
+
+// A URL that does not parse fails both tests with a message that names the
+// URL as configured, never the request URL that carries the API key.
+func TestMalformedURLFailsWithoutTheKey(t *testing.T) {
+	c := New(ports.IndexerConfig{ID: 9102, Name: "typo", URL: "http://prowlarr:9696x/1", APIKey: "secret-key", Protocol: "torrent"})
+	for name, err := range map[string]error{
+		"reachability": c.Test(context.Background()),
+		"search":       func() error { _, e := c.Search(context.Background(), domain.SearchQuery{Q: "x"}); return e }(),
+	} {
+		if err == nil {
+			t.Fatalf("%s test passed on a URL that does not parse", name)
+		}
+		if strings.Contains(err.Error(), "secret-key") {
+			t.Errorf("%s error leaks the API key: %v", name, err)
+		}
+		if !strings.Contains(err.Error(), "9696x") {
+			t.Errorf("%s error does not say which URL is wrong: %v", name, err)
+		}
 	}
 }
 
