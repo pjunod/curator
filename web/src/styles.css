@@ -2206,6 +2206,24 @@ a.pill-info:hover {
   overflow-wrap: anywhere;
 }
 
+/* An indexer search test's sample. Release names are one long dotted word;
+   let them break inside the dialog rather than push it wider than a phone. */
+.search-test-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.search-test-results li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.search-test-results .mono {
+  overflow-wrap: anywhere;
+}
+
 /* ---- labeled rating chips ---- */
 .rating-chip {
   display: inline-flex;

@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { RunnerRecoverySettings } from './Recovery'
 import { ActionDialog, focusActionTrigger } from '../ActionDialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { DownloadClientConfig, DownloadClientInput, IndexerInput } from '../api'
+import type { DownloadClientConfig, DownloadClientInput, IndexerInput, IndexerSearchTestResult } from '../api'
 
 // Default ports per client type; prepopulates the port box.
 const CLIENT_DEFAULT_PORTS: Record<DownloadClientInput['type'], string> = {
@@ -20,12 +20,15 @@ import {
   addIndexer,
   deleteDownloadClient,
   deleteIndexer,
+  fmtBytes,
   getDownloadClients,
   getIndexers,
   testDownloadClient,
   testDownloadClientById,
   testIndexer,
   testIndexerById,
+  testIndexerSearch,
+  testIndexerSearchById,
   updateDownloadClient,
   updateIndexerBudget,
 } from '../api'
@@ -38,7 +41,7 @@ import {
 // information the button exists to produce — *why* it failed — was invisible
 // unless you knew to hover a 9-pixel target, and unreachable entirely on a
 // touch screen.
-function RowTest(props: { run: () => Promise<unknown> }) {
+function RowTest(props: { run: () => Promise<unknown>; label?: string }) {
   const [state, setState] = useState<'idle' | 'busy' | 'ok' | 'error'>('idle')
   const [message, setMessage] = useState('')
   const test = async () => {
@@ -55,11 +58,70 @@ function RowTest(props: { run: () => Promise<unknown> }) {
   return (
     <span className="row-test">
       <button onClick={() => void test()} disabled={state === 'busy'}>
-        {state === 'busy' ? 'Testing…' : 'Test'}
+        {state === 'busy' ? 'Testing…' : (props.label ?? 'Test')}
       </button>{' '}
       {state === 'ok' && <span className="ok-text">✓ reachable</span>}
       {state === 'error' && <span className="error-text test-error">✕ {message}</span>}
     </span>
+  )
+}
+
+// SearchTestDialog is an indexer's search test: one real search, with what
+// came back. Reachability only proves the indexer answers t=caps; this proves
+// the API key may search and that the configured categories return releases.
+// It opens as an ActionDialog so the result lands in the viewport however far
+// down the indexer list the trigger was.
+function SearchTestDialog(props: {
+  name: string
+  charged: boolean
+  run: (query: string) => Promise<IndexerSearchTestResult>
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const fieldId = useId()
+  const search = useMutation({ mutationFn: () => props.run(query.trim()) })
+  const result = search.data
+  return (
+    <ActionDialog title={`Search test · ${props.name || 'new indexer'}`} onClose={props.onClose}>
+      <form className="form-row" onSubmit={(e) => { e.preventDefault(); search.mutate() }}>
+        <label htmlFor={fieldId}>Search for</label>
+        <input id={fieldId} value={query} placeholder="blank = latest releases" onChange={(e) => setQuery(e.target.value)} />
+        <button type="submit" className="btn-accent" disabled={search.isPending}>
+          {search.isPending ? 'Searching…' : 'Run search'}
+        </button>
+      </form>
+      <p className="muted">
+        Runs one search with this indexer's categories.
+        {props.charged && ' It counts against this indexer’s request limit, like a manual search.'}
+      </p>
+      {search.isPending && <p role="status">Searching…</p>}
+      {search.isError && <p role="alert" className="error-text test-error">✕ {search.error.message}</p>}
+      {result && (
+        <div role="status">
+          <p className={result.count > 0 ? 'ok-text' : 'warning-text'}>
+            {result.count > 0
+              ? `✓ ${result.count} release${result.count === 1 ? '' : 's'} for ${result.query ? `“${result.query}”` : 'the latest releases'}`
+              : `The indexer answered, but returned nothing for ${result.query ? `“${result.query}”` : 'the latest releases'}. Check its categories, or try another search.`}
+            {' '}<span className="muted">({result.durationMs} ms)</span>
+          </p>
+          {result.releases.length > 0 && (
+            <ul className="search-test-results">
+              {result.releases.map((r, i) => (
+                <li key={i}>
+                  <span className="mono">{r.title}</span>
+                  <span className="muted">
+                    {[fmtBytes(r.size), r.seeders !== undefined ? `${r.seeders} seeders` : ''].filter(Boolean).join(' · ')}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {result.count > result.releases.length && (
+            <p className="muted">Showing the first {result.releases.length}.</p>
+          )}
+        </div>
+      )}
+    </ActionDialog>
   )
 }
 
@@ -85,6 +147,7 @@ export function AcquisitionSettings() {
   const qc = useQueryClient()
   const indexers = useQuery({ queryKey: ['indexers'], queryFn: getIndexers })
   const [budgetEdit, setBudgetEdit] = useState<{id:number; name:string; enabled:boolean; cap:number} | null>(null)
+  const [searchTest, setSearchTest] = useState<{id?: number; name: string; limited: boolean} | null>(null)
   const saveBudget = useMutation({
     mutationFn: () => updateIndexerBudget(budgetEdit!.id, budgetEdit!.enabled ? budgetEdit!.cap : 0),
     onSuccess: () => { setBudgetEdit(null); void qc.invalidateQueries({queryKey:['indexers']}) },
@@ -184,6 +247,12 @@ export function AcquisitionSettings() {
         {saveBudget.error && <p role="alert">{saveBudget.error.message}</p>}
         <button disabled={saveBudget.isPending || (budgetEdit.enabled && (!Number.isInteger(budgetEdit.cap) || budgetEdit.cap < 1))} onClick={()=>saveBudget.mutate()}>Save request limit</button>
       </ActionDialog>}
+      {searchTest && <SearchTestDialog
+        name={searchTest.name}
+        charged={searchTest.limited}
+        run={(query) => searchTest.id !== undefined ? testIndexerSearchById(searchTest.id, query) : testIndexerSearch(idx, query)}
+        onClose={() => setSearchTest(null)}
+      />}
       <section className="panel" id="indexers">
         <h2>Indexers</h2>
         <p className="muted">
@@ -200,7 +269,8 @@ export function AcquisitionSettings() {
                   <span className="pill pill-neutral">{i.protocol}</span>
                 </td>
                 <td>
-                  <RowTest run={() => testIndexerById(i.id)} />
+                  <RowTest label="Test reachability" run={() => testIndexerById(i.id)} />
+                  <button onClick={(event)=>{focusActionTrigger(event);setSearchTest({id:i.id,name:i.name,limited:(i.dailyRequestCap ?? 0)>0})}}>Test search</button>
                   <button onClick={(event)=>{focusActionTrigger(event);saveBudget.reset();const cap=i.dailyRequestCap ?? 0;setBudgetEdit({id:i.id,name:i.name,enabled:cap>0,cap:cap>0?cap:100})}}>Request limit</button>
                 </td>
                 <td>
@@ -228,7 +298,10 @@ export function AcquisitionSettings() {
             <option value="usenet">usenet</option>
           </select>
           <button onClick={() => testIdx.mutate()} disabled={testIdx.isPending || !idx.url}>
-            Test
+            Test reachability
+          </button>
+          <button onClick={(event) => { focusActionTrigger(event); setSearchTest({ name: idx.name, limited: false }) }} disabled={!idx.url}>
+            Test search
           </button>
           <button className="btn-accent" onClick={() => saveIdx.mutate()} disabled={saveIdx.isPending || !idx.name || !idx.url || (idxLimitEnabled && (!Number.isInteger(idxLimit) || idxLimit < 1))}>
             Add indexer
