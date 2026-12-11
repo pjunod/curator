@@ -559,6 +559,77 @@ func (s *Server) TestIndexer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// searchTestSample is how many releases a search test shows: enough to see
+// that results are real and in the right categories, not a results page.
+const searchTestSample = 5
+
+// TestIndexerSearch implements POST /indexers/search-test: the search test
+// for a config that is not saved yet. With no saved row there is no request
+// allowance to charge, the same as the reachability test beside it.
+func (s *Server) TestIndexerSearch(w http.ResponseWriter, r *http.Request) {
+	var in apigen.IndexerSearchTestInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	query := ""
+	if in.Query != nil {
+		query = strings.TrimSpace(*in.Query)
+	}
+	started := time.Now()
+	releases, err := s.deps.IndexerFactory(indexerInputToConfig(in.Indexer)).
+		Search(r.Context(), domain.SearchQuery{Q: query, Mode: "generic"})
+	writeSearchTest(w, in.Indexer.Url, query, started, releases, err)
+}
+
+// TestIndexerSearchById implements POST /indexers/{id}/search-test with the
+// saved config, charged like a manual search.
+func (s *Server) TestIndexerSearchById(w http.ResponseWriter, r *http.Request, id int64) {
+	var in apigen.IndexerSearchTestQuery
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid body")
+			return
+		}
+	}
+	cfg, err := s.deps.Store.GetIndexer(r.Context(), id)
+	if err != nil {
+		s.acqErr(w, err)
+		return
+	}
+	query := ""
+	if in.Query != nil {
+		query = strings.TrimSpace(*in.Query)
+	}
+	started := time.Now()
+	releases, err := s.deps.Acquisition.SearchTestIndexer(r.Context(), cfg, query)
+	writeSearchTest(w, cfg.URL, query, started, releases, err)
+}
+
+func writeSearchTest(w http.ResponseWriter, rawURL, query string, started time.Time, releases []ports.Release, err error) {
+	if err != nil {
+		writeError(w, http.StatusBadRequest, httpx.Diagnose(err, rawURL).Error())
+		return
+	}
+	out := apigen.IndexerSearchTestResult{
+		Query: query, Count: len(releases), DurationMs: time.Since(started).Milliseconds(),
+		Releases: make([]apigen.IndexerSearchTestRelease, 0, min(len(releases), searchTestSample)),
+	}
+	for _, rel := range releases[:min(len(releases), searchTestSample)] {
+		sample := apigen.IndexerSearchTestRelease{Title: rel.Title, Size: rel.Size}
+		if !rel.PublishDate.IsZero() {
+			published := rel.PublishDate
+			sample.PublishDate = &published
+		}
+		if rel.SeedersKnown {
+			seeders := rel.Seeders
+			sample.Seeders = &seeders
+		}
+		out.Releases = append(out.Releases, sample)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // DeleteIndexer implements DELETE /indexers/{id}.
 func (s *Server) DeleteIndexer(w http.ResponseWriter, r *http.Request, id int64) {
 	if err := s.deps.Store.DeleteIndexer(r.Context(), id); err != nil {

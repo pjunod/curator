@@ -243,9 +243,25 @@ recorded as such in Activity.
 | Protocol | `torrent` or `usenet` — decides which download client gets grabs |
 | Categories | optional comma-separated Newznab category ids; empty = server defaults (ebook searches use 7000/7020; audiobook searches use 3030) |
 
-**Test** performs a `t=caps` request. Prowlarr users don't need to add
-feeds manually — point Prowlarr at the compat personalities and its app
-sync pushes them in.
+Each indexer has two tests, on the add form and beside every saved indexer:
+
+- **Test reachability** sends a fresh `t=caps` request, which costs no API
+  hits. It passes only if the indexer answers with its capabilities right
+  now; an earlier cached answer does not count. A failure says what to change
+  where it can — a refused connection, a name that does not resolve, a
+  timeout, a rejected certificate, a refused API key.
+- **Test search** opens a panel that runs one real search (`t=search` with the
+  indexer's categories) for the terms you type, or for the latest releases
+  when left blank, and shows how many releases came back with the first few
+  as a sample. Reachability proves the indexer answers; this proves the key
+  may search and the categories return something. On a saved indexer it is
+  charged to the indexer's interactive allowance and waits out a provider
+  retry delay, the same as a manual search (see
+  [Indexer request limit](#indexer-request-limit)); on the add form there is
+  no saved indexer to charge yet.
+
+Prowlarr users don't need to add feeds manually — point Prowlarr at the
+compat personalities and its app sync pushes them in.
 
 ## Download clients
 

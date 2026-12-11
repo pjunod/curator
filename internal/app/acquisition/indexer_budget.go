@@ -45,6 +45,15 @@ func (s *Service) budgetIndexerStrict(cfg ports.IndexerConfig, bucket string, au
 	return &budgetedIndexer{Indexer: raw, gate: gate}
 }
 
+// SearchTestIndexer runs the Settings search test against a saved indexer:
+// one generic search with its configured categories. It is a real search, so
+// it is charged to the interactive allowance and waits out a provider retry
+// delay exactly as a manual search would — a test must not be the way round
+// the cap the owner set.
+func (s *Service) SearchTestIndexer(ctx context.Context, cfg ports.IndexerConfig, query string) ([]ports.Release, error) {
+	return s.budgetIndexer(cfg, "interactive", false).Search(ctx, domain.SearchQuery{Q: query, Mode: "generic"})
+}
+
 type budgetedIndexer struct {
 	ports.Indexer
 	gate func(context.Context) (func(), error)

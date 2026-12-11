@@ -960,6 +960,24 @@ export interface Indexer extends IndexerInput {
   id: number
 }
 
+/** One release from an indexer search test, as a sample of what came back. */
+export interface IndexerSearchTestRelease {
+  title: string
+  size: number
+  publishDate?: string
+  /** Present only when the indexer reported seeders. */
+  seeders?: number
+}
+
+/** What an indexer search test found: the count and the first few releases. */
+export interface IndexerSearchTestResult {
+  /** The terms searched; blank means the latest releases. */
+  query: string
+  count: number
+  releases: IndexerSearchTestRelease[]
+  durationMs: number
+}
+
 export interface PathMapping {
   remote: string // path prefix as the download client reports it
   local: string // the same location as Curator sees it
@@ -1287,6 +1305,12 @@ export const updateIndexerBudget = (id: number, dailyRequestCap: number) => send
 export const addIndexer = (i: IndexerInput) => send<Indexer>('POST', '/indexers', i)
 export const testIndexer = (i: IndexerInput) => send('POST', '/indexers/test', i)
 export const testIndexerById = (id: number) => send('POST', `/indexers/${id}/test`)
+/** Search test for an unsaved config: one real search, uncharged (no saved row). */
+export const testIndexerSearch = (indexer: IndexerInput, query: string) =>
+  send<IndexerSearchTestResult>('POST', '/indexers/search-test', { indexer, query })
+/** Search test for a saved indexer, charged to its interactive allowance. */
+export const testIndexerSearchById = (id: number, query: string) =>
+  send<IndexerSearchTestResult>('POST', `/indexers/${id}/search-test`, { query })
 export const testDownloadClientById = (id: number) => send('POST', `/downloadclients/${id}/test`)
 export const deleteIndexer = (id: number) => send('DELETE', `/indexers/${id}`)
 export const getDownloadClients = () => get<DownloadClientConfig[]>('/downloadclients')
