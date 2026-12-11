@@ -48,6 +48,15 @@ describe('native preview and add steps', () => {
     expect(client.addLibraryItem).toHaveBeenCalledWith(expect.objectContaining({ tvdbId: 414217, tmdbId: undefined, imdbId: original.imdbId, hydrationSource: 'tvmaze', rootFolderId: 8, monitored: false, searchNow: false }))
     expect(onAdded).toHaveBeenCalledWith(77)
   })
+  it('labels root folders by full path so roots sharing a last segment stay distinct', async () => {
+    const client = makeClient()
+    client.getRootFolders.mockResolvedValue([{ id: 8, path: '/mnt/a/tv', kind: 'series' }, { id: 9, path: '/mnt/b/tv', kind: 'series' }])
+    await act(async () => { renderer = create(<AddSheet client={client as unknown as MonarrClient} item={original} initialBookType="ebook" initialStep="options" onAdded={vi.fn()} onClose={vi.fn()} />) })
+    expect(button('/mnt/a/tv')).toBeDefined()
+    await press('/mnt/b/tv')
+    await press('Add Cunk')
+    expect(client.addLibraryItem).toHaveBeenCalledWith(expect.objectContaining({ rootFolderId: 9 }))
+  })
   it('direct Add goes straight to options and system Back closes', async () => {
     const client = makeClient(), onClose = vi.fn()
     await act(async () => { renderer = create(<AddSheet client={client as unknown as MonarrClient} item={original} initialBookType="ebook" initialStep="options" onAdded={vi.fn()} onClose={onClose} />) })

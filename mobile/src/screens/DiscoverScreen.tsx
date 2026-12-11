@@ -267,7 +267,7 @@ export function AddSheet({
             <SectionTitle>Root folder</SectionTitle>
             <View style={styles.wrap}>
               {compatibleRoots.map((root) => (
-                <Chip key={root.id} label={root.path.split('/').filter(Boolean).pop() ?? root.path} selected={rootID === root.id} onPress={() => setRootID(root.id)} />
+                <Chip key={root.id} label={root.path} selected={rootID === root.id} onPress={() => setRootID(root.id)} />
               ))}
             </View>
             {!options.loading && options.data && compatibleRoots.length === 0 ? (
