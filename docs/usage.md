@@ -299,6 +299,8 @@ The native add sheet preselects the first root folder that accepts the title's
 media kind. You can choose another compatible root, but you cannot add the
 title until one is selected; there is no implied server-default root because
 an omitted destination would leave the item with nowhere to import downloads.
+Each root is labelled by its full path, so roots that end in the same folder
+name (`/mnt/a/tv`, `/mnt/b/tv`) stay distinguishable.
 
 **How to read a row.** Every row carries one line saying what it actually
 measures, because the words do not mean the same thing everywhere: TMDB's
