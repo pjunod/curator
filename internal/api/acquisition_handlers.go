@@ -564,8 +564,10 @@ func (s *Server) TestIndexer(w http.ResponseWriter, r *http.Request) {
 const searchTestSample = 5
 
 // TestIndexerSearch implements POST /indexers/search-test: the search test
-// for a config that is not saved yet. With no saved row there is no request
-// allowance to charge, the same as the reachability test beside it.
+// for the add form's config. A config that is not saved has no allowance to
+// charge. One that is the same endpoint and key as a saved indexer is that
+// indexer, whatever form it came from, so it is charged and honours retry
+// delays like the saved row's own search test.
 func (s *Server) TestIndexerSearch(w http.ResponseWriter, r *http.Request) {
 	var in apigen.IndexerSearchTestInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -576,10 +578,23 @@ func (s *Server) TestIndexerSearch(w http.ResponseWriter, r *http.Request) {
 	if in.Query != nil {
 		query = strings.TrimSpace(*in.Query)
 	}
+	cfg := indexerInputToConfig(in.Indexer)
+	saved, err := s.deps.Store.ListIndexers(r.Context())
+	if err != nil {
+		s.acqErr(w, err)
+		return
+	}
 	started := time.Now()
-	releases, err := s.deps.IndexerFactory(indexerInputToConfig(in.Indexer)).
-		Search(r.Context(), domain.SearchQuery{Q: query, Mode: "generic"})
-	writeSearchTest(w, in.Indexer.Url, query, started, releases, err)
+	for _, existing := range saved {
+		if existing.URL == cfg.URL && existing.APIKey == cfg.APIKey {
+			cfg.ID = existing.ID
+			page, err := s.deps.Acquisition.SearchTestIndexer(r.Context(), cfg, query)
+			writeSearchTest(w, cfg.URL, query, started, page, err)
+			return
+		}
+	}
+	page, err := acquisition.SearchTestPage(r.Context(), s.deps.IndexerFactory(cfg), query)
+	writeSearchTest(w, cfg.URL, query, started, page, err)
 }
 
 // TestIndexerSearchById implements POST /indexers/{id}/search-test with the
@@ -602,17 +617,24 @@ func (s *Server) TestIndexerSearchById(w http.ResponseWriter, r *http.Request, i
 		query = strings.TrimSpace(*in.Query)
 	}
 	started := time.Now()
-	releases, err := s.deps.Acquisition.SearchTestIndexer(r.Context(), cfg, query)
-	writeSearchTest(w, cfg.URL, query, started, releases, err)
+	page, err := s.deps.Acquisition.SearchTestIndexer(r.Context(), cfg, query)
+	writeSearchTest(w, cfg.URL, query, started, page, err)
 }
 
-func writeSearchTest(w http.ResponseWriter, rawURL, query string, started time.Time, releases []ports.Release, err error) {
+func writeSearchTest(w http.ResponseWriter, rawURL, query string, started time.Time, page ports.IndexerPage, err error) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, httpx.Diagnose(err, rawURL).Error())
 		return
 	}
+	releases := page.Releases
+	// The count is what matched, when the indexer says; otherwise what came
+	// back on the one page this test asked for.
+	count := len(releases)
+	if page.MetadataKnown && page.Total > count {
+		count = page.Total
+	}
 	out := apigen.IndexerSearchTestResult{
-		Query: query, Count: len(releases), DurationMs: time.Since(started).Milliseconds(),
+		Query: query, Count: count, DurationMs: time.Since(started).Milliseconds(),
 		Releases: make([]apigen.IndexerSearchTestRelease, 0, min(len(releases), searchTestSample)),
 	}
 	for _, rel := range releases[:min(len(releases), searchTestSample)] {

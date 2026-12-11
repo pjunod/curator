@@ -92,7 +92,7 @@ function SearchTestDialog(props: {
       </form>
       <p className="muted">
         Runs one search with this indexer's categories.
-        {props.charged && ' It counts against the indexer’s request limit, like a manual search.'}
+        {props.charged && ' It counts against this indexer’s request limit, like a manual search.'}
       </p>
       {search.isPending && <p role="status">Searching…</p>}
       {search.isError && <p role="alert" className="error-text test-error">✕ {search.error.message}</p>}
@@ -147,7 +147,7 @@ export function AcquisitionSettings() {
   const qc = useQueryClient()
   const indexers = useQuery({ queryKey: ['indexers'], queryFn: getIndexers })
   const [budgetEdit, setBudgetEdit] = useState<{id:number; name:string; enabled:boolean; cap:number} | null>(null)
-  const [searchTest, setSearchTest] = useState<{id?: number; name: string} | null>(null)
+  const [searchTest, setSearchTest] = useState<{id?: number; name: string; limited: boolean} | null>(null)
   const saveBudget = useMutation({
     mutationFn: () => updateIndexerBudget(budgetEdit!.id, budgetEdit!.enabled ? budgetEdit!.cap : 0),
     onSuccess: () => { setBudgetEdit(null); void qc.invalidateQueries({queryKey:['indexers']}) },
@@ -249,7 +249,7 @@ export function AcquisitionSettings() {
       </ActionDialog>}
       {searchTest && <SearchTestDialog
         name={searchTest.name}
-        charged={searchTest.id !== undefined}
+        charged={searchTest.limited}
         run={(query) => searchTest.id !== undefined ? testIndexerSearchById(searchTest.id, query) : testIndexerSearch(idx, query)}
         onClose={() => setSearchTest(null)}
       />}
@@ -270,7 +270,7 @@ export function AcquisitionSettings() {
                 </td>
                 <td>
                   <RowTest label="Test reachability" run={() => testIndexerById(i.id)} />
-                  <button onClick={(event)=>{focusActionTrigger(event);setSearchTest({id:i.id,name:i.name})}}>Test search</button>
+                  <button onClick={(event)=>{focusActionTrigger(event);setSearchTest({id:i.id,name:i.name,limited:(i.dailyRequestCap ?? 0)>0})}}>Test search</button>
                   <button onClick={(event)=>{focusActionTrigger(event);saveBudget.reset();const cap=i.dailyRequestCap ?? 0;setBudgetEdit({id:i.id,name:i.name,enabled:cap>0,cap:cap>0?cap:100})}}>Request limit</button>
                 </td>
                 <td>
@@ -300,7 +300,7 @@ export function AcquisitionSettings() {
           <button onClick={() => testIdx.mutate()} disabled={testIdx.isPending || !idx.url}>
             Test reachability
           </button>
-          <button onClick={(event) => { focusActionTrigger(event); setSearchTest({ name: idx.name }) }} disabled={!idx.url}>
+          <button onClick={(event) => { focusActionTrigger(event); setSearchTest({ name: idx.name, limited: false }) }} disabled={!idx.url}>
             Test search
           </button>
           <button className="btn-accent" onClick={() => saveIdx.mutate()} disabled={saveIdx.isPending || !idx.name || !idx.url || (idxLimitEnabled && (!Number.isInteger(idxLimit) || idxLimit < 1))}>

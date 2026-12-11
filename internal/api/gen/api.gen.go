@@ -3671,7 +3671,7 @@ type IndexerSearchTestRelease struct {
 
 // IndexerSearchTestResult defines model for IndexerSearchTestResult.
 type IndexerSearchTestResult struct {
-	// Count Releases the indexer returned.
+	// Count Releases that matched, as the indexer reported; when it reports no total, those on the one page returned.
 	Count      int   `json:"count"`
 	DurationMs int64 `json:"durationMs"`
 

@@ -248,7 +248,13 @@ func (c *Client) call(ctx context.Context, params url.Values) (_ []byte, result 
 	full := strings.TrimRight(c.cfg.URL, "/") + "/api?" + params.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, full, nil)
 	if err != nil {
-		return nil, err
+		// The parse error's message is the whole request URL, API key
+		// included; name the configured URL, which has no key, instead.
+		var parse *url.Error
+		if errors.As(err, &parse) && parse.Err != nil {
+			err = parse.Err
+		}
+		return nil, fmt.Errorf("the indexer URL %s is not valid: %w", c.cfg.URL, err)
 	}
 	if c.gate != nil {
 		release, e := c.gate(ctx)

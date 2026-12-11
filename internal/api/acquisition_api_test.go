@@ -379,6 +379,22 @@ func TestAcqIndexerSearchTestEndpoints(t *testing.T) {
 	e.patch(t, "/api/v1/indexers/"+acqItoa(id), `{"dailyRequestCap":1}`).expect(t, http.StatusOK)
 	acqMessage(t, e.post(t, path, `{"query":"x"}`).expect(t, http.StatusBadRequest))
 
+	// The add form filled in with a saved indexer's endpoint and key is that
+	// indexer: it is refused by the same spent allowance, not a way round it.
+	acqMessage(t, e.post(t, "/api/v1/indexers/search-test",
+		`{"indexer":{"name":"again","url":"idx.invalid","apiKey":"secret","protocol":"torrent"}}`).
+		expect(t, http.StatusBadRequest))
+
+	// A provider retry delay refuses it too, and says so.
+	e.patch(t, "/api/v1/indexers/"+acqItoa(id), `{"dailyRequestCap":0}`).expect(t, http.StatusOK)
+	if _, err := e.db.W.ExecContext(context.Background(), `UPDATE indexers SET retry_at=? WHERE id=?`,
+		time.Now().Add(time.Hour).UnixMilli(), id); err != nil {
+		t.Fatal(err)
+	}
+	if msg := acqMessage(t, e.post(t, path, "").expect(t, http.StatusBadRequest)); !strings.Contains(msg, "provider retry delay") {
+		t.Errorf("refusal = %q, want it to name the provider retry delay", msg)
+	}
+
 	e.post(t, "/api/v1/indexers/9999/search-test", "").expect(t, http.StatusNotFound)
 	acqMessage(t, e.post(t, "/api/v1/indexers/search-test", `{`).expect(t, http.StatusBadRequest))
 	acqMessage(t, e.post(t, path, `{`).expect(t, http.StatusBadRequest))

@@ -45,13 +45,25 @@ func (s *Service) budgetIndexerStrict(cfg ports.IndexerConfig, bucket string, au
 	return &budgetedIndexer{Indexer: raw, gate: gate}
 }
 
-// SearchTestIndexer runs the Settings search test against a saved indexer:
-// one generic search with its configured categories. It is a real search, so
-// it is charged to the interactive allowance and waits out a provider retry
-// delay exactly as a manual search would — a test must not be the way round
-// the cap the owner set.
-func (s *Service) SearchTestIndexer(ctx context.Context, cfg ports.IndexerConfig, query string) ([]ports.Release, error) {
-	return s.budgetIndexer(cfg, "interactive", false).Search(ctx, domain.SearchQuery{Q: query, Mode: "generic"})
+// SearchTestIndexer runs the Settings search test against a saved indexer
+// (cfg.ID names it): one generic search with the given categories. It is a
+// real search, so it is charged to the interactive allowance, refused while
+// a provider retry delay is running, and records any new delay — exactly as
+// a manual search — so a test is never the way round the owner's cap.
+func (s *Service) SearchTestIndexer(ctx context.Context, cfg ports.IndexerConfig, query string) (ports.IndexerPage, error) {
+	return SearchTestPage(ctx, s.budgetIndexer(cfg, "interactive", false), query)
+}
+
+// SearchTestPage is the search test's one request: the first page of a
+// generic search, with the page metadata when the indexer pages, so the test
+// can report how many releases matched rather than how many fit on a page.
+func SearchTestPage(ctx context.Context, ix ports.Indexer, query string) (ports.IndexerPage, error) {
+	q := domain.SearchQuery{Q: query, Mode: "generic"}
+	if paged, ok := ix.(ports.PagedIndexer); ok {
+		return paged.SearchPage(ctx, q, 0)
+	}
+	releases, err := ix.Search(ctx, q)
+	return ports.IndexerPage{Releases: releases, Complete: true}, err
 }
 
 type budgetedIndexer struct {

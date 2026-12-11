@@ -255,10 +255,10 @@ Each indexer has two tests, on the add form and beside every saved indexer:
   when left blank, and shows how many releases came back with the first few
   as a sample. Reachability proves the indexer answers; this proves the key
   may search and the categories return something. On a saved indexer it is
-  charged to the indexer's interactive allowance and waits out a provider
-  retry delay, the same as a manual search (see
-  [Indexer request limit](#indexer-request-limit)); on the add form there is
-  no saved indexer to charge yet.
+  charged to the indexer's interactive allowance and refused while a provider
+  retry delay is running, the same as a manual search (see
+  [Indexer request limit](#indexer-request-limit)). On the add form it is
+  charged only when the URL and API key are a saved indexer's.
 
 Prowlarr users don't need to add feeds manually — point Prowlarr at the
 compat personalities and its app sync pushes them in.

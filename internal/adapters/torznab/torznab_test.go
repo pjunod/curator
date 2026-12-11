@@ -206,6 +206,26 @@ func TestReachabilityFailsWhenNothingAnswers(t *testing.T) {
 	}
 }
 
+// A URL that does not parse fails both tests with a message that names the
+// URL as configured, never the request URL that carries the API key.
+func TestMalformedURLFailsWithoutTheKey(t *testing.T) {
+	c := New(ports.IndexerConfig{ID: 9102, Name: "typo", URL: "http://prowlarr:9696x/1", APIKey: "secret-key", Protocol: "torrent"})
+	for name, err := range map[string]error{
+		"reachability": c.Test(context.Background()),
+		"search":       func() error { _, e := c.Search(context.Background(), domain.SearchQuery{Q: "x"}); return e }(),
+	} {
+		if err == nil {
+			t.Fatalf("%s test passed on a URL that does not parse", name)
+		}
+		if strings.Contains(err.Error(), "secret-key") {
+			t.Errorf("%s error leaks the API key: %v", name, err)
+		}
+		if !strings.Contains(err.Error(), "9696x") {
+			t.Errorf("%s error does not say which URL is wrong: %v", name, err)
+		}
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && (func() bool {
 		for i := 0; i+len(sub) <= len(s); i++ {

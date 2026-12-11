@@ -1618,7 +1618,9 @@ paths:
       summary: Search test for an unsaved indexer config
       description: >-
         Runs one real search (t=search, the config's categories) and reports
-        what came back. A blank query asks for the latest releases.
+        what came back. A blank query asks for the latest releases. A config
+        with the endpoint and API key of a saved indexer is charged as that
+        indexer's search test.
       requestBody:
         required: true
         content:
@@ -1641,9 +1643,9 @@ paths:
       operationId: testIndexerSearchById
       summary: Search test for a saved indexer with its stored credentials
       description: >-
-        Runs one real search with the saved config. It is charged to the
-        indexer's interactive request allowance and waits out any provider
-        retry delay, like a manual search.
+        Runs one real search with the saved config. Like a manual search, it
+        is charged to the indexer's interactive request allowance and refused
+        while a provider retry delay is running.
       parameters:
         - name: id
           in: path
@@ -6446,7 +6448,9 @@ components:
       required: [query, count, releases, durationMs]
       properties:
         query: { type: string, description: The terms searched; blank for latest releases. }
-        count: { type: integer, description: Releases the indexer returned. }
+        count:
+          type: integer
+          description: Releases that matched, as the indexer reported; when it reports no total, those on the one page returned.
         releases:
           type: array
           description: The first few releases returned, as a sample.
