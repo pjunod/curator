@@ -233,6 +233,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	clientFactory := downloadClientForConfig
 	acq := acquisition.New(db, b, log, indexerFactory, clientFactory)
 	acq.SetAdmission(admission)
+	acq.SetItemRescan(lib.ReconcileItemFiles)
 	// Pipeline seam timings and the overdue check (pipeline contract v2, M0).
 	pipe := pipeline.New(db)
 	acq.SetTimings(pipe)

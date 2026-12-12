@@ -296,6 +296,13 @@ const (
 	scanPrimaryRequired
 )
 
+// ReconcileItemFiles refreshes the file inventory for one title without a
+// library-wide scan or a change to the title's monitoring settings.
+func (s *Service) ReconcileItemFiles(ctx context.Context, itemID int64) error {
+	_, _, err := s.scanItem(ctx, domain.MediaItem{ID: itemID}, scanPrimaryOptional)
+	return err
+}
+
 // scanItem syncs one item's folders (the item's own plus each copy's own
 // folder): every video file on disk gets a row (episode-linked for series
 // via the filename extractor), and rows whose files vanished are pruned.

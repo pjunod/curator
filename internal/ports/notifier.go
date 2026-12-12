@@ -58,6 +58,9 @@ func (c NotifierConfig) HasFeature(f string) bool {
 	return false
 }
 
+// FileRemovedEvent reconciles an operator's confirmed disk deletion with Cinema.
+const FileRemovedEvent = "file_removed"
+
 // Notification is one event rendered for the outside world. The JSON shape
 // is the webhook wire format — lowercase, stable.
 type Notification struct {

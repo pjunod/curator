@@ -310,6 +310,9 @@ type OutboxWrite struct {
 	// Hold writes the row not due: it is released when the operation that
 	// wrote it says so (an Offload's request waits until the files are gone).
 	Hold bool
+	// NotBefore allows an absence-probing delivery to survive interruption
+	// while giving its filesystem operation time to finish.
+	NotBefore time.Time
 }
 
 // holdUntil is next_at of a held sub-delivery: far enough that the dispatcher
@@ -778,6 +781,9 @@ func (d *DB) BulkUpdateItem(ctx context.Context, id int64, monitored *bool, prof
 func nextAt(o OutboxWrite, now int64) int64 {
 	if o.Hold {
 		return holdUntil
+	}
+	if !o.NotBefore.IsZero() {
+		return max(o.NotBefore.UnixMilli(), now)
 	}
 	return now
 }

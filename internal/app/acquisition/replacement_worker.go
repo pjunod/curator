@@ -965,7 +965,7 @@ func (s *Service) regradeReplacementPacks(ctx context.Context, op sqlite.Replace
 		}
 		cp = &copy
 	}
-	want, err := s.targetCopy(ctx, item, season, episode, cp)
+	want, err := s.resolveCopyTarget(ctx, item, season, episode, cp, false)
 	if err != nil {
 		return nil, err
 	}

@@ -1132,6 +1132,41 @@ func (d *DB) DeleteFile(ctx context.Context, id int64) error {
 	return d.Write.DeleteMediaFile(ctx, id)
 }
 
+// DeleteFileWithDeliveries retires the local file record and makes its verified
+// disk removal visible to the notification worker in the same commit.
+func (d *DB) DeleteFileWithDeliveries(ctx context.Context, itemID, id int64, absent, preparedCoverage bool, deliveries []OutboxWrite) error {
+	if len(deliveries) == 0 && !preparedCoverage {
+		return d.DeleteFile(ctx, id)
+	}
+	tx, err := d.W.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if !absent && preparedCoverage {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM retained_primary_files WHERE media_item_id=? AND removed_file_id=?
+			AND removed_file_generation=(SELECT file_generation FROM media_files WHERE id=?)`, itemID, id, id); err != nil {
+			return err
+		}
+	}
+	if err := d.Write.WithTx(tx).DeleteMediaFile(ctx, id); err != nil {
+		return err
+	}
+	if absent {
+		if err := insertOutboxTx(ctx, tx, deliveries, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+	} else {
+		for _, delivery := range deliveries {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM notifier_deliveries WHERE notifier_id=? AND idempotency_key=?`,
+				delivery.NotifierID, delivery.IdempotencyKey); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
 // SetFileSource records which release put a file on disk, so somebody looking
 // at a bad file weeks later has something to blocklist. Called at import;
 // adopted files legitimately have no source and keep the empty default.

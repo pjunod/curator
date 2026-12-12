@@ -93,7 +93,7 @@ func (s *Service) buildWanted(ctx context.Context) ([]domain.Wantable, error) {
 				out = append(out, w)
 			}
 		case domain.KindSeries:
-			epStates, err := s.episodeStates(ctx, item, 0)
+			epStates, err := s.wantedEpisodeStates(ctx, item, 0)
 			if err != nil {
 				return nil, err
 			}

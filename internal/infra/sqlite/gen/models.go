@@ -1064,6 +1064,15 @@ type ReplacementStorageIdentityPin struct {
 	PinnedAt            int64
 }
 
+type RetainedPrimaryFile struct {
+	MediaItemID           int64
+	MediaFileID           int64
+	EpisodeID             int64
+	FileGeneration        string
+	RemovedFileID         int64
+	RemovedFileGeneration string
+}
+
 type RootFolder struct {
 	ID                int64
 	Path              string
