@@ -63,6 +63,8 @@ func (s *Server) libraryErr(w http.ResponseWriter, err error) {
 			"TMDB API key not configured — set it under Settings")
 	case errors.Is(err, library.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not found")
+	case errors.Is(err, acquisition.ErrImportTargetBusy):
+		writeCodedError(w, http.StatusConflict, "import_target_busy", err.Error())
 	case errors.Is(err, acquisition.ErrReplacementReviewRequired):
 		writeCodedError(w, http.StatusConflict, "replacement_review_required", err.Error())
 	default:

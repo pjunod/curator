@@ -189,6 +189,21 @@ func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) bool {
 		}
 	}
 
+	if n.Event == ports.FileRemovedEvent {
+		if !cfg.Enabled || !cfg.OnImport || !queued(cfg) {
+			return d.settle(ctx, del, cfg.Type, "", errors.New("library notifications are disabled for this Cinema connection"), true)
+		}
+		if del.RemoteRequestID == "" && len(del.ExpectedFiles) != 0 {
+			if err := d.refreshScanDelivery(ctx, &del, &n); errors.Is(err, ports.ErrNotifyPermanent) {
+				// A subsequent edit retired the alternate. The queued
+				// deletion still applies to the original path.
+				n.IdempotencyKey = del.RequestKey() + "-no-survivor"
+				n.Import.ExpectedFiles, n.Import.Paths = nil, nil
+			} else if err != nil {
+				return d.settle(ctx, del, cfg.Type, "", err, false)
+			}
+		}
+	}
 	target := d.new(cfg)
 	if n.Event == ports.ScanLinkedEvent && del.RemoteRequestID == "" {
 		var fresh bool
@@ -197,10 +212,10 @@ func (d *Dispatcher) attempt(ctx context.Context, del sqlite.Delivery) bool {
 			return d.settle(ctx, del, cfg.Type, "", errors.New("could not confirm Cinema's exact-file probe support"), false)
 		}
 	}
-	if (n.Event == "moved" || n.Event == "offload") && n.Import != nil && del.RemoteRequestID == "" {
+	if (n.Event == "moved" || n.Event == "offload" || n.Event == ports.FileRemovedEvent) && n.Import != nil && del.RemoteRequestID == "" {
 		var fresh bool
 		target, fresh = d.refreshFeatures(ctx, cfg, target)
-		if !fresh && (cfg.HasFeature(ports.FeatureRemovedPaths) || cfg.HasFeature(ports.FeatureOffload)) {
+		if !fresh && (n.Event == ports.FileRemovedEvent || cfg.HasFeature(ports.FeatureRemovedPaths) || cfg.HasFeature(ports.FeatureOffload)) {
 			// A common-parent request is never sent on a stored feature that
 			// could not be confirmed: a downgraded Cinema would full-scan it.
 			return d.settleSub(ctx, del, subAttempt{peer: cfg.Type, notifierID: del.NotifierID}, ports.NotifyResult{},
@@ -274,14 +289,15 @@ func (d *Dispatcher) attemptSub(ctx context.Context, del sqlite.Delivery, peer s
 		}
 		res, err = scanner.SendScan(cctx, n)
 	}
-	sub := subAttempt{peer: peer, polled: polled, notifierID: del.NotifierID}
+	sub := subAttempt{peer: peer, polled: polled, notifierID: del.NotifierID,
+		removalOnly: n.Event == ports.FileRemovedEvent}
 	if n.Import != nil {
 		sub.total = len(n.Import.Paths)
 		sub.removed = n.Import.RemovedPaths
 		if len(n.Import.OffloadedPaths) > 0 {
 			sub.removed = n.Import.OffloadedPaths
 		}
-		sub.moved = n.Event == "moved" || n.Event == "offload"
+		sub.moved = n.Event == "moved" || n.Event == "offload" || n.Event == ports.FileRemovedEvent
 		// A read of a queued request is judged by what its POST sent.
 		sub.sentRemoved = res.RemovedPathsSent
 		if polled {
@@ -312,6 +328,7 @@ type subAttempt struct {
 	removed     []string
 	moved       bool // a moved request, whether or not this chunk names removed paths
 	sentRemoved bool
+	removalOnly bool
 }
 
 // oldCinemaNote is what a move against a Cinema without removed_paths says
@@ -562,7 +579,12 @@ func (d *Dispatcher) settleSub(ctx context.Context, del sqlite.Delivery, sub sub
 			break
 		}
 		del.FileResults = fileResults(del.ExpectedFiles, res.Files)
-		missing := notPlaced(del.ExpectedFiles, res.Files)
+		var missing []string
+		if !sub.removalOnly {
+			missing = notPlaced(del.ExpectedFiles, res.Files)
+		}
+		// On removal the path verdict controls retries. Cinema retains the
+		// old record if the alternate could not be indexed.
 		compat := ""
 		var warns []string
 		if len(sub.removed) > 0 {

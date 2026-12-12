@@ -211,6 +211,7 @@ type Service struct {
 	importerFields
 	admission      ports.WorkAdmission
 	householdCheck func(context.Context, int64) error
+	rescanItem     func(context.Context, int64) error
 
 	// timings records how long the pipeline's seams take (pipeline M0); nil
 	// records nothing. factMismatches counts runner statuses that carried a
@@ -409,6 +410,26 @@ func (s *Service) episodeStates(ctx context.Context, item domain.MediaItem, copy
 	return out, nil
 }
 
+// wantedEpisodeStates considers retained additional files only when their
+// primary episode is empty. Import and replacement placement continue to use
+// the physical copy's inventory.
+func (s *Service) wantedEpisodeStates(ctx context.Context, item domain.MediaItem, copyID int64) (map[int64]episodeState, error) {
+	states, err := s.episodeStates(ctx, item, copyID)
+	if err != nil || copyID != 0 {
+		return states, err
+	}
+	retained, err := s.db.RetainedPrimaryFiles(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range retained {
+		if !states[file.EpisodeID].HasFile {
+			states[file.EpisodeID] = episodeState{HasFile: true}
+		}
+	}
+	return states, nil
+}
+
 // Target resolves the wantable being searched/grabbed: movie, one episode,
 // or a season pack — for the primary copy.
 func (s *Service) target(ctx context.Context, item domain.MediaItem, season, episode int) (domain.Wantable, error) {
@@ -418,6 +439,10 @@ func (s *Service) target(ctx context.Context, item domain.MediaItem, season, epi
 // targetCopy is target for one specific media copy (nil = primary): the
 // copy's profile and the copy's own file set drive the decision.
 func (s *Service) targetCopy(ctx context.Context, item domain.MediaItem, season, episode int, cp *domain.MediaCopy) (domain.Wantable, error) {
+	return s.resolveCopyTarget(ctx, item, season, episode, cp, true)
+}
+
+func (s *Service) resolveCopyTarget(ctx context.Context, item domain.MediaItem, season, episode int, cp *domain.MediaCopy, includeRetained bool) (domain.Wantable, error) {
 	var copyID, profileID int64 = 0, item.QualityProfileID
 	copyName := ""
 	if cp != nil {
@@ -452,6 +477,15 @@ func (s *Service) targetCopy(ctx context.Context, item domain.MediaItem, season,
 				Audio: state.Audio, BookType: bookType, Copy: copyID, CopyName: copyName,
 			}, nil
 		}
+		if includeRetained && copyID == 0 && !state.HasFiles {
+			retained, err := s.db.RetainedPrimaryFiles(ctx, item.ID)
+			if err != nil {
+				return nil, err
+			}
+			// A retained version provides playback. Its quality belongs to its
+			// own copy, so do not use it to trigger a primary upgrade.
+			state.HasFiles = len(retained) != 0
+		}
 		// An offloaded movie is not wanted, for every copy: Offload (ADR 0028)
 		// folds into this one computation so no search path needs its own check.
 		mon := item.Monitored && !item.Offloaded()
@@ -465,7 +499,11 @@ func (s *Service) targetCopy(ctx context.Context, item domain.MediaItem, season,
 		}), nil
 	}
 
-	epStates, err := s.episodeStates(ctx, item, copyID)
+	episodeStates := s.episodeStates
+	if includeRetained {
+		episodeStates = s.wantedEpisodeStates
+	}
+	epStates, err := episodeStates(ctx, item, copyID)
 	if err != nil {
 		return nil, err
 	}
@@ -656,7 +694,7 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 		}
 		cp = &copy
 	}
-	target, err := s.targetCopy(ctx, item, season, episode, cp)
+	target, err := s.resolveCopyTarget(ctx, item, season, episode, cp, false)
 	if err != nil {
 		return nil, SearchStatus{}, err
 	}

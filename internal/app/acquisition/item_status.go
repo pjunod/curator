@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -205,9 +206,10 @@ type statusFacts struct {
 	epDLs      map[int64][]int  // episode id → download indexes, newest first
 	dlEps      map[int64]int    // download id → episodes it covers
 	epFiles    map[int64][]domain.MediaFile
-	files      []domain.MediaFile // primary-copy files
-	rematch    *rematchFacts      // the open Re-match touching this item, if any
-	offload    *OffloadStatus     // the open (or newest undismissed) Offload of this item
+	files      []domain.MediaFile // primary-copy files, or retained coverage
+	retained   []sqlite.PrimaryCoverage
+	rematch    *rematchFacts  // the open Re-match touching this item, if any
+	offload    *OffloadStatus // the open (or newest undismissed) Offload of this item
 }
 
 // ItemStatus projects where an item stands. For a series, season < 0 returns
@@ -225,6 +227,11 @@ func (s *Service) statusFacts(ctx context.Context, itemID int64, season int) (st
 	var err error
 	if f.item, err = s.db.GetMediaItemFull(ctx, itemID); err != nil {
 		return f, err
+	}
+	if f.item.Kind != domain.KindBook {
+		if f.retained, err = s.db.RetainedPrimaryFiles(ctx, itemID); err != nil {
+			return f, err
+		}
 	}
 	// Searches: the movie's, or the one season asked for. A season summary
 	// needs none (search never decides "in cinema").
@@ -312,6 +319,13 @@ func (f *statusFacts) index() {
 		}
 	}
 	if f.item.Kind != domain.KindSeries {
+		if len(f.files) == 0 && len(f.retained) != 0 {
+			for _, file := range f.item.Files {
+				if slices.Contains(f.retained, sqlite.PrimaryCoverage{FileID: file.ID}) {
+					f.files = append(f.files, file)
+				}
+			}
+		}
 		return
 	}
 	byNumber := map[[2]int]int64{}
@@ -331,6 +345,16 @@ func (f *statusFacts) index() {
 	for _, file := range f.files {
 		for _, id := range file.EpisodeIDs {
 			f.epFiles[id] = append(f.epFiles[id], file)
+		}
+	}
+	for _, file := range f.item.Files {
+		if file.CopyID == 0 {
+			continue
+		}
+		for _, id := range file.EpisodeIDs {
+			if len(f.epFiles[id]) == 0 && slices.Contains(f.retained, sqlite.PrimaryCoverage{FileID: file.ID, EpisodeID: id}) {
+				f.epFiles[id] = append(f.epFiles[id], file)
+			}
 		}
 	}
 }
