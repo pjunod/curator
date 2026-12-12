@@ -15,9 +15,9 @@
     "doctor": "expo-doctor"
   },
   "dependencies": {
-    "expo": "~58.1.2",
+    "expo": "~58.1.3",
     "expo-build-properties": "~58.0.12",
-    "expo-camera": "~58.0.14",
+    "expo-camera": "~58.0.15",
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.9",
     "expo-network": "~58.0.6",
