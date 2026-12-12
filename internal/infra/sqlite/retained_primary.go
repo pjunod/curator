@@ -52,7 +52,7 @@ func (d *DB) RetainedPrimaryFiles(ctx context.Context, itemID int64) ([]PrimaryC
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var coverage []PrimaryCoverage
 	for rows.Next() {
 		var c PrimaryCoverage
