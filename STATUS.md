@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Cinema users are people, not names · 0.60.2
+
+Watches from a current Cinema name the person by their Cinema identity rather than their username, so renaming someone in Cinema no longer makes them a new viewer, and after-watching's "everyone" counts them once. Watches recorded before the upgrade still count, for the person who now has that name. Marking an episode unwatched in Cinema now stops it counting as watched, and a rewatch no longer replaces the earlier watch. Groundwork for binge plans ([ADR 0033](docs/adr/0033-binge-plans.md)).
+
 ## A waiting season search lets others go first · 0.59.4
 
 A season search that has to wait more than a few minutes, for instance because every indexer asked Curator to slow down, no longer holds up every other season search.

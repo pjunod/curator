@@ -1172,6 +1172,24 @@ func (e PlurxWatchedEventKind) Valid() bool {
 	}
 }
 
+// Defines values for PlurxWatchedEventSource.
+const (
+	Mark     PlurxWatchedEventSource = "mark"
+	Playback PlurxWatchedEventSource = "playback"
+)
+
+// Valid indicates whether the value is a known member of the PlurxWatchedEventSource enum.
+func (e PlurxWatchedEventSource) Valid() bool {
+	switch e {
+	case Mark:
+		return true
+	case Playback:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProbeEvidenceStatus.
 const (
 	ProbeEvidenceStatusFailed      ProbeEvidenceStatus = "failed"
@@ -4422,28 +4440,45 @@ type PlacementSuggestion struct {
 
 // PlurxWatchedEvent defines model for PlurxWatchedEvent.
 type PlurxWatchedEvent struct {
-	Episode *int `json:"episode,omitempty"`
+	// At Unix seconds the change happened (contract §4.8). Wins over watched_at.
+	At      *int64 `json:"at,omitempty"`
+	Episode *int   `json:"episode,omitempty"`
 
-	// Event `watched` (the default), `reacquire`, or `reacquire_status`. An event this build does not know is accepted and dropped.
+	// Event `watched` (the default), `started`, `unwatched`, `skipped`, `reacquire`, or `reacquire_status`. An event this build does not know is accepted and dropped.
 	Event string  `json:"event"`
 	Imdb  *string `json:"imdb,omitempty"`
+
+	// Issuer Cinema's issuer UUID. Must match the connected Cinema, otherwise 403. With no Cinema connection configured the identity cannot be verified and the event is kept by username only.
+	Issuer *string `json:"issuer,omitempty"`
 
 	// Kind watched: movie or episode. reacquire / reacquire_status: movie, show, season or episode (ids as for watched: movie tmdb/imdb; show, season and episode use the SHOW's tmdb plus season and episode).
 	Kind   PlurxWatchedEventKind `json:"kind"`
 	Season *int                  `json:"season,omitempty"`
 
+	// Seq Strictly increasing per (user_id, show). An event not newer than the last applied for that person and show is dropped with `applied: false`.
+	Seq *int64 `json:"seq,omitempty"`
+
+	// Source On `watched`, how it happened.
+	Source *PlurxWatchedEventSource `json:"source,omitempty"`
+
 	// Tmdb For an episode, season or show this is the SHOW's id, not the episode's.
 	Tmdb *int64 `json:"tmdb,omitempty"`
 
-	// User The plurx username. Per the §11.1 decision the signal is per-user; this is plurx's user, not a Monarr account, and Monarr does not create one.
+	// User The Cinema username, for display. Per the §11.1 decision the signal is per-user; this is Cinema's user, not a Curator account, and Curator does not create one.
 	User *string `json:"user,omitempty"`
 
-	// WatchedAt Unix seconds. Required for `watched`.
+	// UserId The user's permanent wire UUID. People are keyed by (issuer, user_id); without it the event comes from an old Cinema and is kept by username.
+	UserId *string `json:"user_id,omitempty"`
+
+	// WatchedAt Unix seconds. Old Cinemas send this on `watched`; newer ones send `at`.
 	WatchedAt *int64 `json:"watched_at,omitempty"`
 }
 
 // PlurxWatchedEventKind watched: movie or episode. reacquire / reacquire_status: movie, show, season or episode (ids as for watched: movie tmdb/imdb; show, season and episode use the SHOW's tmdb plus season and episode).
 type PlurxWatchedEventKind string
+
+// PlurxWatchedEventSource On `watched`, how it happened.
+type PlurxWatchedEventSource string
 
 // PreflightPolicy How a profile measures releases before grabbing them (ADR 0031). It applies whenever the profile has an HDR order or refusal list.
 type PreflightPolicy struct {

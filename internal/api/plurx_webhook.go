@@ -42,11 +42,23 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 		s.plurxReacquire(w, r, body)
 		return
 	}
-	if body.Event != "" && body.Event != "watched" {
+	kindOfEvent := body.Event
+	if kindOfEvent == "" {
+		kindOfEvent = sqlite.WatchWatched
+	}
+	switch kindOfEvent {
+	case sqlite.WatchWatched, sqlite.WatchStarted, sqlite.WatchUnwatched, sqlite.WatchSkipped:
+	default:
 		// Unknown events are accepted and dropped rather than rejected: a
-		// newer plurx sending something this build does not understand is
-		// not a failure worth making it retry forever.
+		// newer Cinema sending something this build does not understand is
+		// not a failure worth making it retry forever. A reply without
+		// `state` is also how Cinema tells this Curator has no binge plans.
 		writeJSON(w, http.StatusOK, map[string]any{"matched": false})
+		return
+	}
+
+	issuer, userID, ok := s.plurxIdentity(w, r, body)
+	if !ok {
 		return
 	}
 
@@ -69,44 +81,85 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 		imdb = *body.Imdb
 	}
 	if tmdb == 0 && imdb == "" {
-		writeError(w, http.StatusBadRequest, "a tmdb or imdb id is required — Monarr matches on ids, never on titles")
+		writeError(w, http.StatusBadRequest, "a tmdb or imdb id is required — Curator matches on ids, never on titles")
 		return
 	}
 
 	itemID, err := s.deps.Store.FindItemByIDs(r.Context(), kind, tmdb, imdb)
 	if err != nil {
-		// Not in the library. Say so plainly and do not make plurx retry it.
+		// Not in the library. Say so plainly and do not make Cinema retry it.
 		s.deps.Log.Debug("plurx webhook: no such item",
 			"kind", kind, "tmdb", tmdb, "imdb", imdb)
 		writeJSON(w, http.StatusOK, map[string]any{"matched": false})
 		return
 	}
 
-	watchedAt := time.Now()
-	if body.WatchedAt != nil {
-		watchedAt = time.Unix(*body.WatchedAt, 0)
+	at := time.Now()
+	switch {
+	case body.At != nil:
+		at = time.Unix(*body.At, 0)
+	case body.WatchedAt != nil:
+		at = time.Unix(*body.WatchedAt, 0)
 	}
-	rec := sqlite.PlurxWatch{
+	ev := sqlite.PlurxWatchEvent{
+		Kind:        kindOfEvent,
 		MediaItemID: itemID,
-		WatchedAt:   watchedAt,
+		Issuer:      issuer,
+		UserID:      userID,
+		At:          at,
 	}
 	if body.User != nil {
-		rec.Username = *body.User
+		ev.Username = *body.User
 	}
 	if body.Season != nil {
-		rec.Season = int64(*body.Season)
+		ev.Season = int64(*body.Season)
 	}
 	if body.Episode != nil {
-		rec.Episode = int64(*body.Episode)
+		ev.Episode = int64(*body.Episode)
 	}
-	if err := s.deps.Store.RecordPlurxWatched(r.Context(), rec); err != nil {
+	if body.Seq != nil {
+		ev.Seq = *body.Seq
+	}
+	if body.Source != nil && body.Source.Valid() {
+		ev.Source = string(*body.Source)
+	}
+	applied, err := s.deps.Store.ApplyPlurxWatchEvent(r.Context(), ev)
+	if err != nil {
 		s.acqErr(w, err)
 		return
 	}
-	s.deps.Log.Info("plurx: watched",
-		"item", itemID, "kind", body.Kind, "user", rec.Username,
-		"season", rec.Season, "episode", rec.Episode)
-	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "mediaItemId": itemID})
+	s.deps.Log.Info("plurx: "+kindOfEvent,
+		"item", itemID, "kind", body.Kind, "user", ev.Username, "identified", userID != "",
+		"season", ev.Season, "episode", ev.Episode, "seq", ev.Seq, "applied", applied)
+	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "mediaItemId": itemID, "applied": applied})
+}
+
+// plurxIdentity checks an event's (issuer, user_id) against the connected
+// Cinema (contract §4.8). It returns the identity to record, or writes 403
+// and false when the event names a different Cinema.
+//
+// With no Cinema connection configured there is nothing to bind the issuer
+// to, so the identity cannot be trusted: the event is kept by username, as an
+// old Cinema's would be, and can never count for a plan. Refusing it instead
+// would make Cinema fail it for good and stop after-watching from seeing any
+// watches on a server that never linked accounts.
+func (s *Server) plurxIdentity(w http.ResponseWriter, r *http.Request, body apigen.PlurxWebhookJSONRequestBody) (string, string, bool) {
+	if body.Issuer == nil || *body.Issuer == "" || body.UserId == nil || *body.UserId == "" {
+		return "", "", true
+	}
+	conn, err := s.deps.Store.CinemaConnection(r.Context())
+	if errors.Is(err, sqlite.ErrNotFound) || (err == nil && (conn.Issuer == "" || conn.ClientSecret == "")) {
+		return "", "", true
+	}
+	if err != nil {
+		s.acqErr(w, err)
+		return "", "", false
+	}
+	if conn.Issuer != *body.Issuer {
+		writeError(w, http.StatusForbidden, "issuer is not the connected Cinema")
+		return "", "", false
+	}
+	return *body.Issuer, *body.UserId, true
 }
 
 // plurxReacquire answers reacquire and reacquire_status (contract §4.6, §4.7).

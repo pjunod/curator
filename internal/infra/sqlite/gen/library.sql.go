@@ -1720,8 +1720,8 @@ func (q *Queries) ListMediaItemsByKind(ctx context.Context, kind string) ([]Medi
 }
 
 const listPlurxWatched = `-- name: ListPlurxWatched :many
-SELECT id, media_item_id, username, season, episode, watched_at, created_at FROM plurx_watched
- WHERE media_item_id = ?
+SELECT id, media_item_id, issuer, user_id, legacy_username, username, season, episode, started_at, watched_at, unwatched_at, skipped_at, watch_source, created_at, updated_at FROM plurx_watched
+ WHERE media_item_id = ? AND watched_at > 0 AND unwatched_at < watched_at
  ORDER BY watched_at DESC
  LIMIT ?
 `
@@ -1731,6 +1731,7 @@ type ListPlurxWatchedParams struct {
 	Limit       int64
 }
 
+// Counting watches only: watched and not unwatched since.
 func (q *Queries) ListPlurxWatched(ctx context.Context, arg ListPlurxWatchedParams) ([]PlurxWatched, error) {
 	rows, err := q.db.QueryContext(ctx, listPlurxWatched, arg.MediaItemID, arg.Limit)
 	if err != nil {
@@ -1743,11 +1744,19 @@ func (q *Queries) ListPlurxWatched(ctx context.Context, arg ListPlurxWatchedPara
 		if err := rows.Scan(
 			&i.ID,
 			&i.MediaItemID,
+			&i.Issuer,
+			&i.UserID,
+			&i.LegacyUsername,
 			&i.Username,
 			&i.Season,
 			&i.Episode,
+			&i.StartedAt,
 			&i.WatchedAt,
+			&i.UnwatchedAt,
+			&i.SkippedAt,
+			&i.WatchSource,
 			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1834,7 +1843,7 @@ func (q *Queries) ListSeasons(ctx context.Context, mediaItemID int64) ([]Season,
 const recentlyWatchedItems = `-- name: RecentlyWatchedItems :many
 SELECT media_item_id, MAX(watched_at) AS last_watched
   FROM plurx_watched
- WHERE watched_at >= ?
+ WHERE watched_at >= ? AND unwatched_at < watched_at
  GROUP BY media_item_id
 `
 
@@ -1864,32 +1873,6 @@ func (q *Queries) RecentlyWatchedItems(ctx context.Context, watchedAt int64) ([]
 		return nil, err
 	}
 	return items, nil
-}
-
-const recordPlurxWatched = `-- name: RecordPlurxWatched :exec
-INSERT INTO plurx_watched (media_item_id, username, season, episode, watched_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
-`
-
-type RecordPlurxWatchedParams struct {
-	MediaItemID int64
-	Username    string
-	Season      int64
-	Episode     int64
-	WatchedAt   int64
-	CreatedAt   int64
-}
-
-func (q *Queries) RecordPlurxWatched(ctx context.Context, arg RecordPlurxWatchedParams) error {
-	_, err := q.db.ExecContext(ctx, recordPlurxWatched,
-		arg.MediaItemID,
-		arg.Username,
-		arg.Season,
-		arg.Episode,
-		arg.WatchedAt,
-		arg.CreatedAt,
-	)
-	return err
 }
 
 const setEpisodeMonitored = `-- name: SetEpisodeMonitored :execrows

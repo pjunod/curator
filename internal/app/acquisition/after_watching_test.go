@@ -625,3 +625,38 @@ func TestRunAfterWatchingWaitsThenOffloads(t *testing.T) {
 		t.Fatalf("runs = %+v", runs)
 	}
 }
+
+func idWatch(user, userID string, season, episode int, at time.Time) sqlite.PlurxWatch {
+	w := watch(user, season, episode, at)
+	w.Issuer, w.UserID = "iss", userID
+	return w
+}
+
+// ADR 0033 phase 1: everyone is keyed by Cinema identity. A legacy
+// username-only row belongs to the identified person who now has that name,
+// so upgrading Cinema does not leave a phantom watcher; a renamed person is
+// still one person.
+func TestAfterWatchingEveryoneIsKeyedByIdentity(t *testing.T) {
+	day := awBase.Add(24 * time.Hour)
+	// Newest first, as ListPlurxWatched returns them.
+	watches := []sqlite.PlurxWatch{
+		idWatch("sam", "u-sam", 1, 3, day.Add(3*time.Hour)),
+		idWatch("paul", "u-paul", 1, 3, day.Add(2*time.Hour)),
+		// Sam was "samuel" when E2 was watched: a rename is the same person.
+		idWatch("samuel", "u-sam", 1, 2, day.Add(time.Hour)),
+		idWatch("paul", "u-paul", 1, 2, day.Add(time.Hour)),
+		// Before the upgrade: username-only rows.
+		watch("paul", 1, 1, day),
+		watch("sam", 1, 1, day),
+	}
+	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, awNow, emptyPlan())
+	if got := strings.Join(plan.Watchers, ","); got != "paul,sam" {
+		t.Fatalf("watchers = %q, want paul,sam (no phantom legacy people)", got)
+	}
+	if got := strings.Join(targetLabels(plan), ","); !strings.Contains(got, "E01") || !strings.Contains(got, "E03") {
+		t.Fatalf("targets = %q, want E1-E3 offloadable", got)
+	}
+	if len(plan.WaitingOn) != 0 {
+		t.Fatalf("waiting on %v", plan.WaitingOn)
+	}
+}

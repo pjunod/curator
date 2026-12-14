@@ -831,7 +831,9 @@ is in flight, `on_disk` once every episode (or the movie) has a file,
 
 ### 4.8 Binge — watch signals and `binge_status` (proposed)
 
-Needed by curator [ADR 0033](adr/0033-binge-plans.md). **Proposed; not built.**
+Needed by curator [ADR 0033](adr/0033-binge-plans.md). Phase 1 (identity on
+every event, `started`, `unwatched`, `source`) is built in curator 0.60.2;
+the rest is being built.
 
 #### Delivery
 

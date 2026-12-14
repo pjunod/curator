@@ -125,33 +125,78 @@ type epKey struct{ season, episode int }
 
 // planAfterWatching is the pure core of PlanAfterWatching.
 func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, watches []sqlite.PlurxWatch, now time.Time, plan AfterWatchingPlan) AfterWatchingPlan {
+	// People are keyed by Cinema identity (ADR 0033 phase 1). A legacy,
+	// username-only row is the identified person who now goes by that name,
+	// when exactly one does, so upgrading Cinema does not leave a phantom
+	// watcher who never watches anything again. display is each person's
+	// current name; watches arrive newest first.
+	display := map[string]string{}
+	byName := map[string][]string{}
+	for _, w := range watches {
+		if !w.Identified() {
+			continue
+		}
+		key := "id:" + w.Issuer + "/" + w.UserID
+		if _, seen := display[key]; !seen {
+			display[key] = w.Username
+			byName[w.Username] = append(byName[w.Username], key)
+		}
+	}
+	nameKey := func(name string) string {
+		if keys := byName[name]; len(keys) == 1 {
+			return keys[0]
+		}
+		display["name:"+name] = name
+		return "name:" + name
+	}
 	byEp := map[epKey]map[string]time.Time{}
 	showUsers := map[string]bool{}
 	for _, w := range watches {
 		if w.Season <= 0 {
 			continue
 		}
+		key := ""
+		if w.Identified() {
+			key = "id:" + w.Issuer + "/" + w.UserID
+		} else {
+			key = nameKey(w.Username)
+		}
 		k := epKey{int(w.Season), int(w.Episode)}
 		if byEp[k] == nil {
 			byEp[k] = map[string]time.Time{}
 		}
-		byEp[k][w.Username] = w.WatchedAt
-		showUsers[w.Username] = true
+		if t, ok := byEp[k][key]; !ok || w.WatchedAt.After(t) {
+			byEp[k][key] = w.WatchedAt
+		}
+		showUsers[key] = true
 	}
 	var required []string
 	switch rule.Watchers {
 	case "everyone":
 		for u := range showUsers {
-			if u != "" || len(showUsers) == 1 {
+			if u != "name:" || len(showUsers) == 1 {
 				required = append(required, u)
 			}
 		}
-		sort.Strings(required)
 	case "chosen":
-		required = append(required, rule.ChosenUsers...)
-		sort.Strings(required)
+		for _, name := range rule.ChosenUsers {
+			if keys := byName[name]; len(keys) > 1 {
+				required = append(required, keys...)
+				continue
+			}
+			required = append(required, nameKey(name))
+		}
 	}
-	plan.Watchers = append([]string{}, required...)
+	names := func(keys []string) []string {
+		out := make([]string, 0, len(keys))
+		for _, k := range keys {
+			out = append(out, display[k])
+		}
+		sort.Strings(out)
+		return out
+	}
+	sort.Strings(required)
+	plan.Watchers = names(required)
 
 	// Files per episode, and each episode's newest file (a watch older than
 	// it does not count).
@@ -349,10 +394,11 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 			plan.Seasons = append(plan.Seasons, f.number)
 		}
 	}
+	waiting := make([]string, 0, len(waitingOn))
 	for u := range waitingOn {
-		plan.WaitingOn = append(plan.WaitingOn, u)
+		waiting = append(waiting, u)
 	}
-	sort.Strings(plan.WaitingOn)
+	plan.WaitingOn = append(plan.WaitingOn, names(waiting)...)
 	var labels []string
 	counted := map[int64]bool{}
 	for _, t := range plan.Targets {
