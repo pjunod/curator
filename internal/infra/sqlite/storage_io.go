@@ -263,10 +263,11 @@ func (d *DB) ImportDestination(ctx context.Context, itemID, copyID int64) (strin
 	return path, wrapNotFound(err)
 }
 
-// PlurxUsernames is every Cinema username that has watched anything, in name
+// PlurxUsernames is every Cinema username that has a counting watch (not
+// only started, not unwatched), in name
 // order (the "Chosen people" list). The anonymous ” is left out.
 func (d *DB) PlurxUsernames(ctx context.Context) ([]string, error) {
-	rows, err := d.R.QueryContext(ctx, `SELECT DISTINCT username FROM plurx_watched WHERE username != '' ORDER BY username`)
+	rows, err := d.R.QueryContext(ctx, `SELECT DISTINCT username FROM plurx_watched WHERE username != '' AND watched_at > 0 AND unwatched_at < watched_at ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}

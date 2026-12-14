@@ -831,7 +831,9 @@ is in flight, `on_disk` once every episode (or the movie) has a file,
 
 ### 4.8 Binge — watch signals and `binge_status` (proposed)
 
-Needed by curator [ADR 0033](adr/0033-binge-plans.md). **Proposed; not built.**
+Needed by curator [ADR 0033](adr/0033-binge-plans.md). Phase 1 (identity on
+every event, `started`, `unwatched`, `source`) is built in curator 0.60.2;
+the rest is being built.
 
 #### Delivery
 
@@ -861,8 +863,12 @@ as *asked*, and learns the result through `binge_status`.
 - Every event gains `issuer` (cinema's issuer UUID), `user_id` (the user's
   permanent wire UUID), `at` and `seq`. `user` stays, for display.
 - Curator keys people by `(issuer, user_id)`, never by `user`.
-- `issuer` must match the connection the API key belongs to, otherwise the
-  answer is `403`.
+- `issuer` must match the connection the API key belongs to. A plan event
+  whose issuer does not is answered `403`. A watch event whose issuer cannot be
+  verified is kept by username, like an old cinema's, because a 4xx would make
+  cinema drop the watch for good.
+- `seq` gates watch events per person and episode: one not newer than the
+  last applied to that episode is answered `{"matched":true,"applied":false}`.
 - An event without `user_id` comes from an old cinema. It is recorded as
   before and never counts toward a plan.
 

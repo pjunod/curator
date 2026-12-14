@@ -851,14 +851,30 @@ type PipelineTiming struct {
 	Note       string
 }
 
-type PlurxWatched struct {
-	ID          int64
+type PlurxWatchSeq struct {
+	Issuer      string
+	UserID      string
 	MediaItemID int64
-	Username    string
-	Season      int64
-	Episode     int64
-	WatchedAt   int64
-	CreatedAt   int64
+	Seq         int64
+}
+
+type PlurxWatched struct {
+	ID             int64
+	MediaItemID    int64
+	Issuer         string
+	UserID         string
+	LegacyUsername string
+	Username       string
+	Season         int64
+	Episode        int64
+	StartedAt      int64
+	WatchedAt      int64
+	UnwatchedAt    int64
+	SkippedAt      int64
+	WatchSource    string
+	LastSeq        int64
+	CreatedAt      int64
+	UpdatedAt      int64
 }
 
 type Publication struct {
