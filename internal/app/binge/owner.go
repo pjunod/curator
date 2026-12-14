@@ -62,7 +62,7 @@ func (s *Service) Approve(ctx context.Context, id int64, in ApproveInput, approv
 	if err != nil {
 		return PlanView{}, err
 	}
-	return s.view(ctx, plan)
+	return s.view(ctx, plan, false)
 }
 
 var errNotPending = fmt.Errorf("%w: only a pending plan can be approved", ErrConflict)
@@ -282,7 +282,7 @@ func (s *Service) OwnerStart(ctx context.Context, in OwnerStartInput, approver s
 	if err != nil {
 		return PlanView{}, err
 	}
-	return s.view(ctx, approved)
+	return s.view(ctx, approved, false)
 }
 
 // approveNew approves a plan OwnerStart has just created. Should that fail,
@@ -322,7 +322,7 @@ func (s *Service) Decline(ctx context.Context, id int64, reason string) (PlanVie
 	if err := s.db.SaveBingePlan(ctx, plan); err != nil {
 		return PlanView{}, err
 	}
-	return s.view(ctx, plan)
+	return s.view(ctx, plan, false)
 }
 
 // End ends an open plan at the owner's word.
@@ -338,7 +338,7 @@ func (s *Service) End(ctx context.Context, id int64) (PlanView, error) {
 	if plan, err = s.end(ctx, plan, EndOwner, ""); err != nil {
 		return PlanView{}, err
 	}
-	return s.view(ctx, plan)
+	return s.view(ctx, plan, false)
 }
 
 // DecideMember approves or declines a pending join (ADR 0033 §2: a join
@@ -382,7 +382,7 @@ func (s *Service) DecideMember(ctx context.Context, planID, memberID int64, appr
 		if plan, err = s.reconcileLocked(ctx, planID); err != nil {
 			return PlanView{}, err
 		}
-		return s.view(ctx, plan)
+		return s.view(ctx, plan, false)
 	}
 	return PlanView{}, ErrNotFound
 }
@@ -422,7 +422,7 @@ func (s *Service) Update(ctx context.Context, id int64, in UpdateInput) (PlanVie
 	if plan, err = s.reconcileLocked(ctx, id); err != nil {
 		return PlanView{}, err
 	}
-	return s.view(ctx, plan)
+	return s.view(ctx, plan, false)
 }
 
 // gib rounds budgets up to whole GiB, the unit the owner reads them in.
@@ -500,8 +500,10 @@ type PlanView struct {
 	Reacquire []Ep `json:"reacquire"`
 	// Episodes is each regular episode's state as binge_status gives it
 	// (contract §4.8), with the members a kept episode waits for; Holders
-	// counts the non-member holds that still hold. Only an open plan has
-	// them.
+	// counts the non-member holds that still hold. Only one open plan's read
+	// (Get) has them, and the list for a complete plan, whose kept episodes
+	// say why it is still open; when they cannot be read the view goes
+	// without them.
 	Episodes []map[string]any `json:"episodes,omitempty"`
 	Holders  int              `json:"holders"`
 }
@@ -519,12 +521,29 @@ type PlanDefaults struct {
 	KeepAfter      int   `json:"keepAfter"`
 	EpisodeBytes   int64 `json:"episodeBytes"`
 	BudgetEstimate int64 `json:"budgetEstimate"`
+	// Reacquire is, for a pending plan named by id, the owner-offloaded
+	// episodes in its members' windows that approving it re-acquires (§6).
+	Reacquire []Ep `json:"reacquire"`
 }
 
 // Defaults answers PlanDefaults for a show by its tmdb id, under the
 // profile the owner picked (0 for the default), resolving them as an
-// approval would.
-func (s *Service) Defaults(ctx context.Context, tmdbID, profileID int64) (PlanDefaults, error) {
+// approval would. A planID names a pending plan of that show, whose
+// approval preview then lists the episodes it would re-acquire.
+func (s *Service) Defaults(ctx context.Context, tmdbID, profileID, planID int64) (PlanDefaults, error) {
+	var pending domain.BingePlan
+	if planID > 0 {
+		var err error
+		if pending, err = s.ownerPlan(ctx, planID); err != nil {
+			return PlanDefaults{}, err
+		}
+		if tmdbID == 0 {
+			tmdbID = pending.TmdbID
+		}
+		if pending.TmdbID != tmdbID {
+			return PlanDefaults{}, fmt.Errorf("%w: the plan is for another show", ErrInvalid)
+		}
+	}
 	if tmdbID <= 0 {
 		return PlanDefaults{}, fmt.Errorf("%w: a show's tmdb id is required", ErrInvalid)
 	}
@@ -534,19 +553,36 @@ func (s *Service) Defaults(ctx context.Context, tmdbID, profileID int64) (PlanDe
 	plan := defaultPlan("", 0)
 	plan.TmdbID = tmdbID
 	var itemProfile int64
-	if id, err := s.db.FindItemByIDs(ctx, domain.KindSeries, tmdbID, ""); err == nil {
+	id, err := s.db.FindItemByIDs(ctx, domain.KindSeries, tmdbID, "")
+	switch {
+	case err == nil:
 		item, err := s.db.GetMediaItemFull(ctx, id)
 		if err != nil {
 			return PlanDefaults{}, err
 		}
 		plan.MediaItemID, plan.RootFolderID, itemProfile = id, item.RootFolderID, item.QualityProfileID
+	case !errors.Is(err, sqlite.ErrNotFound):
+		return PlanDefaults{}, err
 	}
 	plan.ProfileID = firstNonZero(profileID, itemProfile, s.db.DefaultProfileID(ctx, domain.KindSeries))
-	return PlanDefaults{
+	d := PlanDefaults{
 		MediaItemID: plan.MediaItemID, RootFolderID: plan.RootFolderID, ProfileID: plan.ProfileID,
 		PauseDays: plan.PauseDays, Lookahead: plan.Lookahead, KeepAfter: plan.KeepAfter,
 		EpisodeBytes: s.episodeEstimate(ctx, plan), BudgetEstimate: s.Estimate(ctx, plan),
-	}, nil
+		Reacquire: []Ep{},
+	}
+	if planID > 0 && pending.State == StatePending {
+		// Approval adds a missing show first, so the plan may not name it yet.
+		if pending.MediaItemID == 0 {
+			pending.MediaItemID = plan.MediaItemID
+		}
+		eps, err := s.ownerOffloadedInWindow(ctx, pending)
+		if err != nil {
+			return PlanDefaults{}, err
+		}
+		d.Reacquire = append(d.Reacquire, eps...)
+	}
+	return d, nil
 }
 
 func epPtr(e Ep) *Ep {
@@ -564,7 +600,7 @@ func (s *Service) List(ctx context.Context) ([]PlanView, error) {
 	}
 	out := make([]PlanView, 0, len(plans))
 	for _, p := range plans {
-		v, err := s.view(ctx, p)
+		v, err := s.view(ctx, p, p.State == StateComplete)
 		if err != nil {
 			return nil, err
 		}
@@ -579,10 +615,12 @@ func (s *Service) Get(ctx context.Context, id int64) (PlanView, error) {
 	if err != nil {
 		return PlanView{}, err
 	}
-	return s.view(ctx, plan)
+	return s.view(ctx, plan, true)
 }
 
-func (s *Service) view(ctx context.Context, plan domain.BingePlan) (PlanView, error) {
+// view is the plan as the owner reads it; episodes adds its episode states
+// and holders, which cost a read of the show's files, downloads and holds.
+func (s *Service) view(ctx context.Context, plan domain.BingePlan, episodes bool) (PlanView, error) {
 	ev, err := s.evaluate(ctx, plan)
 	if err != nil {
 		return PlanView{}, err
@@ -606,9 +644,14 @@ func (s *Service) view(ctx context.Context, plan domain.BingePlan) (PlanView, er
 		v.Reacquire = append(v.Reacquire, Ep{Season: e[0], Episode: e[1]})
 	}
 	slices.SortFunc(v.Reacquire, func(a, b Ep) int { return a.Compare(b) })
-	if Open(plan.State) {
-		if v.Episodes, v.Holders, err = s.episodeView(ctx, ev, true); err != nil {
-			return PlanView{}, err
+	if episodes && Open(plan.State) {
+		eps, holders, err := s.episodeView(ctx, ev, true)
+		if err != nil {
+			// The plan itself was read (and may just have been changed);
+			// its episode states are a detail the panel can do without.
+			s.log.Warn("binge: episode states unavailable", "plan", plan.ID, "err", logging.SafeErr(err))
+		} else {
+			v.Episodes, v.Holders = eps, holders
 		}
 	}
 	for _, m := range ev.members {

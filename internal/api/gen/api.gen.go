@@ -6097,6 +6097,7 @@ type CreateAccountSessionJSONBody struct {
 type GetBingeDefaultsParams struct {
 	TmdbId    int64  `form:"tmdbId" json:"tmdbId"`
 	ProfileId *int64 `form:"profileId,omitempty" json:"profileId,omitempty"`
+	PlanId    *int64 `form:"planId,omitempty" json:"planId,omitempty"`
 }
 
 // GetCalendarParams defines parameters for GetCalendar.
@@ -8066,6 +8067,19 @@ func (siw *ServerInterfaceWrapper) GetBingeDefaults(w http.ResponseWriter, r *ht
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "profileId"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profileId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "planId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "planId", r.URL.Query(), &params.PlanId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "planId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "planId", Err: err})
 		}
 		return
 	}

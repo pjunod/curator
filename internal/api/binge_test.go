@@ -438,11 +438,15 @@ func TestOwnerSeesDefaultsAndEpisodeStates(t *testing.T) {
 	item := bingeShow(t, db)
 	connectCinema(t, db, bingeIssuer)
 
-	defaults := func(tmdb int64, profile *int64) (int, binge.PlanDefaults) {
+	defaults := func(tmdb int64, profile *int64, plan ...int64) (int, binge.PlanDefaults) {
 		t.Helper()
 		req := httptest.NewRequest("GET", "/api/v1/binge/defaults", nil)
 		rr := httptest.NewRecorder()
-		srv.GetBingeDefaults(rr, req, apigen.GetBingeDefaultsParams{TmdbId: tmdb, ProfileId: profile})
+		params := apigen.GetBingeDefaultsParams{TmdbId: tmdb, ProfileId: profile}
+		if len(plan) > 0 {
+			params.PlanId = &plan[0]
+		}
+		srv.GetBingeDefaults(rr, req, params)
 		var d binge.PlanDefaults
 		_ = json.Unmarshal(rr.Body.Bytes(), &d)
 		return rr.Code, d
@@ -468,8 +472,28 @@ func TestOwnerSeesDefaultsAndEpisodeStates(t *testing.T) {
 
 	_, out := postWatched(t, srv, startEvent(samID, "sam", 0))
 	id := planID(t, out)
-	if code, _ := ownerCall(t, func(w http.ResponseWriter, r *http.Request) { srv.ApproveBingePlan(w, r, id) }, nil); code != 200 {
-		t.Fatalf("approve: %d", code)
+	// An episode the owner offloaded inside Sam's window: the approval
+	// preview names it before approving re-acquires it (§6).
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE episodes SET offloaded_at=1 WHERE media_item_id=? AND season_number=1 AND episode_number=2`, item); err != nil {
+		t.Fatal(err)
+	}
+	if code, d = defaults(95396, nil, id); code != 200 || fmt.Sprint(d.Reacquire) != "[{1 2}]" {
+		t.Fatalf("approval preview: %d %+v", code, d)
+	}
+	if code, _ = defaults(4242, nil, id); code != http.StatusBadRequest {
+		t.Fatalf("a plan for another show: %d", code)
+	}
+	code, approved := ownerCall(t, func(w http.ResponseWriter, r *http.Request) { srv.ApproveBingePlan(w, r, id) }, nil)
+	if code != 200 || fmt.Sprint(approved.Reacquire) != "[{1 2}]" || approved.Episodes != nil {
+		t.Fatalf("approve: %d reacquire %v episodes %v", code, approved.Reacquire, approved.Episodes)
+	}
+	// The list leaves an active plan's episode states to the plan's own read.
+	listReq := httptest.NewRequest("GET", "/api/v1/binge/plans", nil)
+	listRR := httptest.NewRecorder()
+	srv.ListBingePlans(listRR, listReq)
+	var list []binge.PlanView
+	if err := json.Unmarshal(listRR.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Episodes != nil {
+		t.Fatalf("list: %v %s", err, listRR.Body.String())
 	}
 	for _, ref := range []string{"h_1", "h_1", "h_2"} {
 		postWatched(t, srv, map[string]any{"event": "holder", "kind": "episode", "tmdb": 95396, "season": 1,

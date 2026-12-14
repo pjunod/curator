@@ -576,12 +576,28 @@ func (s *Service) onEnded(ctx context.Context, plan domain.BingePlan) {
 // Episodes the plan acquired itself need no listing. The caller holds the
 // plan's lock.
 func (s *Service) listOwnerOffloaded(ctx context.Context, plan domain.BingePlan) error {
+	eps, err := s.ownerOffloadedInWindow(ctx, plan)
+	if err != nil || len(eps) == 0 {
+		return err
+	}
+	list := make([][2]int, 0, len(eps))
+	for _, e := range eps {
+		list = append(list, [2]int{e.Season, e.Episode})
+	}
+	return s.db.AddBingeReacquire(ctx, plan.ID, list)
+}
+
+// ownerOffloadedInWindow is what listOwnerOffloaded lists: the offloaded
+// episodes inside the window of the plan's active and invited members that
+// the plan has not acquired itself, in window order. The approval preview
+// shows the same list before the owner commits.
+func (s *Service) ownerOffloadedInWindow(ctx context.Context, plan domain.BingePlan) ([]Ep, error) {
 	if plan.MediaItemID == 0 {
-		return nil
+		return nil, nil
 	}
 	ev, err := s.evaluate(ctx, plan)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	in := ev.in
 	in.Members = slices.Clone(in.Members)
@@ -593,7 +609,7 @@ func (s *Service) listOwnerOffloaded(ctx context.Context, plan domain.BingePlan)
 	res := Compute(in)
 	targets, err := s.db.BingeTargets(ctx, plan.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	acquired := map[Ep]bool{}
 	for _, t := range targets {
@@ -603,13 +619,13 @@ func (s *Service) listOwnerOffloaded(ctx context.Context, plan domain.BingePlan)
 	for _, e := range res.Episodes() {
 		eps[e.Ep] = e
 	}
-	var list [][2]int
+	var list []Ep
 	for _, e := range res.Window {
 		if eps[e].Offloaded && !acquired[e] {
-			list = append(list, [2]int{e.Season, e.Episode})
+			list = append(list, e)
 		}
 	}
-	return s.db.AddBingeReacquire(ctx, plan.ID, list)
+	return list, nil
 }
 
 // Wake asks the target worker to look for due targets now.

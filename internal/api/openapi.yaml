@@ -4462,10 +4462,9 @@ paths:
       description: >
         ADR 0033. Each plan carries its frozen policy, members with their
         next episode and pause date, lead, trail, window in admission order
-        and the default budget estimate. An open plan also carries
-        `episodes`, each regular episode's state as binge_status gives it
-        (contract §4.8, with `waiting_for` on a kept episode), and
-        `holders`, the count of non-member holds that still hold.
+        and the default budget estimate. A complete plan also carries
+        `episodes` (see GET /binge/plans/{id}), whose kept episodes say why
+        it is still open.
       responses:
         "200": { description: The plans. }
     post:
@@ -4498,13 +4497,18 @@ paths:
         folder and profile an approval would freeze (rootFolderId 0 when
         neither the owner nor the show names one), pause days, lookahead,
         keep-after, the expected episode size and the budget estimate (§6),
-        under the profile given or the default one.
+        under the profile given or the default one. With `planId`, a
+        pending plan of that show, `reacquire` lists the episodes the owner
+        offloaded inside its members' windows, which approving it
+        re-acquires (§6); otherwise it is empty.
       parameters:
         - { name: tmdbId, in: query, required: true, schema: { type: integer, format: int64, minimum: 1 } }
         - { name: profileId, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: planId, in: query, required: false, schema: { type: integer, format: int64, minimum: 1 } }
       responses:
         "200": { description: The defaults and estimate. }
-        "400": { description: No show, or an unknown profile. }
+        "400": { description: No show, an unknown profile, or a plan for another show. }
+        "404": { description: No such plan. }
   /binge/people:
     get:
       operationId: listBingePeople
@@ -4521,6 +4525,12 @@ paths:
     get:
       operationId: getBingePlan
       summary: One binge plan (owner)
+      description: >
+        The plan as GET /binge/plans gives it, plus, for an open plan,
+        `episodes`, each regular episode's state as binge_status gives it
+        (contract §4.8, with `waiting_for` on a kept episode), and
+        `holders`, the count of non-member holds that still hold. When the
+        episode states cannot be read the plan comes without them.
       responses:
         "200": { description: The plan. }
         "404": { description: No such plan. }
