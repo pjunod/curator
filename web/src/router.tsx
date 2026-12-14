@@ -28,7 +28,7 @@ import { CalendarPage } from './pages/Calendar'
 import type { CalendarSearch } from './pages/Calendar'
 import { LoginPage } from './pages/Login'
 import { WantedPage } from './pages/Wanted'
-import { BingesPage } from './pages/Binges'
+import { BingesPage, BingeRequestsBadge } from './pages/Binges'
 import type { MediaKind } from './api'
 import { getHealth, getStatus, getSignInInfo, getCurrentAccount } from './api'
 import {
@@ -144,7 +144,7 @@ function MobileShell(props: { overall: string; version: string; children: React.
           <div className="sheet-backdrop" onClick={() => setSheet(false)} />
           <div className="more-sheet" role="dialog" aria-label="More">
             <GlobalSearch />
-            <nav className="sheet-nav"><Link to="/requests">Requests</Link><Link to="/account">Account</Link>
+            <nav className="sheet-nav"><Link to="/requests">Requests<BingeRequestsBadge /></Link><Link to="/account">Account</Link>
               <Link to="/calendar" activeProps={{ className: 'active' }}>Calendar</Link>
               <Link to="/binges" activeProps={{ className: 'active' }}>Binges</Link>
               <Link to="/system" activeProps={{ className: 'active' }}>
@@ -214,7 +214,7 @@ function OwnerLayout() {
           <Link to="/discover" activeProps={{ className: 'active' }}>
             Discover
           </Link>
-          <Link to="/requests" activeProps={{className:'active'}}>Requests</Link>
+          <Link to="/requests" activeProps={{className:'active'}}>Requests<BingeRequestsBadge /></Link>
           <Link to="/account" activeProps={{className:'active'}}>Account</Link>
           <Link to="/wanted" activeProps={{ className: 'active' }}>
             Wanted

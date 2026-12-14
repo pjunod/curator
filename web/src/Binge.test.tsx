@@ -11,7 +11,7 @@ import { PlanMembers } from './pages/Binges'
 const GIB = 1024 ** 3
 const defaults: BingeDefaults = {
   mediaItemId: 12, rootFolderId: 0, profileId: 4, pauseDays: 21, lookahead: 3, keepAfter: 1,
-  episodeBytes: 2 * GIB, budgetEstimate: 12 * GIB,
+  episodeBytes: 2 * GIB, budgetEstimate: 12 * GIB, reacquire: [],
 }
 const roots = [
   { id: 1, path: '/movies', kind: 'movie', freeBytes: 0, accessible: true },
@@ -50,10 +50,18 @@ describe('approve view', () => {
   })
 
   it('refuses to commit before the estimate is known or with invalid values', () => {
-    expect(policyProblem(untouched, undefined, roots)).toContain('Waiting for the defaults')
-    expect(policyProblem({ ...untouched, pauseDays: 5 }, defaults, roots)).toContain('7 to 90')
-    expect(policyProblem({ ...untouched, budgetGiB: 0 }, defaults, roots)).toContain('more than 0')
-    expect(policyProblem(untouched, defaults, roots)).toBe('')
+    expect(policyProblem(untouched, undefined, roots, profiles)).toContain('Waiting for the defaults')
+    expect(policyProblem(untouched, defaults, roots, undefined)).toContain('Loading root folders and profiles')
+    expect(policyProblem({ ...untouched, pauseDays: 5 }, defaults, roots, profiles)).toContain('7 to 90')
+    expect(policyProblem({ ...untouched, budgetGiB: 0 }, defaults, roots, profiles)).toContain('more than 0')
+    expect(policyProblem(untouched, defaults, roots, profiles)).toBe('')
+  })
+
+  it('shows a resolved root or profile the lists do not offer as itself', () => {
+    const html = renderToStaticMarkup(<PolicyFields draft={untouched} onChange={() => undefined} roots={roots} profiles={profiles}
+      defaults={{ ...defaults, rootFolderId: 1, profileId: 9 }} />)
+    expect(html).toContain('<option value="1" selected="">/movies</option>')
+    expect(html).toContain('<option value="9" selected="">Profile 9</option>')
   })
 })
 

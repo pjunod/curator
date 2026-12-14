@@ -341,7 +341,6 @@ function CopiesPanel(props: { item: MediaItemDetail }) {
   )
 }
 
-
 // BookEditionsPanel makes medium a first-class target. Ebook and audiobook
 // are peers with their own profiles, files, search buttons, and automation;
 // neither is presented as a quality setting for the other.

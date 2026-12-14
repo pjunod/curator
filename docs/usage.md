@@ -1341,17 +1341,25 @@ its usage against its budget and when it was started:
   marked **Asked to join**.
 - A complete plan that still keeps watched episodes says why: Cinema's
   snapshot is missing or stale (`sync`), or Cinema would drop the watch
-  history on an offload (`offload_unavailable`). An ended plan says why it
-  ended: you, its requester, a Cinema admin, everyone left, 90 days dormant,
-  complete, or complete without offloading.
+  history on an offload (`offload_unavailable`). A plan dormant for 30
+  days says so; it ends on its own after 90 days dormant. An ended plan
+  says why it ended: you, its requester, a Cinema admin, everyone left, 90
+  days dormant, complete, or complete without offloading.
+
+Plans waiting for you (pending approval, or with joins to decide) also
+appear at the top of **Requests**, and the Requests link in the navigation
+shows how many.
 
 **Review…** on a pending plan opens its approval: who asked, each member's
 first episode, and the settings the approval freezes, filled in with the
 defaults before you commit: the root folder (the show's, or your first
 series folder), the quality profile, the pause days and the budget with
 the estimate it came from (about one episode's size × Lookahead + Keep
-after + 2). Change any of them, then **Approve**; or **Decline…** with a
-reason Cinema shows. A join that is not an accepted invitation can be
+after + 2). If approving would bring back episodes you offloaded that fall
+in a member's window, it says which before you commit. Change any of the
+settings, then **Approve**; or **Decline…** with a reason Cinema shows. If
+the plan was decided elsewhere meanwhile, the review says so and stops
+offering a decision. A join that is not an accepted invitation can be
 approved or declined there, or later from **Review joins…**.
 
 **Start a binge…** (on the list, or on a show's page) starts a plan
@@ -1365,8 +1373,9 @@ lead, the trail, the window, how many people outside the plan are holding
 episodes, the budget used, each member's position, and every episode's
 state (ready, kept and why, downloading with progress, searching, waiting
 for space, offloaded, outside the window, not aired), marking the trail,
-the lead and whose next episode each is. **Budget and pause…** changes
-those two; **End plan…** ends it (downloads not yet imported are
+the lead and whose next episode each is, and which offloaded episodes the
+approval re-acquires. **Budget and pause…** changes those two (saving one
+leaves the other as it was); **End plan…** ends it (downloads not yet imported are
 cancelled, its files stay as ordinary library files). Without an open plan
 the panel says how the last one ended and offers **Start a binge…**.
 

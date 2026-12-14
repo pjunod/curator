@@ -792,12 +792,6 @@ export interface Quality {
   display: string
 }
 
-/**
- * A profile is a target, an optional floor, and an upgrades switch (ADR 0014).
- * `sentence` is rendered by the server so every surface describes a profile
- * with exactly the same words — the old model needed each client to explain
- * why "Any" stopped at 1080p, and no two of them explained it the same way.
- */
 const EBOOK_SOURCES = new Set(['pdf', 'mobi', 'azw3', 'epub'])
 const AUDIOBOOK_SOURCES = new Set(['mp3', 'wma', 'aac', 'ogg', 'opus', 'm4a', 'm4b', 'flac', 'wav'])
 /** The book medium a profile's target source belongs to; undefined for video. */
@@ -807,6 +801,12 @@ export const bookTypeForSource = (source: string): BookType | undefined => {
   return undefined
 }
 
+/**
+ * A profile is a target, an optional floor, and an upgrades switch (ADR 0014).
+ * `sentence` is rendered by the server so every surface describes a profile
+ * with exactly the same words — the old model needed each client to explain
+ * why "Any" stopped at 1080p, and no two of them explained it the same way.
+ */
 export interface QualityProfile {
   id: number
   name: string
@@ -2699,7 +2699,7 @@ export interface BingePlan {
   budgetEstimate: number
   usageBytes: number
   reacquire: BingeEp[]
-  /** Open plans only. */
+  /** An open plan's own read (and the list's complete plans) only. */
   episodes?: BingeEpisode[]
   holders: number
 }
@@ -2713,6 +2713,8 @@ export interface BingeDefaults {
   keepAfter: number
   episodeBytes: number
   budgetEstimate: number
+  /** With a pending plan's id: the owner-offloaded episodes approving re-acquires. */
+  reacquire: BingeEp[]
 }
 export interface BingePolicy { rootFolderId?: number; profileId?: number; budgetBytes?: number; pauseDays?: number }
 export interface BingeStart extends BingePolicy {
@@ -2723,8 +2725,8 @@ export interface BingeStart extends BingePolicy {
 export const listBingePlans = () => get<BingePlan[]>('/binge/plans')
 export const getBingePlan = (id: number) => get<BingePlan>(`/binge/plans/${id}`)
 export const listBingePeople = () => get<BingePerson[]>('/binge/people')
-export const getBingeDefaults = (tmdbId: number, profileId = 0) =>
-  get<BingeDefaults>(`/binge/defaults?tmdbId=${tmdbId}${profileId > 0 ? `&profileId=${profileId}` : ''}`)
+export const getBingeDefaults = (tmdbId: number, profileId = 0, planId = 0) =>
+  get<BingeDefaults>(`/binge/defaults?tmdbId=${tmdbId}${profileId > 0 ? `&profileId=${profileId}` : ''}${planId > 0 ? `&planId=${planId}` : ''}`)
 export const createBingePlan = (body: BingeStart) => send<BingePlan>('POST', '/binge/plans', body)
 export const approveBingePlan = (id: number, body: BingePolicy) => send<BingePlan>('POST', `/binge/plans/${id}/approve`, body)
 export const declineBingePlan = (id: number, reason: string) => send<BingePlan>('POST', `/binge/plans/${id}/decline`, { reason })

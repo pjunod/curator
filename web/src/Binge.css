@@ -247,3 +247,20 @@
   margin-bottom: 16px;
   width: fit-content;
 }
+
+.binge-requests {
+  margin-bottom: 20px;
+}
+
+.nav-count {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--bg, #0a0a0c);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}

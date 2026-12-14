@@ -7,7 +7,7 @@ import { listBingePlans, type BingePlan } from '../api'
 import {
   BINGE_PLANS_KEY, PlanReasons, PlanStateBadge, UsageMeter, pendingJoins, planTitle, usePlanActions,
 } from '../Binge'
-import { currentMembers, filterPlans, isOpenPlan, isSetTime, memberFrom, type PlanFilter } from '../bingeView'
+import { currentMembers, filterPlans, isOpenPlan, isSetTime, memberFrom, waitingOnOwner, type PlanFilter } from '../bingeView'
 
 export function PlanMembers({ plan }: { plan: BingePlan }) {
   const list = currentMembers(plan)
@@ -108,5 +108,42 @@ export function BingesPage() {
       )}
       {actions.render()}
     </>
+  )
+}
+
+/** How many binge plans wait on the owner, for the Requests badge. */
+export function BingeRequestsBadge() {
+  const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans, refetchInterval: 60_000, retry: false })
+  const count = waitingOnOwner(plans.data ?? []).length
+  if (count === 0) return null
+  return <span className="nav-count" aria-label={`${count} binge ${count === 1 ? 'plan waits' : 'plans wait'} for you`}>{count}</span>
+}
+
+/**
+ * Binge plans and joins waiting on the owner, in the Requests view beside
+ * household requests (ADR 0033 §11: the owner approves a plan once, in the
+ * requests view).
+ */
+export function BingeRequests() {
+  const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans, refetchInterval: 30_000 })
+  const actions = usePlanActions()
+  const waiting = waitingOnOwner(plans.data ?? [])
+  return (
+    <section className="binge-requests" aria-labelledby="binge-requests-title">
+      <h2 id="binge-requests-title">Binge plans waiting for you</h2>
+      {actions.notice && <ActionNotice revision={actions.notice.at}>{actions.notice.text}</ActionNotice>}
+      {plans.isError ? (
+        <p role="alert">Binge plans could not be loaded. <button onClick={() => void plans.refetch()}>Try again</button></p>
+      ) : plans.isPending ? (
+        <p role="status">Loading binge plans…</p>
+      ) : waiting.length === 0 ? (
+        <p className="muted">No binge plan or join is waiting. <Link to="/binges">All binges</Link></p>
+      ) : (
+        <ul className="binge-plan-list" aria-label="Binge plans waiting for you">
+          {waiting.map((plan) => <PlanCard key={plan.id} plan={plan} onReview={(kind) => actions.open(kind, plan)} />)}
+        </ul>
+      )}
+      {actions.render()}
+    </section>
   )
 }

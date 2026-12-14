@@ -5,39 +5,46 @@ import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ActionDialog, ActionNotice, focusActionTrigger } from './ActionDialog'
 import {
-  approveBingePlan, bookTypeForSource, createBingePlan, decideBingeMember, declineBingePlan, endBingePlan,
-  getBingeDefaults, getLibrary, getLibraryItem, getProfiles, getRootFolders, listBingePeople, listBingePlans,
+  approveBingePlan, bookTypeForSource, fmtBytes, createBingePlan, decideBingeMember, declineBingePlan, endBingePlan,
+  getBingeDefaults, getBingePlan, getLibrary, getLibraryItem, getProfiles, getRootFolders, listBingePeople, listBingePlans,
   updateBingePlan,
   type BingeDefaults, type BingeMember, type BingePlan, type BingePolicy, type MediaItemDetail, type QualityProfile,
   type RootFolder, type SeasonInfo,
 } from './api'
 import {
-  EPISODE_LEGEND, GIB, bySeason, currentMembers, endText, epKey, epLabel, episodeText, estimateText, isOpenPlan,
+  EPISODE_LEGEND, GIB, approveBlocked, bySeason, currentMembers, editPatch, endText, epKey, epLabel, epList,
+  episodeText, estimateText, isOpenPlan,
   isSetTime, memberFrom, memberStateLabel, offloadWaiting, parseEpKey, planForShow, sameEp, startChoices,
   stateLabel, statePill, toGiB, usage, validBudgetGiB, validPauseDays, waitingText,
 } from './bingeView'
 import './Binge.css'
 
 export const BINGE_PLANS_KEY = ['binge-plans'] as const
+export const bingePlanKey = (id: number) => ['binge-plan', id] as const
 
 /** A plan's show as the owner reads it, even before Curator has it. */
 export function planTitle(plan: Pick<BingePlan, 'title' | 'tmdbId'>): string {
   return plan.title || `Show not in the library yet (TMDB ${plan.tmdbId})`
 }
 
+/** Every copy of the plans a screen reads is read again: after a change, and after a refused one. */
 function refreshPlans(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: BINGE_PLANS_KEY })
+  void qc.invalidateQueries({ queryKey: ['binge-plan'] })
   void qc.invalidateQueries({ queryKey: ['library'] })
 }
 
-/** The freshest copy of a plan a dialog shows, so a decision inside it shows at once. */
+/**
+ * The freshest copy of a plan a dialog shows, read while it is open, so a
+ * decision made inside it, or elsewhere meanwhile, shows at once.
+ */
 function useLivePlan(plan: BingePlan): BingePlan {
-  const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans })
+  const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans, refetchInterval: 15_000 })
   return plans.data?.find((p) => p.id === plan.id) ?? plan
 }
 
 function storePlan(qc: QueryClient, plan: BingePlan) {
-  qc.setQueryData<BingePlan[]>(BINGE_PLANS_KEY, (old) => old?.map((p) => (p.id === plan.id ? plan : p)))
+  qc.setQueryData<BingePlan[]>(BINGE_PLANS_KEY, (old) => old?.map((p) => (p.id === plan.id ? { ...p, ...plan } : p)))
 }
 
 function fmtDate(iso: string): string {
@@ -57,7 +64,7 @@ export function PlanReasons({ plan }: { plan: BingePlan }) {
     const off = offloadWaiting(plan)
     if (off) lines.push(off.text)
     if (plan.state === 'dormant' && plan.dormantPrompt) {
-      lines.push('No one has watched for 30 days. The plan ends on its own after 90; end it now if no one is coming back.')
+      lines.push('Dormant for 30 days: no member is watching. The plan ends on its own after 90 days dormant; end it now if no one is coming back.')
     }
   } else {
     lines.push(endText(plan))
@@ -146,7 +153,8 @@ export function EpisodeGrid({ plan }: { plan: BingePlan }) {
               const next = watching.filter((m) => sameEp(m.next, e)).map((m) => m.name)
               const percent = Math.round((e.progress ?? 0) * 100)
               return (
-                <li key={e.episode} className={`binge-ep binge-ep-${e.state}`} aria-label={`${epLabel(e)}: ${text}${marks.length ? `, ${marks.join(' and ')}` : ''}${next.length ? `, next for ${next.join(', ')}` : ''}`}>
+                <li key={e.episode} className={`binge-ep binge-ep-${e.state}`}>
+                  <span className="sr-only">{`${epLabel(e)}: ${text}${marks.length ? `, ${marks.join(' and ')}` : ''}${next.length ? `, next for ${next.join(', ')}` : ''}`}</span>
                   <span className="binge-ep-num" aria-hidden="true">E{e.episode}</span>
                   <span className="binge-ep-state" aria-hidden="true">{text}</span>
                   {(marks.length > 0 || next.length > 0) && (
@@ -185,9 +193,11 @@ export function policyBody(draft: PolicyDraft, defaults: BingeDefaults | undefin
   return { rootFolderId: p.rootFolderId, profileId: p.profileId, pauseDays: p.pauseDays, budgetBytes: Math.round(p.budgetGiB * GIB) }
 }
 
-export function policyProblem(draft: PolicyDraft, defaults: BingeDefaults | undefined, roots: RootFolder[] | undefined): string {
+export function policyProblem(draft: PolicyDraft, defaults: BingeDefaults | undefined, roots: RootFolder[] | undefined, profiles?: QualityProfile[]): string {
   const p = resolvePolicy(draft, defaults, roots)
   if (!defaults) return 'Waiting for the defaults and estimate.'
+  // Until the lists are in, the selects cannot show what would be sent.
+  if (!roots || !profiles) return 'Loading root folders and profiles.'
   if (!validPauseDays(p.pauseDays)) return 'Pause days must be a whole number from 7 to 90.'
   if (!validBudgetGiB(p.budgetGiB)) return 'The budget must be more than 0 GiB.'
   return ''
@@ -204,6 +214,11 @@ export function PolicyFields({ draft, onChange, roots, profiles, defaults, defau
 }) {
   const p = resolvePolicy(draft, defaults, roots)
   const rootList = seriesRoots(roots)
+  const profileList = videoProfiles(profiles)
+  // A resolved value the lists do not offer is still what would be sent, so
+  // it is shown as itself rather than as whichever option happens to be first.
+  const strayRoot = p.rootFolderId > 0 && !rootList.some((r) => r.id === p.rootFolderId)
+  const strayProfile = p.profileId > 0 && !profileList.some((profile) => profile.id === p.profileId)
   return (
     <fieldset className="binge-policy">
       <legend>Settings this approval freezes</legend>
@@ -212,6 +227,7 @@ export function PolicyFields({ draft, onChange, roots, profiles, defaults, defau
           Root folder
           <select value={p.rootFolderId} onChange={(e) => onChange({ ...draft, rootFolderId: Number(e.target.value) })}>
             {p.rootFolderId === 0 && <option value={0}>None: imports wait for a folder</option>}
+            {strayRoot && <option value={p.rootFolderId}>{roots?.find((r) => r.id === p.rootFolderId)?.path ?? `Root folder ${p.rootFolderId}`}</option>}
             {rootList.map((r) => <option key={r.id} value={r.id}>{r.path}{r.id === defaults?.rootFolderId ? ' (the show\'s)' : ''}</option>)}
           </select>
         </label>
@@ -219,7 +235,8 @@ export function PolicyFields({ draft, onChange, roots, profiles, defaults, defau
           Quality profile
           <select value={p.profileId} onChange={(e) => onChange({ ...draft, profileId: Number(e.target.value), budgetGiB: null })}>
             {p.profileId === 0 && <option value={0}>Default</option>}
-            {videoProfiles(profiles).map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+            {strayProfile && <option value={p.profileId}>{profiles?.find((profile) => profile.id === p.profileId)?.name ?? `Profile ${p.profileId}`}</option>}
+            {profileList.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
           </select>
         </label>
         <label>
@@ -234,22 +251,24 @@ export function PolicyFields({ draft, onChange, roots, profiles, defaults, defau
             onChange={(e) => onChange({ ...draft, budgetGiB: e.target.valueAsNumber })} />
           <small>
             {defaults ? estimateText(defaults) : defaultsError ? `No estimate: ${defaultsError}` : defaultsLoading ? 'Working out the estimate…' : ''}
-            {defaults && draft.budgetGiB !== null && <>{' '}<button type="button" className="link-button" onClick={() => onChange({ ...draft, budgetGiB: null })}>Use the estimate</button></>}
           </small>
         </label>
       </div>
+      {defaults && draft.budgetGiB !== null && (
+        <button type="button" className="link-button" onClick={() => onChange({ ...draft, budgetGiB: null })}>Use the estimate ({toGiB(defaults.budgetEstimate)} GiB)</button>
+      )}
       <p className="muted small">Lookahead {defaults?.lookahead ?? 3} episodes, {defaults?.keepAfter ?? 1} kept behind the trail. Changing the root or profile later needs a new plan; the budget and pause days can change any time.</p>
     </fieldset>
   )
 }
 
-function usePolicyInputs(tmdbId: number, initialPauseDays: number) {
+function usePolicyInputs(tmdbId: number, initialPauseDays: number, planId = 0) {
   const roots = useQuery({ queryKey: ['rootfolders'], queryFn: getRootFolders })
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: getProfiles })
   const [draft, setDraft] = useState<PolicyDraft>({ rootFolderId: 0, profileId: 0, pauseDays: initialPauseDays, budgetGiB: null })
   const defaults = useQuery({
-    queryKey: ['binge-defaults', tmdbId, draft.profileId],
-    queryFn: () => getBingeDefaults(tmdbId, draft.profileId),
+    queryKey: ['binge-defaults', tmdbId, draft.profileId, planId],
+    queryFn: () => getBingeDefaults(tmdbId, draft.profileId, planId),
     enabled: tmdbId > 0,
     retry: false,
   })
@@ -260,7 +279,8 @@ function usePolicyInputs(tmdbId: number, initialPauseDays: number) {
   return {
     fields,
     body: () => policyBody(draft, defaults.data, roots.data),
-    problem: policyProblem(draft, defaults.data, roots.data),
+    problem: policyProblem(draft, defaults.data, roots.data, profiles.data),
+    reacquire: defaults.data?.reacquire ?? [],
   }
 }
 
@@ -295,8 +315,10 @@ export function ApproveDialog({ plan: initial, onClose, onDone }: {
   const decide = useMutation({
     mutationFn: ({ member, approve }: { member: BingeMember; approve: boolean }) => decideBingeMember(plan.id, member.id, approve),
     onSuccess: (updated) => { storePlan(qc, updated); refreshPlans(qc) },
+    onError: () => refreshPlans(qc),
   })
-  const policy = usePolicyInputs(plan.tmdbId, plan.pauseDays || 21)
+  const policy = usePolicyInputs(plan.tmdbId, plan.pauseDays || 21, plan.id)
+  const blocked = approveBlocked(plan)
   const [declining, setDeclining] = useState(false)
   const [reason, setReason] = useState('')
   const approve = useMutation({
@@ -305,6 +327,7 @@ export function ApproveDialog({ plan: initial, onClose, onDone }: {
       refreshPlans(qc)
       onDone(approved, `Approved the binge of ${planTitle(approved)}. ${waitingText(approved) || 'Curator starts acquiring its window now.'}`)
     },
+    onError: () => refreshPlans(qc),
   })
   const decline = useMutation({
     mutationFn: () => declineBingePlan(plan.id, reason.trim()),
@@ -312,6 +335,7 @@ export function ApproveDialog({ plan: initial, onClose, onDone }: {
       refreshPlans(qc)
       onDone(declined, `Declined the binge of ${planTitle(declined)}. Cinema shows your reason.`)
     },
+    onError: () => refreshPlans(qc),
   })
   const error = approve.error ?? decline.error ?? decide.error
   const busy = approve.isPending || decline.isPending || decide.isPending
@@ -320,7 +344,12 @@ export function ApproveDialog({ plan: initial, onClose, onDone }: {
       {error && <ActionNotice warning>{error.message}</ActionNotice>}
       <ApproveSummary plan={plan} deciding={busy} onDecide={(member, approve) => decide.mutate({ member, approve })} />
       {policy.fields}
-      {declining ? (
+      {policy.reacquire.length > 0 && (
+        <p className="banner warning">Approving re-acquires {epList(policy.reacquire)}: you offloaded {policy.reacquire.length === 1 ? 'it' : 'them'}, and {policy.reacquire.length === 1 ? 'it falls' : 'they fall'} in a member's window.</p>
+      )}
+      {blocked ? (
+        <p className="banner" role="status">{blocked} Close this and look at the plan again.</p>
+      ) : declining ? (
         <div className="binge-decline">
           <label>
             Reason Cinema shows {plan.requesterName || 'them'}
@@ -335,7 +364,7 @@ export function ApproveDialog({ plan: initial, onClose, onDone }: {
         </div>
       ) : (
         <div className="row-actions">
-          {policy.problem && <span className="muted small" role="status">{policy.problem}</span>}
+          <span className="muted small" role="status">{policy.problem}</span>
           <button disabled={busy} onClick={() => setDeclining(true)}>Decline…</button>
           <button className="btn-soft" disabled={busy || policy.problem !== ''} onClick={() => approve.mutate()}>
             {approve.isPending ? 'Approving…' : 'Approve'}
@@ -364,12 +393,14 @@ export function JoinsDialog({ plan: initial, onClose, onDone }: {
         onDone(updated, approve ? `${member.name} joined the binge of ${planTitle(updated)}; their backfill is approved with them.` : `Declined ${member.name}'s join.`)
       }
     },
+    onError: () => refreshPlans(qc),
   })
   return (
     <ActionDialog title={`Joins · ${planTitle(plan)}`} onClose={onClose} className="binge-dialog">
       {decide.error && <ActionNotice warning>{decide.error.message}</ActionNotice>}
       <p className="muted">A join that is not an accepted invitation needs your OK, because the newcomer's backfill can bring offloaded episodes back.</p>
-      <MemberList plan={plan} deciding={decide.isPending} onDecide={(member, approve) => decide.mutate({ member, approve })} />
+      <p role="status" className="muted">{pendingJoins(plan) || decide.isPending ? '' : isOpenPlan(plan) ? 'No joins are waiting any more.' : 'The plan is over; there is nothing to decide.'}</p>
+      <MemberList plan={plan} deciding={decide.isPending || !isOpenPlan(plan)} onDecide={(member, approve) => decide.mutate({ member, approve })} />
     </ActionDialog>
   )
 }
@@ -426,6 +457,7 @@ export function StartForm({ show, onDone }: { show: StartShow; onDone: (plan: Bi
       members: picked.map((p) => ({ userId: p.userId, from: parseEpKey(p.from) })),
       ...policy.body(),
     }),
+    onError: () => refreshPlans(qc),
     onSuccess: (plan) => {
       refreshPlans(qc)
       onDone(plan, `Started a binge of ${planTitle(plan)}. ${picked.map((p) => p.name).join(', ')} ${picked.length === 1 ? 'is' : 'are'} invited; nothing is acquired until someone accepts in Cinema.`)
@@ -436,7 +468,7 @@ export function StartForm({ show, onDone }: { show: StartShow; onDone: (plan: Bi
     <div className="binge-start">
       {start.error && <ActionNotice warning>{start.error.message}</ActionNotice>}
       <fieldset className="binge-people">
-        <legend>Who is watching</legend>
+        <legend>People to invite</legend>
         {people.isError ? <p role="alert" className="error-text">Could not load Cinema people: {people.error.message}</p>
           : people.isPending ? <p role="status">Loading Cinema people…</p>
             : (people.data ?? []).length === 0 ? (
@@ -473,7 +505,7 @@ export function StartForm({ show, onDone }: { show: StartShow; onDone: (plan: Bi
       </fieldset>
       {policy.fields}
       <div className="row-actions">
-        {problem && <span className="muted small" role="status">{problem}</span>}
+        <span className="muted small" role="status">{problem}</span>
         <button className="btn-soft" disabled={start.isPending || problem !== ''} onClick={() => start.mutate()}>
           {start.isPending ? 'Starting…' : 'Start and invite'}
         </button>
@@ -516,11 +548,14 @@ function EditDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () =>
   const qc = useQueryClient()
   const [budget, setBudget] = useState(toGiB(plan.budgetBytes))
   const [pause, setPause] = useState(plan.pauseDays)
+  const patch = editPatch(plan, budget, pause)
   const save = useMutation({
-    mutationFn: () => updateBingePlan(plan.id, { budgetBytes: Math.round(budget * GIB), pauseDays: pause }),
-    onSuccess: (updated) => { refreshPlans(qc); onDone(updated, `Saved: budget ${toGiB(updated.budgetBytes)} GiB, pause after ${updated.pauseDays} days.`) },
+    mutationFn: () => updateBingePlan(plan.id, patch),
+    onSuccess: (updated) => { refreshPlans(qc); onDone(updated, `Saved: budget ${fmtBytes(updated.budgetBytes)}, pause after ${updated.pauseDays} days.`) },
+    onError: () => refreshPlans(qc),
   })
-  const problem = !validBudgetGiB(budget) ? 'The budget must be more than 0 GiB.' : !validPauseDays(pause) ? 'Pause days must be a whole number from 7 to 90.' : ''
+  const problem = !validBudgetGiB(budget) ? 'The budget must be more than 0 GiB.' : !validPauseDays(pause) ? 'Pause days must be a whole number from 7 to 90.'
+    : Object.keys(patch).length === 0 ? 'Nothing changed.' : ''
   return (
     <ActionDialog title={`Budget and pause · ${planTitle(plan)}`} onClose={onClose}>
       {save.error && <ActionNotice warning>{save.error.message}</ActionNotice>}
@@ -530,7 +565,7 @@ function EditDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () =>
         <label>Pause after (days)<input type="number" min={7} max={90} step={1} value={Number.isNaN(pause) ? '' : pause} onChange={(e) => setPause(e.target.valueAsNumber)} /></label>
       </div>
       <div className="row-actions">
-        {problem && <span className="muted small" role="status">{problem}</span>}
+        <span className="muted small" role="status">{problem}</span>
         <button disabled={save.isPending} onClick={onClose}>Cancel</button>
         <button className="btn-soft" disabled={save.isPending || problem !== ''} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</button>
       </div>
@@ -543,6 +578,7 @@ function EndDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () => 
   const end = useMutation({
     mutationFn: () => endBingePlan(plan.id),
     onSuccess: (ended) => { refreshPlans(qc); onDone(ended, `Ended the binge of ${planTitle(ended)}. Its episodes on disk stay as ordinary library files.`) },
+    onError: () => refreshPlans(qc),
   })
   return (
     <ActionDialog title={`End the binge of ${planTitle(plan)}?`} onClose={onClose}>
@@ -597,10 +633,20 @@ export function PlanFacts({ plan }: { plan: BingePlan }) {
 // ---- the series panel on a show's page ----
 
 export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 'title' | 'ids' | 'seasons'> }) {
-  const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans, refetchInterval: 15_000 })
+  // The list finds the show's plan; an open plan is then read on its own,
+  // with its episode states, which the list leaves out.
+  const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans, refetchInterval: 60_000 })
   const actions = usePlanActions()
   const tmdbId = item.ids?.tmdb ?? 0
-  const plan = plans.data ? planForShow(plans.data, item.id, tmdbId) : undefined
+  const found = plans.data ? planForShow(plans.data, item.id, tmdbId) : undefined
+  const open = found !== undefined && isOpenPlan(found)
+  const detail = useQuery({
+    queryKey: bingePlanKey(found?.id ?? 0),
+    queryFn: () => getBingePlan(found!.id),
+    enabled: open,
+    refetchInterval: 15_000,
+  })
+  const plan = open && detail.data ? detail.data : found
   const startShow: StartShow | undefined = tmdbId > 0 ? { tmdbId, title: item.title, seasons: item.seasons } : undefined
   const startButton = startShow && (
     <button onClickCapture={focusActionTrigger} onClick={() => actions.open('start')}>{plan ? 'Start a new binge…' : 'Start a binge…'}</button>
@@ -627,7 +673,9 @@ export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 
       ) : (
         <>
           <PlanReasons plan={plan} />
+          {detail.isError && <p role="alert" className="error-text">Could not read the plan's episodes: {detail.error.message}</p>}
           <PlanFacts plan={plan} />
+          {plan.reacquire.length > 0 && <p className="muted small">Approval re-acquires {epList(plan.reacquire)}, which you had offloaded.</p>}
           <h3>Members</h3>
           <MemberList plan={plan} />
           <h3>Episodes</h3>

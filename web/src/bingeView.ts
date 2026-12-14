@@ -153,7 +153,7 @@ export function endText(plan: Pick<BingePlan, 'state' | 'endReason' | 'declinedR
     case 'requester': return `Ended by ${plan.requesterName || 'the requester'}, who started it.`
     case 'admin': return 'Ended by a Cinema admin.'
     case 'no_members': return 'Ended: everyone left.'
-    case 'dormant': return 'Ended after 90 days with no one watching.'
+    case 'dormant': return 'Ended after 90 days dormant, with no one watching.'
     case 'complete': return 'Ended: everyone watched the last episode and the offloads settled.'
     case 'offload_unavailable':
       return 'Ended when complete, without offloading: Cinema would drop the watch history. Its files stay as ordinary library files.'
@@ -265,4 +265,31 @@ export function validBudgetGiB(gib: number): boolean {
 export function estimateText(d: { episodeBytes: number; lookahead: number; keepAfter: number; budgetEstimate: number }): string {
   const n = d.lookahead + d.keepAfter + 2
   return `Estimate ${fmtBytes(d.budgetEstimate)}: about ${fmtBytes(d.episodeBytes)} an episode × ${n} (${d.lookahead} ahead, ${d.keepAfter} kept behind, 2 spare).`
+}
+
+/** "S1 E3, S1 E4 and S2 E1". */
+export function epList(eps: BingeEp[]): string {
+  return listNames(eps.map(epLabel))
+}
+
+/** Why the approval of a plan can no longer be decided here, or "". */
+export function approveBlocked(plan: Pick<BingePlan, 'state'>): string {
+  if (plan.state === 'pending_approval') return ''
+  if (plan.state === 'declined') return 'This plan has been declined since you opened it.'
+  if (plan.state === 'ended') return 'This plan has ended since you opened it.'
+  return 'This plan has been approved since you opened it.'
+}
+
+/** Only the fields the owner changed, so saving one never rewrites the other. */
+export function editPatch(plan: Pick<BingePlan, 'budgetBytes' | 'pauseDays'>, budgetGiB: number, pauseDays: number): { budgetBytes?: number; pauseDays?: number } {
+  const patch: { budgetBytes?: number; pauseDays?: number } = {}
+  if (budgetGiB !== toGiB(plan.budgetBytes)) patch.budgetBytes = Math.round(budgetGiB * GIB)
+  if (pauseDays !== plan.pauseDays) patch.pauseDays = pauseDays
+  return patch
+}
+
+/** Plans that wait on the owner: pending approval, or joins to decide. */
+export function waitingOnOwner(plans: BingePlan[]): BingePlan[] {
+  return plans.filter((p) => p.state === 'pending_approval' ||
+    (isOpenPlan(p) && currentMembers(p).some((m) => m.state === 'pending')))
 }

@@ -900,8 +900,9 @@ is `kept` with reason `sync`, so nothing goes while Cinema is unreachable.
 While a plan is open the show's after-watching rule skips its files.
 Since 0.65.0 `/api/v1/binge/defaults?tmdbId=` answers what an approval or a
 start would freeze (root, profile, pause days) and the budget estimate
-before the owner commits, and an open plan's owner view carries `episodes`
-(as `binge_status` gives them) and `holders`.
+before the owner commits (with `planId`, the owner-offloaded episodes
+approving re-acquires), and `GET /api/v1/binge/plans/{id}` carries an open
+plan's `episodes` (as `binge_status` gives them) and `holders`.
 
 ### `reacquire` and `reacquire_status` (0.49.0)
 

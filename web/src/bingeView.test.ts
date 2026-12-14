@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { plan } from './binge.fixtures'
 import {
-  endText, episodeText, estimateText, filterPlans, offloadWaiting, planForShow, startChoices, usage, waitingText,
+  approveBlocked, editPatch, endText, episodeText, estimateText, filterPlans, offloadWaiting, planForShow, startChoices,
+  usage, waitingOnOwner, waitingText,
 } from './bingeView'
+import { member } from './binge.fixtures'
 
 describe('binge plan wording', () => {
   it('names the members a group wait is for', () => {
@@ -28,7 +30,7 @@ describe('binge plan wording', () => {
   it('gives every end its reason', () => {
     expect(endText(plan({ state: 'ended', endReason: 'offload_unavailable' }))).toContain('without offloading')
     expect(endText(plan({ state: 'ended', endReason: 'requester' }))).toBe('Ended by Sam, who started it.')
-    expect(endText(plan({ state: 'ended', endReason: 'dormant' }))).toContain('90 days')
+    expect(endText(plan({ state: 'ended', endReason: 'dormant' }))).toBe('Ended after 90 days dormant, with no one watching.')
     expect(endText(plan({ state: 'declined', declinedReason: 'Disk is full' }))).toBe('Declined: Disk is full.')
     expect(endText(plan())).toBe('')
   })
@@ -82,5 +84,30 @@ describe('binge plan lists', () => {
       { number: 1, monitored: false, episodes: [ep(1, 2), ep(1, 1)] },
     ])
     expect(choices).toEqual([{ season: 1, episode: 1 }, { season: 1, episode: 2 }, { season: 2, episode: 1 }])
+  })
+})
+
+describe('owner decisions', () => {
+  it('saves only what changed, so a pause edit never rounds the budget', () => {
+    const p = plan({ budgetBytes: 12.5 * 1024 ** 3, pauseDays: 21 })
+    expect(editPatch(p, 13, 30)).toEqual({ pauseDays: 30 })
+    expect(editPatch(p, 20, 21)).toEqual({ budgetBytes: 20 * 1024 ** 3 })
+    expect(editPatch(p, 13, 21)).toEqual({})
+  })
+
+  it('explains why a plan can no longer be approved', () => {
+    expect(approveBlocked(plan({ state: 'pending_approval' }))).toBe('')
+    expect(approveBlocked(plan({ state: 'active' }))).toContain('approved since you opened it')
+    expect(approveBlocked(plan({ state: 'declined' }))).toContain('declined')
+  })
+
+  it('counts plans and joins that wait on the owner', () => {
+    const plans = [
+      plan({ id: 1, state: 'pending_approval' }),
+      plan({ id: 2, members: [member(), member({ id: 9, userId: 'u-jo', state: 'pending' })] }),
+      plan({ id: 3 }),
+      plan({ id: 4, state: 'ended', members: [member({ state: 'pending' })] }),
+    ]
+    expect(waitingOnOwner(plans).map((p) => p.id)).toEqual([1, 2])
   })
 })
