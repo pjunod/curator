@@ -411,10 +411,21 @@ func (s *Service) recordTerminalWith(ctx context.Context, dl sqlite.Download, cf
 		if originErr != nil {
 			return false, originErr
 		}
+		binge, originErr := s.db.IsBingeDownload(ctx, dl.ID, dl.GenerationKey)
+		if originErr != nil {
+			return false, originErr
+		}
 		wants, why := s.replacementDue(dl, t, provisional)
-		if household {
+		switch {
+		case household:
 			wants = nil
 			why = "household scope needs owner re-review; no ordinary replacement is authorized"
+		case binge:
+			// A binge plan's target retries itself with backoff and the next
+			// candidate (ADR 0033 §8); a generic replacement would grab
+			// outside the plan's budget and origin.
+			wants = nil
+			why = "binge plan target retries with backoff; no ordinary replacement"
 		}
 		if len(wants) > 0 {
 			w.ReplacementGrab = &sqlite.ReplacementGrabWrite{WantableIDs: wants}

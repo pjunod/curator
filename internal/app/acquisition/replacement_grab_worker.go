@@ -126,6 +126,13 @@ func (s *Service) runReplacementGrab(ctx context.Context, g sqlite.ReplacementGr
 		_ = s.db.SettleReplacementGrab(ctx, g.DownloadID, "skipped: household scope requires owner re-review", time.Time{})
 		return
 	}
+	if binge, err := s.db.IsBingeDownload(ctx, dl.ID, dl.GenerationKey); err != nil {
+		s.settleGrabRetry(ctx, g, err)
+		return
+	} else if binge {
+		_ = s.db.SettleReplacementGrab(ctx, g.DownloadID, "skipped: binge plan target retries itself", time.Time{})
+		return
+	}
 	enabled, err := s.enabledIndexers(ctx)
 	if err != nil || len(enabled) == 0 || s.newIndexer == nil {
 		s.settleGrabRetry(ctx, g, fmt.Errorf("no enabled indexer"))

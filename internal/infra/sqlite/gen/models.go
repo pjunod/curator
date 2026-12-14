@@ -104,6 +104,16 @@ type AppMetum struct {
 	UpdatedAt int64
 }
 
+type BingeDownloadOrigin struct {
+	DownloadID int64
+	Generation string
+	PlanID     int64
+	TargetID   sql.NullInt64
+	Season     int64
+	Episode    int64
+	CreatedAt  int64
+}
+
 type BingeHold struct {
 	PlanID    int64
 	HolderRef string
@@ -166,6 +176,13 @@ type BingePlan struct {
 	DeclinedReason       string
 	CreatedAt            int64
 	UpdatedAt            int64
+	EndedBy              string
+}
+
+type BingeReacquire struct {
+	PlanID  int64
+	Season  int64
+	Episode int64
 }
 
 type BingeSync struct {
@@ -179,6 +196,28 @@ type BingeSync struct {
 	InProgress  string
 	SnapshotAt  int64
 	ReceivedAt  int64
+}
+
+type BingeTarget struct {
+	ID                 int64
+	PlanID             int64
+	MediaItemID        int64
+	Season             int64
+	Episode            int64
+	State              string
+	Attempts           int64
+	NextAt             int64
+	DownloadID         sql.NullInt64
+	DownloadGeneration string
+	EpisodeSearched    int64
+	Waiting            string
+	MaxBytes           int64
+	Acquired           int64
+	LastError          string
+	ExpectedBytes      int64
+	Revision           int64
+	CreatedAt          int64
+	UpdatedAt          int64
 }
 
 type Blocklist struct {
@@ -752,6 +791,7 @@ type MediaFile struct {
 	SourceIndexerID         int64
 	SourceFileGeneration    string
 	HdrTier                 string
+	BingePlanID             sql.NullInt64
 }
 
 type MediaFileEpisode struct {

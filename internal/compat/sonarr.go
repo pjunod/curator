@@ -1,6 +1,7 @@
 package compat
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -236,19 +237,39 @@ func (p *Personality) listEpisodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fileFor := episodeFileIndex(item)
+	monitored, err := p.episodeMonitored(r.Context(), item)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "episode monitoring unavailable"})
+		return
+	}
 	out := []map[string]any{}
 	for _, s := range item.Seasons {
 		for _, e := range s.Episodes {
 			out = append(out, map[string]any{
 				"id": e.ID, "seriesId": item.ID, "seasonNumber": e.SeasonNumber,
 				"episodeNumber": e.EpisodeNumber, "title": e.Title,
-				"airDate": e.AirDate, "hasFile": e.HasFile, "monitored": e.Monitored,
+				"airDate": e.AirDate, "hasFile": e.HasFile, "monitored": monitored(e),
 				"episodeFileId":         fileFor[e.ID],
 				"absoluteEpisodeNumber": e.AbsoluteNum,
 			})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// episodeMonitored answers each episode's monitored flag. A show in the
+// binge monitor mode reports exactly the episodes its open plan admitted
+// (ADR 0033 §8): its checkboxes play no part, and an episode the plan has not
+// admitted, or has retired, is unmonitored.
+func (p *Personality) episodeMonitored(ctx context.Context, item domain.MediaItem) (func(domain.Episode) bool, error) {
+	if !item.BingeMode() {
+		return func(e domain.Episode) bool { return e.Monitored }, nil
+	}
+	admitted, err := p.deps.Store.BingeAdmittedEpisodes(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	return func(e domain.Episode) bool { return admitted[e.ID] }, nil
 }
 
 // listEpisodeFiles serves ?seriesId= for Bazarr's file discovery.

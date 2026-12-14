@@ -282,6 +282,12 @@ func (s *Service) seasonSnapshot(ctx context.Context, p seasonCheckpoint) (domai
 	if err != nil {
 		return item, pack, profile, nil, false, err
 	}
+	if item.BingeMode() {
+		// A binge-mode show is acquired by its plan's target worker alone,
+		// episode by episode and a pack only within the budget (ADR 0033 §8):
+		// the season planner has nothing to compare for it.
+		return item, pack, profile, nil, false, nil
+	}
 	eligiblePack := p.Season > 0 && pack.Monitored() && len(pack.Episodes) > 1
 	today := time.Now().UTC().Format(time.DateOnly)
 	var targets []domain.EpisodeWantable

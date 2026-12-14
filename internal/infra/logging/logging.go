@@ -38,6 +38,8 @@ func Safe(v string) string {
 // SafeInt renders a number that came from a request for a log entry. It
 // cannot carry a line break, but routing it through Safe keeps every
 // request-supplied log value on one audited path.
+// It exists for the static analyser (CodeQL's log-injection query), which
+// flags request-supplied numbers too; it changes no output.
 func SafeInt(v int64) string { return Safe(strconv.FormatInt(v, 10)) }
 
 // SafeErr is Safe for an error's text; nil logs as "".

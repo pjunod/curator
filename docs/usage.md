@@ -1264,6 +1264,25 @@ checkboxes; **Keep selections** leaves them alone. Specials start unselected.
 | New seasons | Seasons after the last season that began before today, plus later seasons. |
 | First season only | Selects the first season (the lowest above 0, or season 1 until one exists). Later seasons arrive unmonitored; each offers **Monitor and search** when you get there. |
 | Manual selection | Clears existing selections; new seasons remain unselected. Use season and episode checkboxes to choose what to acquire. |
+| Binge plan | Set by a binge plan that added the show ([ADR 0033](adr/0033-binge-plans.md)); not offered when adding a series. The show wants exactly the episodes its plan admits, whatever the checkboxes say, and gets no quality upgrades. After the plan ends it wants nothing until you choose another mode. |
+
+**Binge plans (0.63.0).** An approved binge plan acquires the episodes its
+group is about to watch: each member's next episode first, then the rest of
+the window (Lookahead episodes past the leader) while the plan's files and
+downloads, plus the next episode's expected size, fit its budget. At the
+store's free-space floor it admits nothing. Exact episode releases are
+searched first; a season pack is tried only after a full search found no
+episode release, and only if it fits what is left of the budget (otherwise
+the plan waits with `pack_over_budget`). A failed download is blocklisted
+and retried with growing waits (5 minutes up to 6 hours); it never needs
+review. Episodes the window moves past stop being searched, but a download
+already running finishes. A show the plan adds starts in the Binge plan
+mode; a show you already had keeps its mode, and the plan only fills the
+window's missing episodes. Episodes you offloaded yourself are brought back
+only if they were listed when you approved the plan (or a join); episodes
+the plan downloaded and later offloaded come back on their own. Ending a
+plan cancels its downloads that have not finished, and its files become
+ordinary library files.
 
 Refresh preserves existing checkboxes. New episodes inherit the season's
 selection, constrained by the Future episodes date when applicable. Episodes

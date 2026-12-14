@@ -1,6 +1,6 @@
 import { DolbyVisionFacts } from '../HDRBadges'
 import { AvailabilityBadge } from '../AvailabilityBadge'
-import { SERIES_MONITOR_MODES, monitorLabel, type SeriesMonitorMode } from '../monitoring'
+import { ADDABLE_MONITOR_MODES, SERIES_MONITOR_MODES, monitorLabel, type SeriesMonitorMode } from '../monitoring'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -636,7 +636,8 @@ function EditPanel(props: {
             Episode monitoring
             <select aria-label="Episode monitoring" value={monitor} onChange={(e) => setMonitor(e.target.value as SeriesMonitorMode | '')}>
               <option value="">Keep selections — {monitorLabel(item.monitor)}</option>
-              {SERIES_MONITOR_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              {/* Binge plan is only ever set by a plan; a show in it keeps it through "Keep selections". */}
+              {ADDABLE_MONITOR_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
             <small>{monitor ? SERIES_MONITOR_MODES.find((option) => option.value === monitor)?.description : 'Keep your season and episode checkboxes.'} {monitor && 'Saving reapplies this choice to existing selections. Specials start unselected.'}</small>
           </label>

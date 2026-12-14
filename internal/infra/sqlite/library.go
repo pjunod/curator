@@ -1085,6 +1085,7 @@ func (d *DB) ListFilesForItem(ctx context.Context, itemID int64) ([]domain.Media
 			Provenance:    mediainfo.Provenance(r.QualityProvenance),
 			Confidence:    mediainfo.Confidence(r.QualityConfidence),
 			SourceRelease: r.SourceRelease, SourceIndexer: r.SourceIndexer,
+			BingePlanID: r.BingePlanID.Int64,
 		}
 		if r.Quality != "" {
 			f.Quality, f.QualityKnown = quality.FromString(r.Quality), true

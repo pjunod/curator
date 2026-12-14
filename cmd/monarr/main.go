@@ -463,6 +463,12 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	// dormancy, caught_up and complete, and end plans that ran out of
 	// members or stayed dormant 90 days.
 	plans := binge.New(db, lib, log)
+	// Plan acquisition (ADR 0033 §8): the reconcile pass admits targets, and
+	// the target worker searches them through acquisition, every 30 s and
+	// whenever new targets are admitted.
+	plans.SetAcquisition(acq)
+	plans.SetAdmission(admission)
+	loops.Go(func() { plans.Run(ctx) })
 	if err := sched.Register(scheduler.Task{
 		Name:     "binge.reconcile",
 		Interval: time.Minute,

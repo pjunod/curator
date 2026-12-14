@@ -14,6 +14,7 @@ import (
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
+	"github.com/pjunod/monarr/internal/ports"
 )
 
 // Errors the callers map to answers.
@@ -45,6 +46,12 @@ type Service struct {
 
 	mu    sync.Mutex
 	locks map[int64]*planLock
+
+	// Acquisition (acquire.go): the acquisition service, the maintenance
+	// gate and the target worker's wake-up.
+	acq       Acquirer
+	admission ports.WorkAdmission
+	wake      chan struct{}
 }
 
 // planLock is one plan's lock and how many callers hold or wait for it; the
@@ -61,7 +68,8 @@ func New(db *sqlite.DB, lib *library.Service, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{db: db, lib: lib, log: log, now: time.Now, clockStep: 2 * ReconcileInterval, locks: map[int64]*planLock{}}
+	return &Service{db: db, lib: lib, log: log, now: time.Now, clockStep: 2 * ReconcileInterval, locks: map[int64]*planLock{},
+		wake: make(chan struct{}, 1)}
 }
 
 // lock takes the plan's lock and returns its release.
@@ -338,9 +346,9 @@ func (s *Service) EndByPerson(ctx context.Context, p Person, planID int64) (doma
 	}
 	switch {
 	case requesterPresent(plan, members, p.UserID):
-		return s.end(ctx, plan, EndRequester)
+		return s.end(ctx, plan, EndRequester, p.UserID)
 	case p.Admin:
-		return s.end(ctx, plan, EndAdmin)
+		return s.end(ctx, plan, EndAdmin, p.UserID)
 	default:
 		return plan, ErrForbidden
 	}
@@ -559,7 +567,7 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 		CaughtUp: ev.result.CaughtUp, DormantSince: plan.DormantSince, Settled: s.offloadsSettled(ev), Now: ev.in.Now,
 	}.Advance()
 	if t.State == StateEnded {
-		return s.end(ctx, plan, t.EndReason)
+		return s.end(ctx, plan, t.EndReason, "")
 	}
 	next.State, next.DormantSince, next.DormantPrompt = t.State, t.DormantSince, t.Prompt
 	next.Waiting, next.WaitingFor = WaitingNone, nil
@@ -569,12 +577,18 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 	case next.State == StateDormant && active == 0 && invited > 0:
 		next.Waiting = WaitingInvited
 	}
-	switch next.State {
-	case StateActive, StateCaughtUp:
-		next.Waiting, next.WaitingFor = ev.result.Waiting(Usage{
-			Budget: plan.BudgetBytes, Used: s.planUsage(ev), Next: s.episodeEstimate(ctx, plan),
-		})
-		s.admit(ctx, ev)
+	if next.State != StatePending {
+		// Admit while active or caught_up; in any other open state the pass
+		// only retires what the window no longer covers (§7: dormant and
+		// complete admit nothing).
+		admitting := next.State == StateActive || next.State == StateCaughtUp
+		adm, err := s.admit(ctx, ev, admitting)
+		if err != nil {
+			return plan, err
+		}
+		if admitting {
+			next.Waiting, next.WaitingFor = adm.waiting, adm.waitingFor
+		}
 	}
 	switch next.State {
 	case StateActive, StateCaughtUp, StateComplete:
@@ -636,16 +650,17 @@ func (s *Service) advanceMembers(ctx context.Context, ev evaluation) (bool, erro
 	return changed, nil
 }
 
-// end ends a plan (§7). Grabs and offloads are phase 2b/2c's: onEnded is
-// where they stop. The caller holds the plan's lock.
-func (s *Service) end(ctx context.Context, plan domain.BingePlan, reason string) (domain.BingePlan, error) {
-	plan.State, plan.EndReason, plan.EndedAt = StateEnded, reason, s.now()
+// end ends a plan (§7): onEnded cancels its grabs not yet downloaded and
+// clears the plan id from its files (offloads, phase 2c, stop too). The
+// caller holds the plan's lock.
+func (s *Service) end(ctx context.Context, plan domain.BingePlan, reason, by string) (domain.BingePlan, error) {
+	plan.State, plan.EndReason, plan.EndedBy, plan.EndedAt = StateEnded, reason, by, s.now()
 	plan.Waiting, plan.WaitingFor, plan.DormantSince, plan.DormantPrompt = WaitingNone, nil, time.Time{}, false
 	if err := s.db.SaveBingePlan(ctx, plan); err != nil {
 		return plan, err
 	}
 	s.onEnded(ctx, plan)
-	s.log.Info("binge: plan ended", "plan", plan.ID, "reason", reason)
+	s.log.Info("binge: plan ended", "plan", plan.ID, "reason", reason, "by", logging.Safe(by))
 	return s.db.GetBingePlan(ctx, plan.ID)
 }
 
@@ -667,13 +682,7 @@ func (s *Service) Snapshots(ctx context.Context, planID int64) (map[string]Snaps
 	return out, nil
 }
 
-// --- Acquisition and offload hooks. Phase 2a keeps the plan model, rules and
-// wire; nothing here admits or deletes anything yet. ---
-
-// admit is where phase 2b turns ev.result.Window into binge_targets, in
-// admission order: ev.result.MustAdmit() even at the budget (never at the
-// store's floor), the rest within the budget. STUB (2b).
-func (s *Service) admit(context.Context, evaluation) {}
+// --- Offload hooks (phase 2c). Acquisition is acquire.go's. ---
 
 // offload is where phase 2c offloads plan files behind the trail: a file
 // this plan acquired, Plan.Keep(...).Offloadable, and
@@ -681,15 +690,6 @@ func (s *Service) admit(context.Context, evaluation) {}
 // only for active, caught_up and complete plans. STUB (2c).
 func (s *Service) offload(context.Context, evaluation) {}
 
-// planUsage is the bytes of the plan's files on disk plus its grabs in
-// flight (§6). Phase 2a acquires nothing, so no file carries a plan id and
-// usage is 0. STUB (2b: media_files.binge_plan_id and binge_targets).
-func (s *Service) planUsage(evaluation) int64 { return 0 }
-
 // offloadsSettled reports whether no plan offload is still due, which lets a
 // complete plan end (§7). Phase 2a starts no offloads. STUB (2c).
 func (s *Service) offloadsSettled(evaluation) bool { return true }
-
-// onEnded cancels plan grabs not yet imported and clears the plan id from
-// its files (§7). STUB (2b).
-func (s *Service) onEnded(context.Context, domain.BingePlan) {}

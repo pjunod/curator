@@ -458,7 +458,11 @@ func (d *DB) CommitRematch(ctx context.Context, c RematchCommit) error {
 		if f.CopyID != 0 {
 			copyID = f.CopyID
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE media_files SET path=?,media_item_id=?,copy_id=? WHERE id=? AND path=?`, f.NewPath, f.TargetItemID, copyID, f.FileID, f.OldPath)
+		// Re-match keeps a file's binge plan id (ADR 0033 §8) while the file
+		// stays with its show; a file moved to another title leaves the plan.
+		res, err := tx.ExecContext(ctx, `UPDATE media_files SET path=?,media_item_id=?,copy_id=?,
+			binge_plan_id=CASE WHEN media_item_id IS ? AND ? IS NULL THEN binge_plan_id END WHERE id=? AND path=?`,
+			f.NewPath, f.TargetItemID, copyID, f.TargetItemID, copyID, f.FileID, f.OldPath)
 		if err != nil {
 			return err
 		}

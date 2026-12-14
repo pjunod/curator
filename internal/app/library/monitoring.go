@@ -9,7 +9,7 @@ import (
 
 func validateMonitor(mode string) error {
 	switch mode {
-	case "", "all", "latest", "future", "new_seasons", "first_season", "none":
+	case "", "all", "latest", "future", "new_seasons", "first_season", "none", domain.MonitorBinge:
 		return nil
 	default:
 		return fmt.Errorf("%w: unknown monitoring mode %q", ErrInvalidInput, mode)

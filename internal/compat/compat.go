@@ -42,6 +42,9 @@ type Store interface {
 	AddIndexer(ctx context.Context, c ports.IndexerConfig) (int64, error)
 	GetIndexer(ctx context.Context, id int64) (ports.IndexerConfig, error)
 	DeleteIndexer(ctx context.Context, id int64) error
+	// BingeAdmittedEpisodes is a show's episodes its open binge plan has
+	// admitted and not retired (ADR 0033 §8).
+	BingeAdmittedEpisodes(ctx context.Context, itemID int64) (map[int64]bool, error)
 }
 
 // Deps wires a personality.

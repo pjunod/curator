@@ -834,10 +834,10 @@ is in flight, `on_disk` once every episode (or the movie) has a file,
 Needed by curator [ADR 0033](adr/0033-binge-plans.md). Phase 1 (identity on
 every event, `started`, `unwatched`, `source`) is built in curator 0.60.2.
 Curator 0.61.0 answers every plan event below, `binge_sync` and
-`binge_status`; episode states `downloading`, `searching` and
-`waiting_space`, and `waiting: floor | pack_over_budget`, arrive with plan
-acquisition. Until then an aired episode that is neither on disk nor
-offloaded is left out of `episodes`.
+`binge_status`. Curator 0.63.0 acquires for plans: every regular episode is
+in `episodes` (`downloading`, `searching`, `waiting_space` and
+`not_in_window` included), and `waiting` can be `floor` or
+`pack_over_budget`. Offloading behind the group is not built yet.
 
 #### Delivery
 
@@ -1010,14 +1010,23 @@ plan for that show:
   - `ready`
   - `downloading`, with `progress`
   - `searching`
-  - `waiting_space`
+  - `waiting_space`: in the window, not admitted yet (the plan's budget,
+    or its store's free-space floor; `waiting` says which). At the budget
+    only the next episode of each member the trail waits for is still
+    admitted, never at the floor; the lead stalls.
   - `not_aired`, with `air_date`
+  - `not_in_window`: aired, not on disk and outside the window (beyond the
+    lead, or before everyone's starting point), so the plan does not
+    acquire it now (added in curator 0.63.0)
 - **`waiting`:**
   - null
   - `space`
   - `floor`
   - `approval`
   - `pack_over_budget`
+  - `library_blocked`: what the library holds at the destination refused a
+    plan grab's import; another release would meet the same verdict, so
+    the episode is searched again only daily (added in curator 0.63.0)
   - `group`, with `waiting_for` naming the members the episode after the
     trail still waits for
   - `invited`: an owner-started plan with no active member yet, whose

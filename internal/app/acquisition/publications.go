@@ -1681,3 +1681,18 @@ func (s *Service) settleResolvedPublication(ctx context.Context, dl sqlite.Downl
 	}
 	return nil
 }
+
+// ImportLibraryBlocked reports whether a download's error says its import
+// failed because what the library holds at the destination refused every
+// file: another release would meet the same verdict (a binge plan target
+// stops grabbing on it).
+func ImportLibraryBlocked(downloadError string) bool {
+	return strings.Contains(downloadError, libraryBlocksDestination)
+}
+
+// ImportFoundNothing reports whether a download's error says its publication
+// imported nothing (the release's content, not a client or indexer, was at
+// fault).
+func ImportFoundNothing(downloadError string) bool {
+	return strings.HasPrefix(downloadError, importFailedPrefix)
+}

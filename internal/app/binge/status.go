@@ -156,21 +156,77 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 	for _, h := range holds {
 		coreHolds = append(coreHolds, Hold{Ref: h.Ref, Ep: Ep{Season: h.Season, Episode: h.Episode}, Finished: h.Finished, LastAt: h.LastAt})
 	}
-	out["episodes"] = episodeStates(ev.result, coreHolds, priv)
+	acq, err := s.acquisitionView(ctx, ev)
+	if err != nil {
+		return nil, err
+	}
+	out["episodes"] = episodeStates(ev.result, coreHolds, priv, acq)
 	return out, nil
 }
 
-// episodeStates lists what phase 2a can say about each episode: offloaded,
-// kept (with its reason), ready and not_aired. downloading, searching and
-// waiting_space need acquisition (phase 2b); an aired episode that is
-// neither on disk nor offloaded is left out until then.
-func episodeStates(p Plan, holds []Hold, priv bool) []map[string]any {
+// episodeAcq is what acquisition says about one episode for binge_status.
+type episodeAcq struct {
+	// Target is the plan's target state for it, "" when it has none.
+	Target string
+	// Downloading: a grab covering it is in flight, Progress (0-1) along.
+	Downloading bool
+	Progress    float64
+	// InWindow: the plan admits it when it can (its window, while the plan
+	// is active or caught_up).
+	InWindow bool
+}
+
+// acquisitionView reads each episode's acquisition state for binge_status.
+func (s *Service) acquisitionView(ctx context.Context, ev evaluation) (map[Ep]episodeAcq, error) {
+	out := map[Ep]episodeAcq{}
+	if ev.plan.MediaItemID == 0 {
+		return out, nil
+	}
+	f, err := s.facts(ctx, ev)
+	if err != nil {
+		return nil, err
+	}
+	if ev.plan.State == StateActive || ev.plan.State == StateCaughtUp {
+		for _, e := range ev.result.Window {
+			out[e] = episodeAcq{InWindow: true}
+		}
+	}
+	for e := range f.eps {
+		a := out[e]
+		if t, ok := f.targets[e]; ok {
+			a.Target = t.State
+		}
+		if d := f.planCover(e, 0); d != nil {
+			a.Downloading, a.Progress = true, d.Progress
+		} else if d := f.otherCover(ev.plan.MediaItemID, e); d != nil {
+			a.Downloading, a.Progress = true, d.Progress
+		}
+		if a != (episodeAcq{}) {
+			out[e] = a
+		}
+	}
+	return out, nil
+}
+
+// episodeStates lists every regular episode's state (contract §4.8):
+//
+//   - downloading (with progress): a grab covering it is in flight;
+//   - offloaded, or ready / kept (with its reason) on disk;
+//   - not_aired (with the air date);
+//   - searching: the plan admitted it and is looking for a release (a
+//     re-acquired offloaded episode included);
+//   - waiting_space: in the window, not admitted yet (the plan's budget or
+//     its store's floor; the plan's `waiting` says which);
+//   - not_in_window: aired, not on disk, and outside the window — ahead of
+//     the lead, or behind everyone's starting point — so the plan does not
+//     acquire it now.
+func episodeStates(p Plan, holds []Hold, priv bool, acq map[Ep]episodeAcq) []map[string]any {
 	out := []map[string]any{}
 	for _, e := range p.Episodes() {
 		entry := map[string]any{"season": e.Season, "episode": e.Episode}
+		a := acq[e.Ep]
+		searching := sqlite.BingeAcquiringState(a.Target)
 		switch {
-		case e.Offloaded:
-			entry["state"] = "offloaded"
 		case e.Ready:
 			entry["state"] = "ready"
 			if v := p.Keep(e.Ep, holds); v.Reason != "" {
@@ -179,13 +235,21 @@ func episodeStates(p Plan, holds []Hold, priv bool) []map[string]any {
 					entry["waiting_for"] = v.WaitingFor
 				}
 			}
+		case a.Downloading:
+			entry["state"], entry["progress"] = "downloading", a.Progress
+		case e.Offloaded && !searching:
+			entry["state"] = "offloaded"
 		case !e.Aired:
 			entry["state"] = "not_aired"
 			if e.AirDate != "" {
 				entry["air_date"] = e.AirDate
 			}
+		case searching:
+			entry["state"] = "searching"
+		case a.InWindow:
+			entry["state"] = "waiting_space"
 		default:
-			continue
+			entry["state"] = "not_in_window"
 		}
 		out = append(out, entry)
 	}

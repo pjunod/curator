@@ -19,7 +19,7 @@ const bingePlanColumns = `p.id, COALESCE(p.media_item_id, 0), p.tmdb_id, COALESC
  p.waiting_for, p.issuer, p.connection_generation, p.requester_user_id, p.requester_name, p.invitations,
  p.invitations_used, p.root_folder_id, p.profile_id, p.lookahead, p.keep_after, p.wait_playback_secs,
  p.wait_mark_secs, p.pause_days, p.skip_days, p.budget_bytes, p.approved_by, p.approved_at, p.dormant_since,
- p.accepted_at, p.dormant_prompt, p.added_show, p.ended_at, p.end_reason, p.declined_reason, p.created_at, p.updated_at`
+ p.accepted_at, p.dormant_prompt, p.added_show, p.ended_at, p.end_reason, p.ended_by, p.declined_reason, p.created_at, p.updated_at`
 
 const bingePlanFrom = ` FROM binge_plans p LEFT JOIN media_items m ON m.id = p.media_item_id`
 
@@ -38,7 +38,7 @@ func scanBingePlan(r accountScanner) (domain.BingePlan, error) {
 		&p.ConnectionGeneration, &p.RequesterUserID, &p.RequesterName, &p.Invitations, &p.InvitationsUsed,
 		&p.RootFolderID, &p.ProfileID, &p.Lookahead, &p.KeepAfter, &p.WaitPlaybackSecs, &p.WaitMarkSecs,
 		&p.PauseDays, &p.SkipDays, &p.BudgetBytes, &p.ApprovedBy, &approved, &dormant, &accepted, &p.DormantPrompt,
-		&p.AddedShow, &ended, &p.EndReason, &p.DeclinedReason, &created, &updated)
+		&p.AddedShow, &ended, &p.EndReason, &p.EndedBy, &p.DeclinedReason, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -183,12 +183,12 @@ func (d *DB) SaveBingePlan(ctx context.Context, p domain.BingePlan) error {
 	res, err := d.W.ExecContext(ctx, `UPDATE binge_plans SET media_item_id = ?, state = ?, waiting = ?,
  waiting_for = ?, root_folder_id = ?, profile_id = ?, lookahead = ?, keep_after = ?, wait_playback_secs = ?,
  wait_mark_secs = ?, pause_days = ?, skip_days = ?, budget_bytes = ?, approved_by = ?, approved_at = ?,
- dormant_since = ?, accepted_at = ?, dormant_prompt = ?, added_show = ?, ended_at = ?, end_reason = ?, declined_reason = ?,
+ dormant_since = ?, accepted_at = ?, dormant_prompt = ?, added_show = ?, ended_at = ?, end_reason = ?, ended_by = ?, declined_reason = ?,
  updated_at = ? WHERE id = ? AND state NOT IN ('ended','declined')`,
 		item, p.State, p.Waiting, strings.Join(p.WaitingFor, ","), p.RootFolderID, p.ProfileID, p.Lookahead,
 		p.KeepAfter, p.WaitPlaybackSecs, p.WaitMarkSecs, p.PauseDays, p.SkipDays, p.BudgetBytes, p.ApprovedBy,
 		timeMs(p.ApprovedAt), timeMs(p.DormantSince), timeMs(p.AcceptedAt), p.DormantPrompt, p.AddedShow, timeMs(p.EndedAt),
-		p.EndReason, p.DeclinedReason, time.Now().UnixMilli(), p.ID)
+		p.EndReason, p.EndedBy, p.DeclinedReason, time.Now().UnixMilli(), p.ID)
 	if err != nil {
 		return err
 	}
