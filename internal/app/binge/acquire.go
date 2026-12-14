@@ -252,11 +252,19 @@ func (s *Service) refresh(t sqlite.BingeTarget, f facts, itemID int64, now time.
 }
 
 // blocklistFailedGrab blocklists the release of a plan grab that ended
-// without its episode, by indexer identity when it has one, else by title.
+// without its episode, when the release itself was at fault: the runner
+// blamed it (as the reducer judges), or its import found nothing
+// importable and the library did not block the destination. An indexer
+// outage, a client failure or a person removing the download is retried
+// without blocklisting anything. By indexer identity when it has one, else
+// by title.
 func (s *Service) blocklistFailedGrab(ctx context.Context, f facts, downloadID int64, why string) error {
 	for _, d := range f.planDLs {
 		if d.ID != downloadID {
 			continue
+		}
+		if !d.BlamesRelease && (!acquisition.ImportFoundNothing(d.Error) || acquisition.ImportLibraryBlocked(d.Error)) {
+			return nil
 		}
 		reason := "binge plan grab failed: " + why
 		if d.SourceGUID != "" && d.SourceIndexerID != 0 {
@@ -486,7 +494,10 @@ func (s *Service) refreshCaps(ctx context.Context, plan domain.BingePlan, usage 
 		}
 	}
 	for _, t := range targets {
-		if !t.Live() || t.DownloadID != 0 {
+		// A target the worker has claimed is left alone: bumping its
+		// revision would make the worker's result write lose. Its cap is
+		// brought up to date on the next pass.
+		if !t.Live() || t.DownloadID != 0 || t.State == sqlite.BingeTargetSearching {
 			continue
 		}
 		own := t.ExpectedBytes

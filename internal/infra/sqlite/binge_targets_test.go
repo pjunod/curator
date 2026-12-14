@@ -148,6 +148,79 @@ func TestCommitPlacementSetsThePlanIDOnlyForPlanImports(t *testing.T) {
 			if pid.Valid != tc.want || (tc.want && pid.Int64 != plan.ID) {
 				t.Fatalf("plan id %v, want set=%v", pid, tc.want)
 			}
+			// A replay of the committed placement keeps what the commit wrote.
+			if _, err := db.CommitPlacement(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+			var again sql.NullInt64
+			if err := db.R.QueryRowContext(ctx, `SELECT binge_plan_id FROM media_files WHERE path=?`, p.Target).Scan(&again); err != nil {
+				t.Fatal(err)
+			}
+			if again != pid {
+				t.Fatalf("replay changed the tag: %v -> %v", pid, again)
+			}
 		})
+	}
+}
+
+// A plan grab's import scope keeps the episodes its own download already
+// placed (a resumed import), and drops one another file covers. Ending a
+// plan cancels its held grabs too.
+func TestBingeImportAllowlistAndCancellable(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	item, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindSeries, Title: "S", IDs: domain.ExternalIDs{TMDB: 1},
+		Seasons: []domain.Season{{Number: 1, Episodes: []domain.Episode{{SeasonNumber: 1, EpisodeNumber: 1}, {SeasonNumber: 1, EpisodeNumber: 2}, {SeasonNumber: 1, EpisodeNumber: 3}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := db.CreateBingePlan(ctx, domain.BingePlan{MediaItemID: item, TmdbID: 1, State: "active", Issuer: "i",
+		RequesterUserID: "u", Lookahead: 3, KeepAfter: 1, PauseDays: 21, SkipDays: 7},
+		domain.BingeMember{Issuer: "i", UserID: "u", FromSeason: 1, FromEpisode: 1, State: "active", JoinedBy: "requester"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for e := 1; e <= 3; e++ {
+		if _, err := db.AddBingeTarget(ctx, BingeTarget{PlanID: plan.ID, MediaItemID: item, Season: 1, Episode: e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts, _ := db.BingeTargets(ctx, plan.ID)
+	dl, err := db.InsertBingeDownload(ctx, Download{MediaItemID: item, Season: 1, ReleaseTitle: "S.S01", State: "downloading",
+		Protocol: "torrent", Transfer: "x", WantableIDs: []string{"season:1:1"}}, plan.ID, ts[0].ID, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, _ := db.GetMediaItemFull(ctx, item)
+	ep := func(n int) int64 { return full.Seasons[0].Episodes[n-1].ID }
+	file := func(path, generation string, episode int) {
+		res, err := db.W.ExecContext(ctx, `INSERT INTO media_files(media_item_id,path,size,added_at,source_generation) VALUES(?,?,1,0,?)`, item, path, generation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fid, _ := res.LastInsertId()
+		if _, err := db.W.ExecContext(ctx, `INSERT INTO media_file_episodes(media_file_id,episode_id) VALUES(?,?)`, fid, ep(episode)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file("/tv/e1.mkv", dl.GenerationKey, 1) // placed by this download before a restart
+	file("/tv/e2.mkv", "someone-else", 2)   // the owner's
+	allowed, binge, err := db.BingeImportAllowlist(ctx, dl.ID, dl.GenerationKey)
+	if err != nil || !binge {
+		t.Fatal(binge, err)
+	}
+	got := map[int64]bool{}
+	for _, id := range allowed {
+		got[id] = true
+	}
+	if !got[ep(1)] || got[ep(2)] || !got[ep(3)] {
+		t.Fatalf("allowlist %v: E1 (its own) and E3, never the owner's E2", allowed)
+	}
+	if _, err := db.W.ExecContext(ctx, `UPDATE downloads SET state='held' WHERE id=?`, dl.ID); err != nil {
+		t.Fatal(err)
+	}
+	cancel, err := db.BingePlanCancellable(ctx, plan.ID)
+	if err != nil || len(cancel) != 1 || cancel[0].ID != dl.ID {
+		t.Fatalf("a held grab is cancelled at the end: %v %v", cancel, err)
 	}
 }

@@ -342,7 +342,8 @@ func (d *DB) BingeAdmittedEpisodes(ctx context.Context, itemID int64) (map[int64
 // the episodes of its season (or its one episode) that have a target of
 // the plan this grab covers — live and not yet grabbed by another, or
 // following this grab (a retired target keeps its grab) — and no primary
-// file on disk. A season pack therefore never replaces a file the library
+// file on disk other than one this same download generation placed (so a
+// resumed import does not refuse what it already placed). A season pack therefore never replaces a file the library
 // holds and never brings back an owner-offloaded episode the plan did not
 // admit. binge is false for a grab that is not a plan grab.
 func (d *DB) BingeImportAllowlist(ctx context.Context, downloadID int64, generation string) (allowed []int64, binge bool, err error) {
@@ -361,8 +362,8 @@ func (d *DB) BingeImportAllowlist(ctx context.Context, downloadID int64, generat
  WHERE t.plan_id = ? AND t.season = ? AND (? = 0 OR t.episode = ?)
    AND (t.download_id = ? OR (t.download_id IS NULL AND t.state NOT IN ('ready','retired')))
    AND NOT EXISTS (SELECT 1 FROM media_file_episodes fe JOIN media_files f ON f.id = fe.media_file_id
-                   WHERE fe.episode_id = e.id AND f.copy_id IS NULL)
- ORDER BY t.episode`, planID, season, episode, episode, downloadID)
+                   WHERE fe.episode_id = e.id AND f.copy_id IS NULL AND f.source_generation != ?)
+ ORDER BY t.episode`, planID, season, episode, episode, downloadID, generation)
 	if err != nil {
 		return nil, true, err
 	}
@@ -404,6 +405,8 @@ type BingePlanDownload struct {
 	SourceIndexerID int64
 	MediaItemID     int64
 	Title, Indexer  string
+	// BlamesRelease: the runner blamed the release for the failure.
+	BlamesRelease bool
 }
 
 // bingeInFlight is a grab still moving, the same predicate the acquisition
@@ -417,7 +420,8 @@ const bingeInFlight = `(dl.superseded = 0 AND (dl.state IN ('planned','grabbed',
 // still the generation it recorded, newest first.
 func (d *DB) BingePlanDownloads(ctx context.Context, planID int64) ([]BingePlanDownload, error) {
 	rows, err := d.R.QueryContext(ctx, `SELECT o.download_id, o.generation, COALESCE(o.target_id, 0), o.season, o.episode,
- dl.state, dl.error, dl.size, dl.progress, `+bingeInFlight+`, COALESCE(dl.source_guid, ''), COALESCE(dl.source_indexer_id, 0), dl.media_item_id, dl.release_title, dl.indexer
+ dl.state, dl.error, dl.size, dl.progress, `+bingeInFlight+`, COALESCE(dl.source_guid, ''), COALESCE(dl.source_indexer_id, 0), dl.media_item_id, dl.release_title, dl.indexer,
+ COALESCE(dl.runner_blames_release, 0)
  FROM binge_download_origins o JOIN downloads dl ON dl.id = o.download_id AND dl.generation_key = o.generation
  WHERE o.plan_id = ? ORDER BY o.download_id DESC`, planID)
 	if err != nil {
@@ -428,7 +432,7 @@ func (d *DB) BingePlanDownloads(ctx context.Context, planID int64) ([]BingePlanD
 	for rows.Next() {
 		var p BingePlanDownload
 		if err := rows.Scan(&p.ID, &p.Generation, &p.TargetID, &p.Season, &p.Episode, &p.State, &p.Error, &p.Size, &p.Progress, &p.InFlight,
-			&p.SourceGUID, &p.SourceIndexerID, &p.MediaItemID, &p.Title, &p.Indexer); err != nil {
+			&p.SourceGUID, &p.SourceIndexerID, &p.MediaItemID, &p.Title, &p.Indexer, &p.BlamesRelease); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -495,14 +499,15 @@ type BingeCancellable struct {
 	Season, Episode int // episode 0: a season pack
 }
 
-// BingePlanCancellable returns the plan's grabs not yet downloaded, which a
-// plan's end cancels (§7). A grab already downloaded is left to import, as
-// an ordinary file.
+// BingePlanCancellable returns the plan's grabs in flight and not yet
+// downloaded (held, parked and uncertain submissions included: the
+// bingeInFlight predicate), which a plan's end cancels (§7). A grab already
+// downloaded is left to import, as an ordinary file.
 func (d *DB) BingePlanCancellable(ctx context.Context, planID int64) ([]BingeCancellable, error) {
 	rows, err := d.R.QueryContext(ctx, `SELECT o.download_id, dl.media_item_id, o.season, o.episode FROM binge_download_origins o
  JOIN downloads dl ON dl.id = o.download_id AND dl.generation_key = o.generation
- WHERE o.plan_id = ? AND dl.state IN ('planned','submitting','grabbed','downloading') AND dl.superseded = 0
-   AND COALESCE(dl.parked_at, 0) = 0 ORDER BY o.download_id`, planID)
+ WHERE o.plan_id = ? AND `+bingeInFlight+` AND dl.state NOT IN ('downloaded','awaiting_import','importing')
+ ORDER BY o.download_id`, planID)
 	if err != nil {
 		return nil, err
 	}

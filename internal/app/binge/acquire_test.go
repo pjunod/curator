@@ -591,7 +591,13 @@ func TestFailedGrabsAreBlocklistedAndLibraryBlocksStopTheTarget(t *testing.T) {
 	ts := targetsOf(t, db, plan.ID)
 	bad := grab(t, db, plan, ts[Ep{Season: 1, Episode: 1}], 1, 1<<30)
 	blocked := grab(t, db, plan, ts[Ep{Season: 1, Episode: 2}], 2, 1<<30)
-	if _, err := db.W.ExecContext(t.Context(), `UPDATE downloads SET state='failed', error='corrupt', source_guid='g1', source_indexer_id=1 WHERE id=?`, bad.ID); err != nil {
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE downloads SET state='failed', error='corrupt', source_guid='g1', source_indexer_id=1, runner_blames_release=1 WHERE id=?`, bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A client failure the release is not blamed for: retried, never
+	// blocklisted.
+	outage := grab(t, db, plan, ts[Ep{Season: 1, Episode: 3}], 3, 1<<30)
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE downloads SET state='failed', error='client unreachable', source_guid='g3', source_indexer_id=1 WHERE id=?`, outage.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.W.ExecContext(t.Context(), `UPDATE downloads SET state='failed', error=? WHERE id=?`,
@@ -601,6 +607,15 @@ func TestFailedGrabsAreBlocklistedAndLibraryBlocksStopTheTarget(t *testing.T) {
 	p, _ := c.reconcile(t, plan.ID)
 	if _, listed, err := db.ReleaseIdentityBlocklistReason(t.Context(), item, 1, "g1"); err != nil || !listed {
 		t.Fatalf("the failed release is blocklisted: %v %v", listed, err)
+	}
+	if _, listed, err := db.ReleaseIdentityBlocklistReason(t.Context(), item, 1, "g3"); err != nil || listed {
+		t.Fatalf("a client failure blocklists nothing: %v %v", listed, err)
+	}
+	if e3 := targetsOf(t, db, plan.ID)[Ep{Season: 1, Episode: 3}]; e3.State != sqlite.BingeTargetRetrying {
+		t.Fatalf("E3 retries: %+v", e3)
+	}
+	if listed, _ := db.IsBlocklisted(t.Context(), blocked.ReleaseTitle, blocked.Indexer); listed {
+		t.Fatal("a library-blocked import blocklists nothing")
 	}
 	ts = targetsOf(t, db, plan.ID)
 	if e1 := ts[Ep{Season: 1, Episode: 1}]; e1.State != sqlite.BingeTargetRetrying || e1.Waiting != "" {
@@ -612,5 +627,48 @@ func TestFailedGrabsAreBlocklistedAndLibraryBlocksStopTheTarget(t *testing.T) {
 	}
 	if p.Waiting != WaitingLibraryBlocked {
 		t.Fatalf("plan waiting: %q", p.Waiting)
+	}
+}
+
+// An import that found nothing importable (not library-blocked) blocklists
+// the release even without an indexer identity, by title.
+func TestAFailedImportBlocklistsByTitle(t *testing.T) {
+	c, db := newService(t)
+	withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 10)
+	ts := targetsOf(t, db, plan.ID)
+	dl := grab(t, db, plan, ts[Ep{Season: 1, Episode: 1}], 1, 1<<30)
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE downloads SET state='failed', error=? WHERE id=?`,
+		"publication import_failed: nothing importable: sample only", dl.ID); err != nil {
+		t.Fatal(err)
+	}
+	c.reconcile(t, plan.ID)
+	if listed, err := db.IsBlocklisted(t.Context(), dl.ReleaseTitle, dl.Indexer); err != nil || !listed {
+		t.Fatalf("blocklisted by title: %v %v", listed, err)
+	}
+}
+
+// A reconcile never rewrites a target the worker has claimed, so the
+// worker's result write still applies.
+func TestReconcileLeavesAClaimedTargetToTheWorker(t *testing.T) {
+	c, db := newService(t)
+	withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 3)
+	e1 := targetsOf(t, db, plan.ID)[Ep{Season: 1, Episode: 1}]
+	claimed, ok, err := db.ClaimBingeTarget(t.Context(), e1, c.at.Add(searchLease))
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	// The budget changes, so every other target's cap is rewritten.
+	big := 9 * c.episodeEstimate(t.Context(), plan)
+	if _, err := c.Update(t.Context(), plan.ID, UpdateInput{BudgetBytes: &big}); err != nil {
+		t.Fatal(err)
+	}
+	c.reconcile(t, plan.ID)
+	claimed.Attempts, claimed.EpisodeSearched = 1, true
+	if ok, err := db.UpdateBingeTarget(t.Context(), claimed); err != nil || !ok {
+		t.Fatalf("the worker's write still applies: %v %v", ok, err)
 	}
 }
