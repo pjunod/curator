@@ -792,6 +792,15 @@ export interface Quality {
   display: string
 }
 
+const EBOOK_SOURCES = new Set(['pdf', 'mobi', 'azw3', 'epub'])
+const AUDIOBOOK_SOURCES = new Set(['mp3', 'wma', 'aac', 'ogg', 'opus', 'm4a', 'm4b', 'flac', 'wav'])
+/** The book medium a profile's target source belongs to; undefined for video. */
+export const bookTypeForSource = (source: string): BookType | undefined => {
+  if (EBOOK_SOURCES.has(source)) return 'ebook'
+  if (AUDIOBOOK_SOURCES.has(source)) return 'audiobook'
+  return undefined
+}
+
 /**
  * A profile is a target, an optional floor, and an upgrades switch (ADR 0014).
  * `sentence` is rendered by the server so every surface describes a profile
@@ -2621,3 +2630,108 @@ export const startCinemaSignIn=()=>send<{url:string}>('POST','/auth/cinema/start
 
 export const getHouseholdSeeds=(q='',offset=0)=>get<{items:HouseholdTitle[];hasMore:boolean}>(`/household/discovery/seeds?q=${encodeURIComponent(q)}&offset=${offset}`)
 export const getHouseholdShelf=(kind:'movie'|'series',tmdbId:number,shelf:'related'|'collection')=>get<{title:string;items:HouseholdTitle[]}>(`/household/discovery/shelf?kind=${kind}&tmdbId=${tmdbId}&shelf=${shelf}`)
+
+// ---- Binge plans (ADR 0033): the owner's screens ----
+
+export interface BingeEp { season: number; episode: number }
+export type BingePlanState = 'pending_approval' | 'active' | 'caught_up' | 'dormant' | 'complete' | 'ended' | 'declined'
+export type BingeMemberState = 'pending' | 'active' | 'paused' | 'left' | 'declined' | 'invited'
+export interface BingeMember {
+  id: number
+  planId: number
+  userId: string
+  name: string
+  fromSeason: number
+  fromEpisode: number
+  state: BingeMemberState
+  /** requester | invitation | approved | request (a pending join) */
+  joinedBy: string
+  lastActivity: string
+  next: BingeEp | null
+  pausesAt: string | null
+}
+/** One regular episode's state, as binge_status gives it (contract §4.8). */
+export interface BingeEpisode {
+  season: number
+  episode: number
+  state: 'ready' | 'kept' | 'downloading' | 'offloaded' | 'searching' | 'waiting_space' | 'not_aired' | 'not_in_window' | string
+  reason?: string
+  progress?: number
+  air_date?: string
+  waiting_for?: string[]
+}
+export interface BingePlan {
+  id: number
+  mediaItemId: number
+  tmdbId: number
+  title: string
+  state: BingePlanState
+  waiting: string
+  /** Cinema user ids the episode after the trail waits for (waiting: group). */
+  waitingFor?: string[]
+  requesterUserId: string
+  requesterName: string
+  invitations: number
+  invitationsUsed: number
+  rootFolderId: number
+  profileId: number
+  lookahead: number
+  keepAfter: number
+  pauseDays: number
+  skipDays: number
+  budgetBytes: number
+  approvedBy?: string
+  approvedAt: string
+  dormantSince: string
+  dormantPrompt: boolean
+  acceptedAt: string
+  addedShow: boolean
+  endedAt: string
+  endReason?: string
+  endedBy?: string
+  declinedReason?: string
+  createdAt: string
+  updatedAt: string
+  members: BingeMember[] | null
+  lead: BingeEp | null
+  trail: BingeEp | null
+  window: BingeEp[]
+  budgetEstimate: number
+  usageBytes: number
+  reacquire: BingeEp[]
+  /** An open plan's own read (and the list's complete plans) only. */
+  episodes?: BingeEpisode[]
+  holders: number
+}
+export interface BingePerson { userId: string; name: string; lastSeen: string }
+export interface BingeDefaults {
+  mediaItemId: number
+  rootFolderId: number
+  profileId: number
+  pauseDays: number
+  lookahead: number
+  keepAfter: number
+  episodeBytes: number
+  budgetEstimate: number
+  /** With a pending plan's id: the owner-offloaded episodes approving re-acquires. */
+  reacquire: BingeEp[]
+}
+export interface BingePolicy { rootFolderId?: number; profileId?: number; budgetBytes?: number; pauseDays?: number }
+export interface BingeStart extends BingePolicy {
+  tmdbId: number
+  members: { userId: string; name?: string; from?: BingeEp }[]
+}
+
+export const listBingePlans = () => get<BingePlan[]>('/binge/plans')
+export const getBingePlan = (id: number) => get<BingePlan>(`/binge/plans/${id}`)
+export const listBingePeople = () => get<BingePerson[]>('/binge/people')
+export const getBingeDefaults = (tmdbId: number, profileId = 0, planId = 0) =>
+  get<BingeDefaults>(`/binge/defaults?tmdbId=${tmdbId}${profileId > 0 ? `&profileId=${profileId}` : ''}${planId > 0 ? `&planId=${planId}` : ''}`)
+export const createBingePlan = (body: BingeStart) => send<BingePlan>('POST', '/binge/plans', body)
+export const approveBingePlan = (id: number, body: BingePolicy) => send<BingePlan>('POST', `/binge/plans/${id}/approve`, body)
+export const declineBingePlan = (id: number, reason: string) => send<BingePlan>('POST', `/binge/plans/${id}/decline`, { reason })
+export const endBingePlan = (id: number) => send<BingePlan>('POST', `/binge/plans/${id}/end`)
+export const updateBingePlan = (id: number, patch: { pauseDays?: number; budgetBytes?: number }) =>
+  send<BingePlan>('PATCH', `/binge/plans/${id}`, patch)
+export const decideBingeMember = (id: number, memberId: number, approve: boolean) =>
+  send<BingePlan>('POST', `/binge/plans/${id}/members/${memberId}/${approve ? 'approve' : 'decline'}`)

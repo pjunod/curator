@@ -47,6 +47,22 @@ func (s *Server) ListBingePeople(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GetBingeDefaults answers what an approval or an owner's start would
+// freeze for a show, and the budget estimate, before the owner commits.
+func (s *Server) GetBingeDefaults(w http.ResponseWriter, r *http.Request, params apigen.GetBingeDefaultsParams) {
+	var profile, plan int64
+	if params.ProfileId != nil {
+		profile = *params.ProfileId
+	}
+	if params.PlanId != nil {
+		plan = *params.PlanId
+	}
+	defaults, err := s.bingeService().Defaults(r.Context(), params.TmdbId, profile, plan)
+	if !s.bingeOwnerErr(w, err) {
+		writeJSON(w, http.StatusOK, defaults)
+	}
+}
+
 func approveInput(root, profile, budget *int64, pause *int) binge.ApproveInput {
 	in := binge.ApproveInput{}
 	if root != nil {

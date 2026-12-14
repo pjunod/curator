@@ -148,23 +148,38 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 	if !full {
 		return out, nil
 	}
-	holds, err := s.holds(ctx, plan.ID)
+	eps, _, err := s.episodeView(ctx, ev, priv)
 	if err != nil {
 		return nil, err
+	}
+	out["episodes"] = eps
+	return out, nil
+}
+
+// episodeView is every regular episode's state (episodeStates) and how many
+// non-member holds still hold, as binge_status and the owner's plan view
+// give them. priv adds the members an episode is kept waiting for.
+func (s *Service) episodeView(ctx context.Context, ev evaluation, priv bool) ([]map[string]any, int, error) {
+	holds, err := s.holds(ctx, ev.plan.ID)
+	if err != nil {
+		return nil, 0, err
 	}
 	off, err := s.offloadState(ctx, ev)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	acq, err := s.acquisitionView(ctx, ev)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if !offloading(plan.State) {
+	if !offloading(ev.plan.State) {
 		off = Offloads{}
 	}
-	out["episodes"] = episodeStates(ev.result, holds, off, priv, acq)
-	return out, nil
+	refs := map[string]bool{}
+	for _, h := range holds {
+		refs[h.Ref] = true
+	}
+	return episodeStates(ev.result, holds, off, priv, acq), len(refs), nil
 }
 
 // episodeAcq is what acquisition says about one episode for binge_status.

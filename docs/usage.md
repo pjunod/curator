@@ -1324,6 +1324,61 @@ and, if Cinema confirms it, ends with the reason *offload unavailable*,
 leaving its files to the show's own after-watching rule; if Cinema cannot
 be reached, it keeps waiting.
 
+**The binge screens (0.65.0).** **Binges** in the navigation (under More
+on a phone) lists every plan, **Open** or **Ended** (declined plans count
+as ended). Each plan shows its show, its state, why it waits, its members,
+its usage against its budget and when it was started:
+
+- *Waiting* says why nothing more is admitted: your approval, space (the
+  budget), the store's free-space floor, a season pack over the budget, a
+  library that refused the import, invited people who have not accepted,
+  or the group. *Waiting for the group* names the members the episode after
+  the trail still waits for; the lead moves on once they catch up, pause
+  or leave.
+- Members are listed as *Sam · from S1 E1*. An invited person (the owner
+  named them, they have not accepted in Cinema) is marked **Invited, not
+  yet accepted** and counts for nothing yet; a join that needs you is
+  marked **Asked to join**.
+- A complete plan that still keeps watched episodes says why: Cinema's
+  snapshot is missing or stale (`sync`), or Cinema would drop the watch
+  history on an offload (`offload_unavailable`). A plan dormant for 30
+  days says so; it ends on its own after 90 days dormant. An ended plan
+  says why it ended: you, its requester, a Cinema admin, everyone left, 90
+  days dormant, complete, or complete without offloading.
+
+Plans waiting for you (pending approval, or with joins to decide) also
+appear at the top of **Requests**, and the Requests link in the navigation
+shows how many.
+
+**Review…** on a pending plan opens its approval: who asked, each member's
+first episode, and the settings the approval freezes, filled in with the
+defaults before you commit: the root folder (the show's, or your first
+series folder), the quality profile, the pause days and the budget with
+the estimate it came from (about one episode's size × Lookahead + Keep
+after + 2). If approving would bring back episodes you offloaded that fall
+in a member's window, it says which before you commit. Change any of the
+settings, then **Approve**; or **Decline…** with a reason Cinema shows. If
+the plan was decided elsewhere meanwhile, the review says so and stops
+offering a decision. A join that is not an accepted invitation can be
+approved or declined there, or later from **Review joins…**.
+
+**Start a binge…** (on the list, or on a show's page) starts a plan
+yourself: pick the show, the Cinema people Curator has seen watching
+(the first you pick is the requester), each person's first episode, and
+the same settings. The plan is approved by starting it, but each person is
+invited, not added: nothing is acquired until someone accepts in Cinema.
+
+A series page has a **Binge plan** panel. With an open plan it shows the
+lead, the trail, the window, how many people outside the plan are holding
+episodes, the budget used, each member's position, and every episode's
+state (ready, kept and why, downloading with progress, searching, waiting
+for space, offloaded, outside the window, not aired), marking the trail,
+the lead and whose next episode each is, and which offloaded episodes the
+approval re-acquires. **Budget and pause…** changes those two (saving one
+leaves the other as it was); **End plan…** ends it (downloads not yet imported are
+cancelled, its files stay as ordinary library files). Without an open plan
+the panel says how the last one ended and offers **Start a binge…**.
+
 Refresh preserves existing checkboxes. New episodes inherit the season's
 selection, constrained by the Future episodes date when applicable. Episodes
 with unknown air dates may be selected, but automatic searches wait for a
