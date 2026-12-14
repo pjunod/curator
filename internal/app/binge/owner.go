@@ -498,6 +498,55 @@ type PlanView struct {
 	UsageBytes int64 `json:"usageBytes"`
 	// Reacquire is the owner-offloaded episodes the approval listed (§6).
 	Reacquire []Ep `json:"reacquire"`
+	// Episodes is each regular episode's state as binge_status gives it
+	// (contract §4.8), with the members a kept episode waits for; Holders
+	// counts the non-member holds that still hold. Only an open plan has
+	// them.
+	Episodes []map[string]any `json:"episodes,omitempty"`
+	Holders  int              `json:"holders"`
+}
+
+// PlanDefaults is what the owner sees before approving or starting a plan
+// for a show (§11: the settings and defaults are shown first): the root
+// and profile the approval would freeze (root 0 when neither the owner nor
+// the show names one), the policy defaults and the budget estimate (§6).
+type PlanDefaults struct {
+	MediaItemID    int64 `json:"mediaItemId"`
+	RootFolderID   int64 `json:"rootFolderId"`
+	ProfileID      int64 `json:"profileId"`
+	PauseDays      int   `json:"pauseDays"`
+	Lookahead      int   `json:"lookahead"`
+	KeepAfter      int   `json:"keepAfter"`
+	EpisodeBytes   int64 `json:"episodeBytes"`
+	BudgetEstimate int64 `json:"budgetEstimate"`
+}
+
+// Defaults answers PlanDefaults for a show by its tmdb id, under the
+// profile the owner picked (0 for the default), resolving them as an
+// approval would.
+func (s *Service) Defaults(ctx context.Context, tmdbID, profileID int64) (PlanDefaults, error) {
+	if tmdbID <= 0 {
+		return PlanDefaults{}, fmt.Errorf("%w: a show's tmdb id is required", ErrInvalid)
+	}
+	if err := s.validate(ctx, ApproveInput{ProfileID: profileID}); err != nil {
+		return PlanDefaults{}, err
+	}
+	plan := defaultPlan("", 0)
+	plan.TmdbID = tmdbID
+	var itemProfile int64
+	if id, err := s.db.FindItemByIDs(ctx, domain.KindSeries, tmdbID, ""); err == nil {
+		item, err := s.db.GetMediaItemFull(ctx, id)
+		if err != nil {
+			return PlanDefaults{}, err
+		}
+		plan.MediaItemID, plan.RootFolderID, itemProfile = id, item.RootFolderID, item.QualityProfileID
+	}
+	plan.ProfileID = firstNonZero(profileID, itemProfile, s.db.DefaultProfileID(ctx, domain.KindSeries))
+	return PlanDefaults{
+		MediaItemID: plan.MediaItemID, RootFolderID: plan.RootFolderID, ProfileID: plan.ProfileID,
+		PauseDays: plan.PauseDays, Lookahead: plan.Lookahead, KeepAfter: plan.KeepAfter,
+		EpisodeBytes: s.episodeEstimate(ctx, plan), BudgetEstimate: s.Estimate(ctx, plan),
+	}, nil
 }
 
 func epPtr(e Ep) *Ep {
@@ -557,6 +606,11 @@ func (s *Service) view(ctx context.Context, plan domain.BingePlan) (PlanView, er
 		v.Reacquire = append(v.Reacquire, Ep{Season: e[0], Episode: e[1]})
 	}
 	slices.SortFunc(v.Reacquire, func(a, b Ep) int { return a.Compare(b) })
+	if Open(plan.State) {
+		if v.Episodes, v.Holders, err = s.episodeView(ctx, ev, true); err != nil {
+			return PlanView{}, err
+		}
+	}
 	for _, m := range ev.members {
 		mv := MemberView{BingeMember: m}
 		if pos, ok := ev.result.Positions[m.UserID]; ok {

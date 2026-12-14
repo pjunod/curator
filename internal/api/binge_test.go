@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	apigen "github.com/pjunod/monarr/internal/api/gen"
 	"github.com/pjunod/monarr/internal/app/binge"
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
@@ -426,5 +427,64 @@ func TestOwnerStartsAPlan(t *testing.T) {
 	}
 	if code, _ := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396, "members": []map[string]any{{"userId": "nobody"}}}); code != http.StatusBadRequest {
 		t.Fatalf("unknown member: %d", code)
+	}
+}
+
+// The owner sees what an approval or a start would freeze, and the budget
+// estimate, before committing (ADR 0033 §11), and an open plan's view
+// carries each episode's state and its holder count for the series panel.
+func TestOwnerSeesDefaultsAndEpisodeStates(t *testing.T) {
+	srv, db := watchServer(t)
+	item := bingeShow(t, db)
+	connectCinema(t, db, bingeIssuer)
+
+	defaults := func(tmdb int64, profile *int64) (int, binge.PlanDefaults) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/v1/binge/defaults", nil)
+		rr := httptest.NewRecorder()
+		srv.GetBingeDefaults(rr, req, apigen.GetBingeDefaultsParams{TmdbId: tmdb, ProfileId: profile})
+		var d binge.PlanDefaults
+		_ = json.Unmarshal(rr.Body.Bytes(), &d)
+		return rr.Code, d
+	}
+	unknownProfile := int64(999)
+	// The show's median episode (2 GiB) × (3 + 1 + 2), as the approval
+	// would set it.
+	code, d := defaults(95396, nil)
+	if code != 200 || d.MediaItemID != item || d.BudgetEstimate != 12<<30 || d.EpisodeBytes != 2<<30 ||
+		d.PauseDays != 21 || d.Lookahead != 3 || d.KeepAfter != 1 || d.ProfileID == 0 {
+		t.Fatalf("defaults for a show in the library: %d %+v", code, d)
+	}
+	// A show Curator does not have takes the profile's typical size.
+	if code, d = defaults(4242, nil); code != 200 || d.MediaItemID != 0 || d.BudgetEstimate <= 0 || d.RootFolderID != 0 {
+		t.Fatalf("defaults for a show not in the library: %d %+v", code, d)
+	}
+	if code, _ = defaults(95396, &unknownProfile); code != http.StatusBadRequest {
+		t.Fatalf("an unknown profile: %d", code)
+	}
+	if code, _ = defaults(0, nil); code != http.StatusBadRequest {
+		t.Fatalf("no show: %d", code)
+	}
+
+	_, out := postWatched(t, srv, startEvent(samID, "sam", 0))
+	id := planID(t, out)
+	if code, _ := ownerCall(t, func(w http.ResponseWriter, r *http.Request) { srv.ApproveBingePlan(w, r, id) }, nil); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	for _, ref := range []string{"h_1", "h_1", "h_2"} {
+		postWatched(t, srv, map[string]any{"event": "holder", "kind": "episode", "tmdb": 95396, "season": 1,
+			"episode": 1, "holder_ref": ref, "finished": false, "issuer": bingeIssuer, "at": time.Now().Unix()})
+	}
+	code, v := ownerCall(t, func(w http.ResponseWriter, r *http.Request) { srv.GetBingePlan(w, r, id) }, nil)
+	states := []any{}
+	for _, e := range v.Episodes {
+		states = append(states, e["state"])
+	}
+	if code != 200 || v.Holders != 2 || fmt.Sprint(states) != "[ready searching searching not_in_window not_in_window not_in_window]" {
+		t.Fatalf("plan view: %d holders %d episodes %v", code, v.Holders, v.Episodes)
+	}
+	// An ended plan carries no episode states.
+	if code, v = ownerCall(t, func(w http.ResponseWriter, r *http.Request) { srv.EndBingePlan(w, r, id) }, nil); code != 200 || v.Episodes != nil {
+		t.Fatalf("ended plan: %d %v", code, v.Episodes)
 	}
 }

@@ -6093,6 +6093,12 @@ type CreateAccountSessionJSONBody struct {
 	Username string  `json:"username"`
 }
 
+// GetBingeDefaultsParams defines parameters for GetBingeDefaults.
+type GetBingeDefaultsParams struct {
+	TmdbId    int64  `form:"tmdbId" json:"tmdbId"`
+	ProfileId *int64 `form:"profileId,omitempty" json:"profileId,omitempty"`
+}
+
 // GetCalendarParams defines parameters for GetCalendar.
 type GetCalendarParams struct {
 	Start string `form:"start" json:"start"`
@@ -6861,6 +6867,9 @@ type ServerInterface interface {
 	// CreateAccountSession Sign in locally and issue a separately revocable native device token
 	// (POST /auth/sessions)
 	CreateAccountSession(w http.ResponseWriter, r *http.Request)
+	// GetBingeDefaults What approving or starting a plan for a show would freeze (owner, ADR 0033 §11)
+	// (GET /binge/defaults)
+	GetBingeDefaults(w http.ResponseWriter, r *http.Request, params GetBingeDefaultsParams)
 	// ListBingePeople Cinema people seen in identified watch events (owner)
 	// (GET /binge/people)
 	ListBingePeople(w http.ResponseWriter, r *http.Request)
@@ -8017,6 +8026,52 @@ func (siw *ServerInterfaceWrapper) CreateAccountSession(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateAccountSession(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBingeDefaults operation middleware
+func (siw *ServerInterfaceWrapper) GetBingeDefaults(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetBingeDefaultsParams
+
+	// ------------- Required query parameter "tmdbId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "tmdbId", r.URL.Query(), &params.TmdbId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tmdbId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tmdbId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "profileId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "profileId", r.URL.Query(), &params.ProfileId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "profileId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profileId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBingeDefaults(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13678,6 +13733,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/notifiers/{id}/deliveries/{deliveryId}/retry", wrapper.RetryDelivery)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans", wrapper.ListBingePlans)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans", wrapper.CreateBingePlan)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/defaults", wrapper.GetBingeDefaults)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/people", wrapper.ListBingePeople)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans/{id}", wrapper.GetBingePlan)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/binge/plans/{id}", wrapper.UpdateBingePlan)

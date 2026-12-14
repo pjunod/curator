@@ -4462,7 +4462,10 @@ paths:
       description: >
         ADR 0033. Each plan carries its frozen policy, members with their
         next episode and pause date, lead, trail, window in admission order
-        and the default budget estimate.
+        and the default budget estimate. An open plan also carries
+        `episodes`, each regular episode's state as binge_status gives it
+        (contract §4.8, with `waiting_for` on a kept episode), and
+        `holders`, the count of non-member holds that still hold.
       responses:
         "200": { description: The plans. }
     post:
@@ -4486,6 +4489,22 @@ paths:
         "400": { description: No members, an unknown person, or an invalid policy value. }
         "409": { description: The show already has an open plan. }
         "503": { description: The show could not be added to the library. }
+  /binge/defaults:
+    get:
+      operationId: getBingeDefaults
+      summary: What approving or starting a plan for a show would freeze (owner, ADR 0033 §11)
+      description: >
+        The settings and defaults shown before the owner commits: the root
+        folder and profile an approval would freeze (rootFolderId 0 when
+        neither the owner nor the show names one), pause days, lookahead,
+        keep-after, the expected episode size and the budget estimate (§6),
+        under the profile given or the default one.
+      parameters:
+        - { name: tmdbId, in: query, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: profileId, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+      responses:
+        "200": { description: The defaults and estimate. }
+        "400": { description: No show, or an unknown profile. }
   /binge/people:
     get:
       operationId: listBingePeople
