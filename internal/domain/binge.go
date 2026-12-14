@@ -14,7 +14,7 @@ type BingePlan struct {
 	Title                string    `json:"title"`
 	State                string    `json:"state"`
 	Waiting              string    `json:"waiting"`
-	WaitingFor           string    `json:"waitingFor,omitempty"`
+	WaitingFor           []string  `json:"waitingFor,omitempty"`
 	Issuer               string    `json:"issuer"`
 	ConnectionGeneration int64     `json:"connectionGeneration"`
 	RequesterUserID      string    `json:"requesterUserId"`
@@ -34,12 +34,13 @@ type BingePlan struct {
 	ApprovedAt           time.Time `json:"approvedAt"`
 	DormantSince         time.Time `json:"dormantSince"`
 	DormantPrompt        bool      `json:"dormantPrompt"`
-	SyncedAt             time.Time `json:"syncedAt"`
-	EndedAt              time.Time `json:"endedAt"`
-	EndReason            string    `json:"endReason,omitempty"`
-	DeclinedReason       string    `json:"declinedReason,omitempty"`
-	CreatedAt            time.Time `json:"createdAt"`
-	UpdatedAt            time.Time `json:"updatedAt"`
+	// AddedShow: approval added the show to the library for this plan.
+	AddedShow      bool      `json:"addedShow"`
+	EndedAt        time.Time `json:"endedAt"`
+	EndReason      string    `json:"endReason,omitempty"`
+	DeclinedReason string    `json:"declinedReason,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
 // BingeMember is one Cinema identity in a plan (ADR 0033 §2). The display
@@ -54,16 +55,16 @@ type BingeMember struct {
 	FromEpisode int    `json:"fromEpisode"`
 	// pending | active | paused | left | declined
 	State string `json:"state"`
-	// requester | invitation | approved
+	// requester | invitation | approved | request (a pending join)
 	JoinedBy   string `json:"joinedBy"`
 	Invitation string `json:"-"`
 	// The pause clock (§4).
-	LastActivity      time.Time     `json:"lastActivity"`
-	ClockAccumulated  time.Duration `json:"-"`
-	ClockRunningSince time.Time     `json:"-"`
-	JoinedAt          time.Time     `json:"joinedAt"`
-	PausedAt          time.Time     `json:"pausedAt"`
-	LeftAt            time.Time     `json:"leftAt"`
+	LastActivity     time.Time     `json:"lastActivity"`
+	ClockAccumulated time.Duration `json:"-"`
+	ClockTicked      time.Time     `json:"-"`
+	JoinedAt         time.Time     `json:"joinedAt"`
+	PausedAt         time.Time     `json:"pausedAt"`
+	LeftAt           time.Time     `json:"leftAt"`
 }
 
 // BingeHold is a non-member's playback of one plan episode, by an opaque
@@ -87,4 +88,5 @@ type BingeSyncEntry struct {
 	Watched     [][2]int
 	Skipped     [][2]int
 	InProgress  [][2]int
+	ReceivedAt  time.Time
 }

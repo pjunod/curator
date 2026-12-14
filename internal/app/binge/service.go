@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/pjunod/monarr/internal/app/library"
@@ -21,13 +24,26 @@ var (
 	ErrUnavailable = errors.New("binge: the library cannot add the show right now")
 )
 
+// ReconcileInterval is how often the reconcile pass runs (cmd/monarr).
+const ReconcileInterval = time.Minute
+
 // Service applies Cinema's plan events, the owner's decisions and the
 // reconcile pass to stored plans, using the pure core for every rule.
+//
+// Every write to a plan goes through Service under that plan's lock, so a
+// webhook event, an owner decision and the reconcile pass never interleave
+// their read-decide-write on one plan.
 type Service struct {
 	db  *sqlite.DB
 	lib *library.Service
 	log *slog.Logger
 	now func() time.Time
+	// clockStep caps one pause-clock step (2× the reconcile interval), so
+	// time Curator was down never counts toward a pause.
+	clockStep time.Duration
+
+	mu    sync.Mutex
+	locks map[int64]*sync.Mutex
 }
 
 // New returns a Service. lib may be nil (tests): approving a plan for a show
@@ -36,7 +52,20 @@ func New(db *sqlite.DB, lib *library.Service, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{db: db, lib: lib, log: log, now: time.Now}
+	return &Service{db: db, lib: lib, log: log, now: time.Now, clockStep: 2 * ReconcileInterval, locks: map[int64]*sync.Mutex{}}
+}
+
+// lock takes the plan's lock and returns its release.
+func (s *Service) lock(planID int64) func() {
+	s.mu.Lock()
+	l, ok := s.locks[planID]
+	if !ok {
+		l = &sync.Mutex{}
+		s.locks[planID] = l
+	}
+	s.mu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 // Person is a verified Cinema identity (contract §4.8): the issuer is the
@@ -58,6 +87,16 @@ type StartRequest struct {
 	Invitations int
 }
 
+func defaultPlan(issuer string, generation int64) domain.BingePlan {
+	pol := DefaultPolicy()
+	return domain.BingePlan{
+		State: StatePending, Waiting: WaitingApproval, Issuer: issuer, ConnectionGeneration: generation,
+		Lookahead: pol.Lookahead, KeepAfter: pol.KeepAfter,
+		WaitPlaybackSecs: int64(pol.WaitPlayback / time.Second), WaitMarkSecs: int64(pol.WaitMark / time.Second),
+		PauseDays: pol.PauseDays, SkipDays: pol.SkipDays,
+	}
+}
+
 // Start creates a plan in pending_approval with its requester as the first
 // active member, or answers the show's open plan when it already has one
 // (the existing plan stands). A requester linked to an active Curator owner
@@ -72,24 +111,21 @@ func (s *Service) Start(ctx context.Context, r StartRequest) (domain.BingePlan, 
 	if err != nil {
 		return domain.BingePlan{}, err
 	}
-	pol := DefaultPolicy()
 	now := s.now()
-	plan := domain.BingePlan{
-		MediaItemID: r.ItemID, TmdbID: r.TmdbID, State: StatePending, Waiting: WaitingApproval,
-		Issuer: r.Issuer, ConnectionGeneration: conn.Generation, RequesterUserID: r.UserID,
-		RequesterName: r.Name, Invitations: r.Invitations, Lookahead: pol.Lookahead, KeepAfter: pol.KeepAfter,
-		WaitPlaybackSecs: int64(pol.WaitPlayback / time.Second), WaitMarkSecs: int64(pol.WaitMark / time.Second),
-		PauseDays: pol.PauseDays, SkipDays: pol.SkipDays,
-	}
+	plan := defaultPlan(r.Issuer, conn.Generation)
+	plan.MediaItemID, plan.TmdbID, plan.Invitations = r.ItemID, r.TmdbID, r.Invitations
+	plan.RequesterUserID, plan.RequesterName = r.UserID, r.Name
 	requester := domain.BingeMember{
 		Issuer: r.Issuer, UserID: r.UserID, Name: r.Name, FromSeason: from.Season, FromEpisode: from.Episode,
-		State: string(MemberActive), JoinedBy: "requester", JoinedAt: now, LastActivity: now,
+		JoinedBy: "requester", JoinedAt: now,
 	}
-	plan, created, err := s.db.CreateBingePlan(ctx, plan, requester)
+	activate(&requester, now)
+	plan, created, err := s.db.CreateBingePlan(ctx, plan, requester, nil)
 	if err != nil || !created {
 		return plan, err
 	}
 	if approver, ok := s.ownerLinked(ctx, r.Person, conn); ok {
+		defer s.lock(plan.ID)()
 		if approved, err := s.approve(ctx, plan, ApproveInput{}, approver); err != nil {
 			// The plan stands as a request; the owner sees it and can
 			// approve it by hand once the show can be added.
@@ -126,8 +162,18 @@ func normalFrom(e Ep) Ep {
 	return e
 }
 
-// planFor reads an open-or-not plan and checks it belongs to the person's
-// Cinema (ADR 0033 §1).
+// activate is the one way a member becomes active — requesting, accepting
+// an invitation, an owner-approved join, rejoining after a pause or after
+// leaving, and approval. Their pause clock starts from nothing and joining
+// counts as activity, so time on an old clock can never pause them again.
+func activate(m *domain.BingeMember, now time.Time) {
+	m.State = string(MemberActive)
+	m.LastActivity, m.ClockAccumulated, m.ClockTicked = now, 0, time.Time{}
+	m.LeftAt = time.Time{}
+}
+
+// planFor reads a plan and checks it belongs to the person's Cinema (ADR
+// 0033 §1). The caller holds the plan's lock.
 func (s *Service) planFor(ctx context.Context, id int64, issuer string) (domain.BingePlan, error) {
 	plan, err := s.db.GetBingePlan(ctx, id)
 	if errors.Is(err, sqlite.ErrNotFound) {
@@ -165,11 +211,14 @@ type JoinRequest struct {
 
 // Join applies binge_join (ADR 0033 §2, §4):
 //
-//   - an active or pending member: nothing changes (idempotent);
-//   - a paused member: active again at once, at a new `from` if given;
-//   - an invitation the approval still allows: an active member;
-//   - anyone else: a pending join awaiting the owner.
+//   - an active member: nothing changes (idempotent);
+//   - a paused member, or the requester rejoining their own plan after
+//     leaving: active again at once, at a new `from` if given;
+//   - an invitation the approval still allows (or the person's own,
+//     already accepted): an active member;
+//   - anyone else, or a pending join repeated: a join awaiting the owner.
 func (s *Service) Join(ctx context.Context, r JoinRequest) (domain.BingePlan, error) {
+	defer s.lock(r.PlanID)()
 	plan, err := s.planFor(ctx, r.PlanID, r.Issuer)
 	if err != nil || !Open(plan.State) {
 		return plan, err
@@ -188,46 +237,39 @@ func (s *Service) Join(ctx context.Context, r JoinRequest) (domain.BingePlan, er
 	} else if m.FromSeason == 0 {
 		m.FromSeason, m.FromEpisode = 1, 1
 	}
-	switch MemberState(m.State) {
-	case MemberActive:
+	state := MemberState(m.State)
+	switch {
+	case state == MemberActive:
 		return plan, nil
-	case MemberPaused:
-		resume(&m, now)
+	case state == MemberPaused, state == MemberLeft && m.JoinedBy == "requester":
+		activate(&m, now)
 		err = s.db.SaveBingeMember(ctx, m)
-	case MemberPending:
-		if r.Invitation == "" {
-			return plan, nil
-		}
-		fallthrough
+	case state == MemberPending && r.Invitation == "":
+		return plan, nil
 	default:
-		m.JoinedAt, m.LastActivity, m.LeftAt = now, now, time.Time{}
 		accepted := false
 		if r.Invitation != "" {
-			m.Invitation = r.Invitation
-			if accepted, err = s.db.AcceptBingeInvitation(ctx, m); err != nil {
+			invited := m
+			invited.Invitation, invited.JoinedAt = r.Invitation, now
+			activate(&invited, now)
+			if accepted, err = s.db.AcceptBingeInvitation(ctx, invited); err != nil {
 				return plan, err
 			}
 		}
 		if !accepted {
-			m.State, m.JoinedBy, m.Invitation = string(MemberPending), "approved", ""
+			m.State, m.JoinedBy, m.JoinedAt, m.LeftAt = string(MemberPending), "request", now, time.Time{}
 			err = s.db.SaveBingeMember(ctx, m)
 		}
 	}
 	if err != nil {
 		return plan, err
 	}
-	return s.reconcileByID(ctx, plan.ID)
-}
-
-// resume makes a paused member active with a fresh pause clock: picking up
-// is activity (§4).
-func resume(m *domain.BingeMember, now time.Time) {
-	m.State = string(MemberActive)
-	m.LastActivity, m.ClockAccumulated, m.ClockRunningSince = now, 0, time.Time{}
+	return s.reconcileLocked(ctx, plan.ID)
 }
 
 // Leave applies binge_leave: always allowed, at once, idempotent.
 func (s *Service) Leave(ctx context.Context, p Person, planID int64) (domain.BingePlan, error) {
+	defer s.lock(planID)()
 	plan, err := s.planFor(ctx, planID, p.Issuer)
 	if err != nil || !Open(plan.State) {
 		return plan, err
@@ -236,28 +278,47 @@ func (s *Service) Leave(ctx context.Context, p Person, planID int64) (domain.Bin
 	if err != nil || !ok || m.State == string(MemberLeft) || m.State == string(MemberDeclined) {
 		return plan, err
 	}
-	m.State, m.LeftAt, m.ClockRunningSince = string(MemberLeft), s.now(), time.Time{}
+	m.State, m.LeftAt, m.ClockTicked = string(MemberLeft), s.now(), time.Time{}
 	if err := s.db.SaveBingeMember(ctx, m); err != nil {
 		return plan, err
 	}
-	return s.reconcileByID(ctx, plan.ID)
+	return s.reconcileLocked(ctx, plan.ID)
 }
 
-// EndByPerson applies binge_end: from the requester or a Cinema admin
-// (contract §4.8); anyone else is refused.
+// requesterPresent reports whether the plan's requester is still in it: a
+// requester who left keeps no requester privileges.
+func requesterPresent(plan domain.BingePlan, members []domain.BingeMember, userID string) bool {
+	if userID == "" || plan.RequesterUserID != userID {
+		return false
+	}
+	for _, m := range members {
+		if m.UserID == userID && m.JoinedBy == "requester" {
+			return m.State == string(MemberActive) || m.State == string(MemberPaused)
+		}
+	}
+	return false
+}
+
+// EndByPerson applies binge_end: from the requester while still in the
+// plan, or a Cinema admin (contract §4.8); anyone else is refused.
 func (s *Service) EndByPerson(ctx context.Context, p Person, planID int64) (domain.BingePlan, error) {
+	defer s.lock(planID)()
 	plan, err := s.planFor(ctx, planID, p.Issuer)
 	if err != nil || !Open(plan.State) {
 		return plan, err
 	}
-	if plan.RequesterUserID != p.UserID && !p.Admin {
+	members, err := s.db.BingeMembers(ctx, plan.ID)
+	if err != nil {
+		return plan, err
+	}
+	switch {
+	case requesterPresent(plan, members, p.UserID):
+		return s.end(ctx, plan, EndRequester)
+	case p.Admin:
+		return s.end(ctx, plan, EndAdmin)
+	default:
 		return plan, ErrForbidden
 	}
-	reason := EndRequester
-	if plan.RequesterUserID != p.UserID {
-		reason = EndAdmin
-	}
-	return s.end(ctx, plan, reason)
 }
 
 // Hold records a non-member's playback on the open plan for a show. It
@@ -276,18 +337,30 @@ func (s *Service) Hold(ctx context.Context, issuer string, itemID int64, h domai
 	if h.Ref == "" || h.Season < 1 || h.Episode < 1 {
 		return plan, false, fmt.Errorf("%w: holder needs holder_ref, season and episode", ErrInvalid)
 	}
+	defer s.lock(plan.ID)()
 	h.PlanID = plan.ID
 	return plan, true, s.db.SaveBingeHold(ctx, h)
 }
 
-// Sync stores a binge_sync snapshot (§10) and reports how many member
-// entries were newer than what Curator had applied.
+// Sync stores a binge_sync snapshot (§10) for the plan's current members
+// and reports how many entries were newer than what Curator had applied.
 func (s *Service) Sync(ctx context.Context, issuer string, planID int64, entries []domain.BingeSyncEntry, at time.Time) (domain.BingePlan, int, error) {
+	defer s.lock(planID)()
 	plan, err := s.planFor(ctx, planID, issuer)
 	if err != nil || !Open(plan.State) {
 		return plan, 0, err
 	}
-	n, err := s.db.ApplyBingeSync(ctx, plan.ID, plan.MediaItemID, issuer, entries, at)
+	members, err := s.db.BingeMembers(ctx, plan.ID)
+	if err != nil {
+		return plan, 0, err
+	}
+	current := map[string]bool{}
+	for _, m := range members {
+		if m.Issuer == issuer && (m.State == string(MemberActive) || m.State == string(MemberPaused)) {
+			current[m.UserID] = true
+		}
+	}
+	n, err := s.db.ApplyBingeSync(ctx, plan.ID, plan.MediaItemID, issuer, current, entries, at)
 	return plan, n, err
 }
 
@@ -302,16 +375,17 @@ func (s *Service) TouchShow(ctx context.Context, itemID int64, p Person) error {
 	if err != nil {
 		return err
 	}
+	defer s.lock(plan.ID)()
 	if _, ok, err := s.member(ctx, plan.ID, p); err != nil || !ok {
 		return err
 	}
-	_, err = s.reconcileByID(ctx, plan.ID)
+	_, err = s.reconcileLocked(ctx, plan.ID)
 	return err
 }
 
 // Reconcile is the minute pass (ADR 0033 §4, §7): pause clocks, dormancy,
-// caught_up and complete, and the 90-day end, for every open plan. One
-// plan's failure is logged and never stops the others.
+// caught_up and complete, the 90-day end and hold pruning, for every open
+// plan. One plan's failure is logged and never stops the others.
 func (s *Service) Reconcile(ctx context.Context) error {
 	plans, err := s.db.OpenBingePlans(ctx)
 	if err != nil {
@@ -319,7 +393,10 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	}
 	var errs []error
 	for _, plan := range plans {
-		if _, err := s.reconcile(ctx, plan); err != nil {
+		unlock := s.lock(plan.ID)
+		_, err := s.reconcileLocked(ctx, plan.ID)
+		unlock()
+		if err != nil {
 			s.log.Warn("binge: reconcile failed", "plan", plan.ID, "err", err)
 			errs = append(errs, fmt.Errorf("plan %d: %w", plan.ID, err))
 		}
@@ -327,9 +404,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (s *Service) reconcileByID(ctx context.Context, id int64) (domain.BingePlan, error) {
+// reconcileLocked re-reads and recomputes one plan; the caller holds its
+// lock. A plan already over is returned as it is.
+func (s *Service) reconcileLocked(ctx context.Context, id int64) (domain.BingePlan, error) {
 	plan, err := s.db.GetBingePlan(ctx, id)
-	if err != nil {
+	if err != nil || !Open(plan.State) {
 		return plan, err
 	}
 	return s.reconcile(ctx, plan)
@@ -391,7 +470,9 @@ func policyOf(p domain.BingePlan) Policy {
 }
 
 // episodesOf converts a show's regular episodes. An episode aired when its
-// date is today or earlier, or when a file proves it.
+// date is today or earlier, or when a file proves it. Noted, not changed:
+// "today" is the UTC date, so a late-evening episode west of UTC counts as
+// aired a few hours before its local date.
 func episodesOf(item domain.MediaItem, now time.Time) []Episode {
 	today := now.UTC().Format(time.DateOnly)
 	var out []Episode
@@ -411,13 +492,14 @@ func episodesOf(item domain.MediaItem, now time.Time) []Episode {
 	return out
 }
 
-// reconcile recomputes one plan and stores what changed.
+// reconcile recomputes one plan and stores what changed. The caller holds
+// the plan's lock.
 func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.BingePlan, error) {
 	ev, err := s.evaluate(ctx, plan)
 	if err != nil {
 		return plan, err
 	}
-	if plan.State != StatePending && Open(plan.State) {
+	if plan.State != StatePending {
 		changed, err := s.advanceMembers(ctx, ev)
 		if err != nil {
 			return plan, err
@@ -427,6 +509,9 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 				return plan, err
 			}
 		}
+	}
+	if err := s.db.PruneBingeHolds(ctx, plan.ID, ev.in.Now.Add(-HoldFor)); err != nil {
+		return plan, err
 	}
 	active, paused := 0, 0
 	for _, m := range ev.members {
@@ -441,12 +526,12 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 		State: plan.State, Active: active, Paused: paused, Complete: ev.result.Complete,
 		CaughtUp: ev.result.CaughtUp, DormantSince: plan.DormantSince, Settled: s.offloadsSettled(ev), Now: ev.in.Now,
 	}.Advance()
-	if t.State == StateEnded && plan.State != StateEnded {
+	if t.State == StateEnded {
 		return s.end(ctx, plan, t.EndReason)
 	}
 	next := plan
 	next.State, next.DormantSince, next.DormantPrompt = t.State, t.DormantSince, t.Prompt
-	next.Waiting, next.WaitingFor = WaitingNone, ""
+	next.Waiting, next.WaitingFor = WaitingNone, nil
 	switch next.State {
 	case StatePending:
 		next.Waiting = WaitingApproval
@@ -456,8 +541,13 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 		})
 		s.admit(ctx, ev)
 	}
-	s.offload(ctx, ev)
-	if next == plan {
+	switch next.State {
+	case StateActive, StateCaughtUp, StateComplete:
+		// Never while pending or dormant: an empty member set must not read
+		// as "everyone has watched" (§5).
+		s.offload(ctx, ev)
+	}
+	if samePlan(next, plan) {
 		return plan, nil
 	}
 	if err := s.db.SaveBingePlan(ctx, next); err != nil {
@@ -466,10 +556,18 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 	return s.db.GetBingePlan(ctx, plan.ID)
 }
 
-// advanceMembers runs the pause rules (§4): a paused member who played the
-// show since being paused is active again; an active member's clock runs
-// while their next episode is ready, and they pause when it reaches the
-// plan's pause days without activity.
+func samePlan(a, b domain.BingePlan) bool {
+	if !slices.Equal(a.WaitingFor, b.WaitingFor) {
+		return false
+	}
+	a.WaitingFor, b.WaitingFor = nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
+// advanceMembers runs the pause rules (§4): a paused member with activity
+// newer than their last recorded activity is active again; an active
+// member's clock runs while their next episode is ready, and they pause
+// when it reaches the plan's pause days.
 func (s *Service) advanceMembers(ctx context.Context, ev evaluation) (bool, error) {
 	now := ev.in.Now
 	changed := false
@@ -479,22 +577,17 @@ func (s *Service) advanceMembers(ctx context.Context, ev evaluation) (bool, erro
 			continue
 		}
 		before := m
-		activity := pos.LastActivity
-		if m.LastActivity.After(activity) {
-			activity = m.LastActivity
-		}
 		switch MemberState(m.State) {
 		case MemberPaused:
-			if pos.LastActivity.After(m.PausedAt) {
-				resume(&m, pos.LastActivity)
+			if pos.LastActivity.After(m.LastActivity) {
+				activate(&m, pos.LastActivity)
 			}
 		case MemberActive:
-			c := Clock{Accumulated: m.ClockAccumulated, RunningSince: m.ClockRunningSince, LastActivity: m.LastActivity}
-			c = c.Advance(activity, ev.result.NeedsReady(m.UserID), now)
-			m.ClockAccumulated, m.ClockRunningSince, m.LastActivity = c.Accumulated, c.RunningSince, c.LastActivity
-			if c.Due(now, ev.plan.PauseDays) {
-				m.State, m.PausedAt = string(MemberPaused), now
-				m.ClockAccumulated, m.ClockRunningSince = c.Elapsed(now), time.Time{}
+			c := Clock{Accumulated: m.ClockAccumulated, Ticked: m.ClockTicked, LastActivity: m.LastActivity}
+			c = c.Advance(pos.LastActivity, ev.result.NeedsReady(m.UserID), now, s.clockStep)
+			m.ClockAccumulated, m.ClockTicked, m.LastActivity = c.Accumulated, c.Ticked, c.LastActivity
+			if c.Due(ev.plan.PauseDays) {
+				m.State, m.PausedAt, m.ClockTicked = string(MemberPaused), now, time.Time{}
 			}
 		}
 		if m == before {
@@ -509,10 +602,10 @@ func (s *Service) advanceMembers(ctx context.Context, ev evaluation) (bool, erro
 }
 
 // end ends a plan (§7). Grabs and offloads are phase 2b/2c's: onEnded is
-// where they stop.
+// where they stop. The caller holds the plan's lock.
 func (s *Service) end(ctx context.Context, plan domain.BingePlan, reason string) (domain.BingePlan, error) {
 	plan.State, plan.EndReason, plan.EndedAt = StateEnded, reason, s.now()
-	plan.Waiting, plan.WaitingFor, plan.DormantSince, plan.DormantPrompt = WaitingNone, "", time.Time{}, false
+	plan.Waiting, plan.WaitingFor, plan.DormantSince, plan.DormantPrompt = WaitingNone, nil, time.Time{}, false
 	if err := s.db.SaveBingePlan(ctx, plan); err != nil {
 		return plan, err
 	}
@@ -521,15 +614,36 @@ func (s *Service) end(ctx context.Context, plan domain.BingePlan, reason string)
 	return s.db.GetBingePlan(ctx, plan.ID)
 }
 
+// Snapshots reads the plan's binge_sync entries in the core's form, for
+// Plan.SnapshotAgrees (phase 2c's offload requires it).
+func (s *Service) Snapshots(ctx context.Context, planID int64) (map[string]Snapshot, error) {
+	entries, err := s.db.BingeSync(ctx, planID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]Snapshot, len(entries))
+	for _, e := range entries {
+		snap := Snapshot{ReceivedAt: e.ReceivedAt, Watched: map[Ep]bool{}}
+		for _, w := range e.Watched {
+			snap.Watched[Ep{Season: w[0], Episode: w[1]}] = true
+		}
+		out[e.UserID] = snap
+	}
+	return out, nil
+}
+
 // --- Acquisition and offload hooks. Phase 2a keeps the plan model, rules and
 // wire; nothing here admits or deletes anything yet. ---
 
 // admit is where phase 2b turns ev.result.Window into binge_targets, in
-// admission order, within the budget and the store's floor. STUB (2b).
+// admission order: ev.result.MustAdmit() even at the budget (never at the
+// store's floor), the rest within the budget. STUB (2b).
 func (s *Service) admit(context.Context, evaluation) {}
 
-// offload is where phase 2c offloads plan files behind the trail with
-// Plan.Keep, the snapshot agreement and StartOffload. STUB (2c).
+// offload is where phase 2c offloads plan files behind the trail: a file
+// this plan acquired, Plan.Keep(...).Offloadable, and
+// Plan.SnapshotAgrees(ep, Snapshots(...)), through StartOffload. Called
+// only for active, caught_up and complete plans. STUB (2c).
 func (s *Service) offload(context.Context, evaluation) {}
 
 // planUsage is the bytes of the plan's files on disk plus its grabs in

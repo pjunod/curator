@@ -894,8 +894,9 @@ as *asked*, and learns the result through `binge_status`.
 - **`unwatched`** is sent on mark-unwatched. Curator stops counting that
   user's watch of the episode.
 - **`skipped`** is sent when a member chooses *Skip this episode*. The episode
-  stops waiting for them at once. Without it, it stops waiting 7 days after
-  their next watch past it.
+  stops waiting for them at once. Without it, an episode behind their most
+  recent watch stops waiting 7 days after that watch; their next episode and
+  everything after it never stop waiting by time.
 - **`watched`** gains `source`: `playback` or `mark`. A mark-watched waits
   1 hour before it can cause an offload, so a mistaken *mark season watched*
   can be undone. A playback watch has no wait.
@@ -905,7 +906,8 @@ as *asked*, and learns the result through `binge_status`.
   - `holder_ref` is an HMAC, under a key only cinema holds, of the plan id and
     the user. It is stable per person and plan, and names no one.
   - Curator holds the episode while any `holder_ref` on it is unfinished and
-    has progressed in the last 21 days.
+    has progressed in the last 21 days. A delivery older than the last one
+    applied for that hold (by `at`) never changes `finished`.
 
 **Which events cinema sends:**
 
@@ -962,8 +964,10 @@ as *asked*, and learns the result through `binge_status`.
 - Each member entry carries that user's `seq` for the show when the
   snapshot was built. Curator ignores an entry older than the last `seq` it
   applied, so a snapshot built before an `unwatched` cannot undo it.
-- Curator offloads an episode only when a snapshot under 1 hour old and its
-  applied event state both say every required member watched it.
+- Curator offloads an episode only when, for every required member, their
+  own snapshot entry was received under 1 hour ago, and it and the applied
+  event state both say they watched it. Entries for people who are not
+  current members are not kept.
 
 #### `binge_status`, a read
 
@@ -1010,7 +1014,8 @@ plan for that show:
   - `floor`
   - `approval`
   - `pack_over_budget`
-  - `group`, with `waiting_for` naming the member furthest behind
+  - `group`, with `waiting_for` naming the members the episode after the
+    trail still waits for
 - **Bytes are never included.**
 - **`members` and `waiting_for`** are included only when the asker is a
   member, the requester or a cinema admin (`"admin": true` on the read).
@@ -1020,7 +1025,8 @@ plan for that show:
 
 - Without a plan, it answers `{"matched": true, "state": "none", "defaults":
   {"lookahead":3,"keep_after":1,"pause_days":21}}` for the start dialog.
-- Without `tmdb`, it answers `{"plans": [...], "plan_shows": [...]}`:
+- Without `tmdb`, it answers `{"matched": true, "state": "ok", "plans": [...],
+  "plan_shows": [...]}`:
   - `plans` holds the asker's open plans in the short form (no `episodes`).
   - `plan_shows` holds the ids of every open plan's show. Cinema needs them
     to apply the consent rule and to know when to send `holder`.

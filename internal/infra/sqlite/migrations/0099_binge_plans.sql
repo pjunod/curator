@@ -21,7 +21,8 @@ CREATE TABLE binge_plans (
         ('pending_approval','active','caught_up','dormant','complete','ended','declined')),
     -- '' | space | floor | approval | pack_over_budget | group
     waiting               TEXT    NOT NULL DEFAULT '',
-    -- the member furthest behind (user_id) when waiting = group
+    -- when waiting = group: the members (user_ids, comma-separated) the
+    -- episode after the trail still waits for
     waiting_for           TEXT    NOT NULL DEFAULT '',
     -- The Cinema connection the plan belongs to (§1): issuer and the
     -- connection generation at creation. Events from another issuer are 403.
@@ -46,8 +47,8 @@ CREATE TABLE binge_plans (
     dormant_since         INTEGER NOT NULL DEFAULT 0,
     -- set after 30 days dormant: the owner is asked whether to end it
     dormant_prompt        INTEGER NOT NULL DEFAULT 0 CHECK (dormant_prompt IN (0,1)),
-    -- the last binge_sync received (§10's freshness rule reads it)
-    synced_at             INTEGER NOT NULL DEFAULT 0,
+    -- approval added the show to the library (it was not there before)
+    added_show            INTEGER NOT NULL DEFAULT 0 CHECK (added_show IN (0,1)),
     ended_at              INTEGER NOT NULL DEFAULT 0,
     -- owner | requester | admin | no_members | dormant | complete
     end_reason            TEXT    NOT NULL DEFAULT '',
@@ -65,7 +66,9 @@ CREATE UNIQUE INDEX binge_plans_open_tmdb ON binge_plans (tmdb_id)
 -- `pending` is a join awaiting the owner; `declined` is a join the owner
 -- refused. The pause clock (§4) runs only while an episode the member needs
 -- is ready: clock_ms is what has accumulated since their last activity, and
--- clock_since is when the current running stretch began (0 = stopped).
+-- clock_ticked_at is when the running clock last counted (0 = stopped). A
+-- tick counts at most a couple of reconcile intervals, so Curator's own
+-- downtime never counts toward a pause.
 CREATE TABLE binge_members (
     id               INTEGER PRIMARY KEY,
     plan_id          INTEGER NOT NULL REFERENCES binge_plans(id) ON DELETE CASCADE,
@@ -75,12 +78,12 @@ CREATE TABLE binge_members (
     from_season      INTEGER NOT NULL DEFAULT 1 CHECK (from_season >= 1),
     from_episode     INTEGER NOT NULL DEFAULT 1 CHECK (from_episode >= 1),
     state            TEXT    NOT NULL CHECK (state IN ('pending','active','paused','left','declined')),
-    -- requester | invitation | approved
-    joined_by        TEXT    NOT NULL CHECK (joined_by IN ('requester','invitation','approved')),
+    -- requester | invitation | approved (by the owner) | request (a pending join)
+    joined_by        TEXT    NOT NULL CHECK (joined_by IN ('requester','invitation','approved','request')),
     invitation       TEXT    NOT NULL DEFAULT '',
     last_activity_at INTEGER NOT NULL DEFAULT 0,
     clock_ms         INTEGER NOT NULL DEFAULT 0,
-    clock_since      INTEGER NOT NULL DEFAULT 0,
+    clock_ticked_at  INTEGER NOT NULL DEFAULT 0,
     joined_at        INTEGER NOT NULL,
     paused_at        INTEGER NOT NULL DEFAULT 0,
     left_at          INTEGER NOT NULL DEFAULT 0,
@@ -103,7 +106,8 @@ CREATE TABLE binge_holds (
     PRIMARY KEY (plan_id, holder_ref, season, episode)
 ) STRICT;
 
--- The latest binge_sync entry per member (§10). An entry whose seq is older
+-- The latest binge_sync entry per current member (§10); offloads read each
+-- required member's received_at for freshness. An entry whose seq is older
 -- than the last event applied for that person and show is ignored, so a
 -- snapshot built before an `unwatched` cannot undo it. Episode lists are
 -- JSON arrays of [season, episode].

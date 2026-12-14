@@ -4465,6 +4465,33 @@ paths:
         and the default budget estimate.
       responses:
         "200": { description: The plans. }
+    post:
+      operationId: createBingePlan
+      summary: Start a plan in Curator, approved by that act (owner, ADR 0033 §11)
+      description: >
+        Members are Cinema people Curator has seen in identified watch events
+        (GET /binge/people); the first is the requester. The show is added to
+        the library, unmonitored, when Curator does not have it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BingePlanStart' }
+      responses:
+        "200": { description: The approved plan. }
+        "400": { description: No members, an unknown person, or an invalid policy value. }
+        "409": { description: The show already has an open plan. }
+        "503": { description: The show could not be added to the library. }
+  /binge/people:
+    get:
+      operationId: listBingePeople
+      summary: Cinema people seen in identified watch events (owner)
+      description: >
+        Who an owner-started plan can name: (user id, current name, last
+        seen) from the connected Cinema's identified watches. Empty without a
+        Cinema connection.
+      responses:
+        "200": { description: The people. }
   /binge/plans/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
@@ -7640,6 +7667,26 @@ components:
           format: int64
           minimum: 0
           description: 0 or absent takes the estimate (budgetEstimate on the plan).
+        pauseDays: { type: integer, minimum: 7, maximum: 90 }
+
+    BingePlanStart:
+      type: object
+      required: [tmdbId, members]
+      properties:
+        tmdbId: { type: integer, format: int64, minimum: 1 }
+        members:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [userId]
+            properties:
+              userId: { type: string }
+              name: { type: string }
+              from: { $ref: '#/components/schemas/BingeEpisodeRef' }
+        rootFolderId: { type: integer, format: int64, minimum: 0 }
+        profileId: { type: integer, format: int64, minimum: 0 }
+        budgetBytes: { type: integer, format: int64, minimum: 0 }
         pauseDays: { type: integer, minimum: 7, maximum: 90 }
 
     BingePlanDecline:

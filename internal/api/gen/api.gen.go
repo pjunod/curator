@@ -2787,6 +2787,20 @@ type BingePlanDecline struct {
 	Reason string `json:"reason"`
 }
 
+// BingePlanStart defines model for BingePlanStart.
+type BingePlanStart struct {
+	BudgetBytes *int64 `json:"budgetBytes,omitempty"`
+	Members     []struct {
+		From   *BingeEpisodeRef `json:"from,omitempty"`
+		Name   *string          `json:"name,omitempty"`
+		UserId string           `json:"userId"`
+	} `json:"members"`
+	PauseDays    *int   `json:"pauseDays,omitempty"`
+	ProfileId    *int64 `json:"profileId,omitempty"`
+	RootFolderId *int64 `json:"rootFolderId,omitempty"`
+	TmdbId       int64  `json:"tmdbId"`
+}
+
 // BingePlanUpdate defines model for BingePlanUpdate.
 type BingePlanUpdate struct {
 	BudgetBytes *int64 `json:"budgetBytes,omitempty"`
@@ -6527,6 +6541,9 @@ type LoginJSONRequestBody LoginJSONBody
 // CreateAccountSessionJSONRequestBody defines body for CreateAccountSession for application/json ContentType.
 type CreateAccountSessionJSONRequestBody CreateAccountSessionJSONBody
 
+// CreateBingePlanJSONRequestBody defines body for CreateBingePlan for application/json ContentType.
+type CreateBingePlanJSONRequestBody = BingePlanStart
+
 // UpdateBingePlanJSONRequestBody defines body for UpdateBingePlan for application/json ContentType.
 type UpdateBingePlanJSONRequestBody = BingePlanUpdate
 
@@ -6841,9 +6858,15 @@ type ServerInterface interface {
 	// CreateAccountSession Sign in locally and issue a separately revocable native device token
 	// (POST /auth/sessions)
 	CreateAccountSession(w http.ResponseWriter, r *http.Request)
+	// ListBingePeople Cinema people seen in identified watch events (owner)
+	// (GET /binge/people)
+	ListBingePeople(w http.ResponseWriter, r *http.Request)
 	// ListBingePlans Every binge plan, open ones first (owner)
 	// (GET /binge/plans)
 	ListBingePlans(w http.ResponseWriter, r *http.Request)
+	// CreateBingePlan Start a plan in Curator, approved by that act (owner, ADR 0033 §11)
+	// (POST /binge/plans)
+	CreateBingePlan(w http.ResponseWriter, r *http.Request)
 	// GetBingePlan One binge plan (owner)
 	// (GET /binge/plans/{id})
 	GetBingePlan(w http.ResponseWriter, r *http.Request, id int64)
@@ -8000,11 +8023,39 @@ func (siw *ServerInterfaceWrapper) CreateAccountSession(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// ListBingePeople operation middleware
+func (siw *ServerInterfaceWrapper) ListBingePeople(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBingePeople(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListBingePlans operation middleware
 func (siw *ServerInterfaceWrapper) ListBingePlans(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListBingePlans(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) CreateBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBingePlan(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13623,6 +13674,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/notifiers/{id}/deliveries/retry", wrapper.RetryFailedDeliveries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/notifiers/{id}/deliveries/{deliveryId}/retry", wrapper.RetryDelivery)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans", wrapper.ListBingePlans)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans", wrapper.CreateBingePlan)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/people", wrapper.ListBingePeople)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans/{id}", wrapper.GetBingePlan)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/binge/plans/{id}", wrapper.UpdateBingePlan)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/approve", wrapper.ApproveBingePlan)

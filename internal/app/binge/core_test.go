@@ -107,7 +107,7 @@ func TestLeadTrailAndWindow(t *testing.T) {
 		lead, trail  Ep
 		window       []Ep
 		caughtUp     bool
-		behind       string
+		behind       []string
 		spread       int
 		positionless []string
 	}{
@@ -116,7 +116,7 @@ func TestLeadTrailAndWindow(t *testing.T) {
 			eps:     eps,
 			members: []Member{member("a", nil)},
 			lead:    ep(1, 1), trail: Ep{},
-			window: []Ep{ep(1, 1), ep(1, 2), ep(1, 3)}, behind: "a",
+			window: []Ep{ep(1, 1), ep(1, 2), ep(1, 3)}, behind: []string{"a"},
 		},
 		{
 			name:    "the trail is the slowest member's run, the lead the fastest",
@@ -125,7 +125,16 @@ func TestLeadTrailAndWindow(t *testing.T) {
 			lead:    ep(1, 8), trail: ep(1, 2),
 			// each next (lead first), the rest of the lead's, the rest of b's
 			window: []Ep{ep(1, 8), ep(1, 3), ep(1, 9), ep(1, 10), ep(1, 4), ep(1, 5)},
-			behind: "b", spread: 5,
+			behind: []string{"b"}, spread: 5,
+		},
+		{
+			name: "after the lead, the member furthest behind is admitted first",
+			eps:  eps,
+			members: []Member{member("a", watched(day, through(1, 7)...)), member("c", watched(day, through(1, 4)...)),
+				member("b", watched(day, through(1, 2)...))},
+			lead: ep(1, 8), trail: ep(1, 2),
+			window: []Ep{ep(1, 8), ep(1, 3), ep(1, 5), ep(1, 9), ep(1, 10), ep(1, 4), ep(1, 6), ep(1, 7)},
+			behind: []string{"b"}, spread: 5,
 		},
 		{
 			name:    "overlapping windows are not admitted twice",
@@ -133,42 +142,42 @@ func TestLeadTrailAndWindow(t *testing.T) {
 			members: []Member{member("a", watched(day, through(1, 3)...)), member("b", watched(day, through(1, 1)...))},
 			lead:    ep(1, 4), trail: ep(1, 1),
 			window: []Ep{ep(1, 4), ep(1, 2), ep(1, 5), ep(1, 6), ep(1, 3)},
-			behind: "b", spread: 2,
+			behind: []string{"b"}, spread: 2,
 		},
 		{
 			name:    "a skipped episode holds the trail until skip_days pass",
 			eps:     eps,
 			members: []Member{member("a", skipWait)},
 			lead:    ep(1, 6), trail: ep(1, 2),
-			window: []Ep{ep(1, 6), ep(1, 7), ep(1, 8)}, behind: "a", spread: 3,
+			window: []Ep{ep(1, 6), ep(1, 7), ep(1, 8)}, behind: []string{"a"}, spread: 3,
 		},
 		{
 			name:    "after skip_days the skipped episode stops waiting",
 			eps:     eps,
 			members: []Member{member("a", skipPast)},
 			lead:    ep(1, 6), trail: ep(1, 5),
-			window: []Ep{ep(1, 6), ep(1, 7), ep(1, 8)}, behind: "a",
+			window: []Ep{ep(1, 6), ep(1, 7), ep(1, 8)}, behind: []string{"a"},
 		},
 		{
 			name:    "an explicit skipped stops waiting at once",
 			eps:     eps,
 			members: []Member{member("a", skipExplicit)},
 			lead:    ep(1, 6), trail: ep(1, 5),
-			window: []Ep{ep(1, 6), ep(1, 7), ep(1, 8)}, behind: "a",
+			window: []Ep{ep(1, 6), ep(1, 7), ep(1, 8)}, behind: []string{"a"},
 		},
 		{
 			name:    "a paused member holds neither trail nor window",
 			eps:     eps,
 			members: []Member{member("a", watched(day, through(1, 5)...)), paused},
 			lead:    ep(1, 6), trail: ep(1, 5),
-			window: []Ep{ep(1, 6), ep(1, 7), ep(1, 8)}, behind: "a",
+			window: []Ep{ep(1, 6), ep(1, 7), ep(1, 8)}, behind: []string{"a"},
 		},
 		{
 			name:    "a member who left shrinks the window to who remains",
 			eps:     eps,
 			members: []Member{left, member("b", watched(day, through(1, 2)...))},
 			lead:    ep(1, 3), trail: ep(1, 2),
-			window: []Ep{ep(1, 3), ep(1, 4), ep(1, 5)}, behind: "b", positionless: []string{"a"},
+			window: []Ep{ep(1, 3), ep(1, 4), ep(1, 5)}, behind: []string{"b"}, positionless: []string{"a"},
 		},
 		{
 			name: "rejoining from a pause brings backfill into the window",
@@ -177,14 +186,14 @@ func TestLeadTrailAndWindow(t *testing.T) {
 				member("b", watched(30*day, through(1, 2)...))},
 			lead: ep(1, 8), trail: ep(1, 2),
 			window: []Ep{ep(1, 8), ep(1, 3), ep(1, 9), ep(1, 10), ep(1, 4), ep(1, 5)},
-			behind: "b", spread: 5,
+			behind: []string{"b"}, spread: 5,
 		},
 		{
 			name:    "a member starting in season 2 never holds season 1",
 			eps:     append(season(1, 3), season(2, 4)...),
 			members: []Member{member("a", watched(day, through(1, 3)...)), from2},
 			lead:    ep(2, 1), trail: ep(1, 3),
-			window: []Ep{ep(2, 1), ep(2, 2), ep(2, 3)}, behind: "b",
+			window: []Ep{ep(2, 1), ep(2, 2), ep(2, 3)}, behind: []string{"a", "b"},
 		},
 		{
 			name: "specials are ignored",
@@ -192,28 +201,28 @@ func TestLeadTrailAndWindow(t *testing.T) {
 				season(1, 5)...),
 			members: []Member{member("a", map[Ep]Watch{ep(0, 1): {Watched: ago(time.Hour)}, ep(1, 1): {Watched: ago(2 * time.Hour)}})},
 			lead:    ep(1, 2), trail: ep(1, 1),
-			window: []Ep{ep(1, 2), ep(1, 3), ep(1, 4)}, behind: "a",
+			window: []Ep{ep(1, 2), ep(1, 3), ep(1, 4)}, behind: []string{"a"},
 		},
 		{
 			name:    "the window is cut at the last aired episode: caught up",
 			eps:     append(season(1, 5), Episode{Ep: ep(1, 6), AirDate: "2027-01-08"}),
 			members: []Member{member("a", watched(day, through(1, 3)...))},
 			lead:    ep(1, 4), trail: ep(1, 3),
-			window: []Ep{ep(1, 4), ep(1, 5)}, caughtUp: true, behind: "a",
+			window: []Ep{ep(1, 4), ep(1, 5)}, caughtUp: true, behind: []string{"a"},
 		},
 		{
 			name:    "a show that has not aired yet admits nothing and is caught up",
 			eps:     []Episode{{Ep: ep(1, 1), AirDate: "2027-02-01"}, {Ep: ep(1, 2), AirDate: "2027-02-08"}},
 			members: []Member{member("a", nil)},
 			lead:    ep(1, 1), trail: Ep{},
-			window: nil, caughtUp: true, behind: "a",
+			window: nil, caughtUp: true, behind: []string{"a"},
 		},
 		{
 			name:    "a member who watched everything known is caught up",
 			eps:     season(1, 3),
 			members: []Member{member("a", watched(day, through(1, 3)...))},
 			lead:    Ep{}, trail: ep(1, 3),
-			window: nil, caughtUp: true, behind: "a",
+			window: nil, caughtUp: true,
 		},
 	}
 	for _, tc := range tests {
@@ -225,8 +234,8 @@ func TestLeadTrailAndWindow(t *testing.T) {
 			if !slices.Equal(p.Window, tc.window) {
 				t.Fatalf("window = %v, want %v", p.Window, tc.window)
 			}
-			if p.CaughtUp != tc.caughtUp || p.Behind != tc.behind || p.Spread != tc.spread {
-				t.Fatalf("caughtUp %v behind %q spread %d, want %v %q %d", p.CaughtUp, p.Behind, p.Spread, tc.caughtUp, tc.behind, tc.spread)
+			if p.CaughtUp != tc.caughtUp || !slices.Equal(p.Behind, tc.behind) || p.Spread != tc.spread {
+				t.Fatalf("caughtUp %v behind %v spread %d, want %v %v %d", p.CaughtUp, p.Behind, p.Spread, tc.caughtUp, tc.behind, tc.spread)
 			}
 			for _, id := range tc.positionless {
 				if _, ok := p.Positions[id]; ok {
@@ -267,23 +276,74 @@ func TestWaiting(t *testing.T) {
 	eps := season(1, 20)
 	spread := []Member{member("a", watched(day, through(1, 10)...)), member("b", watched(day, through(1, 1)...))}
 	close := []Member{member("a", watched(day, through(1, 3)...)), member("b", watched(day, through(1, 2)...))}
+	// c is far ahead but b and d both still owe the episode after the trail.
+	twoBehind := []Member{member("c", watched(day, through(1, 12)...)), member("b", watched(day, through(1, 1)...)),
+		member("d", watched(day, ep(1, 1), ep(1, 3), ep(1, 4), ep(1, 5)))}
 	for _, tc := range []struct {
 		name   string
 		ms     []Member
 		u      Usage
 		reason string
-		who    string
+		who    []string
 	}{
-		{"under budget", spread, Usage{Budget: 10, Used: 5, Next: 2}, WaitingNone, ""},
-		{"no budget set", spread, Usage{Used: 50, Next: 2}, WaitingNone, ""},
-		{"spread apart at the budget waits for the member behind", spread, Usage{Budget: 10, Used: 9, Next: 2}, WaitingGroup, "b"},
-		{"close together at the budget waits for space", close, Usage{Budget: 10, Used: 9, Next: 2}, WaitingSpace, ""},
-		{"one member at the budget waits for space", spread[:1], Usage{Budget: 10, Used: 10, Next: 1}, WaitingSpace, ""},
+		{"under budget", spread, Usage{Budget: 10, Used: 5, Next: 2}, WaitingNone, nil},
+		{"no budget set", spread, Usage{Used: 50, Next: 2}, WaitingNone, nil},
+		{"spread apart at the budget waits for the member behind", spread, Usage{Budget: 10, Used: 9, Next: 2}, WaitingGroup, []string{"b"}},
+		{"it names everyone the episode after the trail waits for", twoBehind, Usage{Budget: 10, Used: 9, Next: 2}, WaitingGroup, []string{"b", "d"}},
+		{"close together at the budget waits for space", close, Usage{Budget: 10, Used: 9, Next: 2}, WaitingSpace, nil},
+		{"one member at the budget waits for space", spread[:1], Usage{Budget: 10, Used: 10, Next: 1}, WaitingSpace, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reason, who := Compute(input(eps, tc.ms...)).Waiting(tc.u)
-			if reason != tc.reason || who != tc.who {
-				t.Fatalf("waiting = %q %q, want %q %q", reason, who, tc.reason, tc.who)
+			if reason != tc.reason || !slices.Equal(who, tc.who) {
+				t.Fatalf("waiting = %q %v, want %q %v", reason, who, tc.reason, tc.who)
+			}
+		})
+	}
+}
+
+// Review finding: skip_days applies only behind the member's most recent
+// watch and counts from it, never to their next episode or later.
+func TestSkipRule(t *testing.T) {
+	d0 := now.Add(-21*day - time.Hour)
+	on := func(n int) Watch { return Watch{Watched: d0.Add(time.Duration(n) * day), Source: "playback"} }
+	eps := season(1, 8)
+	for i := range eps {
+		eps[i].Ready = true
+	}
+	a := member("a", map[Ep]Watch{})
+	for i := 1; i <= 7; i++ {
+		a.Watches[ep(1, i)] = on(i)
+	}
+	// b sampled E6 on day 1, then went back: E1 day 0, E2 day 20, E3 day 21.
+	sampler := member("b", map[Ep]Watch{ep(1, 1): on(0), ep(1, 6): on(1), ep(1, 2): on(20), ep(1, 3): on(21)})
+	// c missed E3: E1, E2 then E4 (latest), 8 days ago in total.
+	missed := member("c", map[Ep]Watch{ep(1, 1): {Watched: now.Add(-10 * day)}, ep(1, 2): {Watched: now.Add(-9 * day)},
+		ep(1, 4): {Watched: now.Add(-8 * day), Source: "playback"}})
+	// d missed E3 too, but E4 was 2 days ago, and E5 (after it) long ago.
+	recent := member("d", map[Ep]Watch{ep(1, 1): {Watched: now.Add(-30 * day)}, ep(1, 2): {Watched: now.Add(-29 * day)},
+		ep(1, 5): {Watched: now.Add(-28 * day)}, ep(1, 4): {Watched: now.Add(-2 * day), Source: "playback"}})
+	for _, tc := range []struct {
+		name    string
+		m       Member
+		e       Ep
+		next    Ep
+		reason  string
+		waiting []string
+	}{
+		{"the episode after an early sample still waits", sampler, ep(1, 4), ep(1, 4), KeepWaitingFor, []string{"b"}},
+		{"and so does the one after it", sampler, ep(1, 5), ep(1, 4), KeepWaitingFor, []string{"b"}},
+		{"behind the latest watch, skip_days past: no longer waits", missed, ep(1, 3), ep(1, 5), "", nil},
+		{"counted from the latest watch, not an older one past it", recent, ep(1, 3), ep(1, 6), KeepSkipWait, []string{"d"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Compute(input(eps, a, tc.m))
+			if got := p.Positions[tc.m.UserID].Next; got != tc.next {
+				t.Fatalf("next = %v, want %v", got, tc.next)
+			}
+			v := p.Keep(tc.e, nil)
+			if v.Reason != tc.reason || !slices.Equal(v.WaitingFor, tc.waiting) || v.Offloadable != (tc.reason == "") {
+				t.Fatalf("keep = %+v, want %q %v", v, tc.reason, tc.waiting)
 			}
 		})
 	}
@@ -303,6 +363,13 @@ func TestKeep(t *testing.T) {
 	rewatch[ep(1, 2)] = Watch{Watched: ago(2 * day), Started: ago(time.Hour)}
 	skip := watched(2*day, ep(1, 1), ep(1, 3), ep(1, 4), ep(1, 5), ep(1, 6))
 	other := watched(2*day, through(1, 6)...)
+	// Review finding: one member's mark 10 minutes ago, another's playback a
+	// minute ago. The newest watch is a playback, but the mark still waits.
+	markEarlier, playbackLater := map[Ep]Watch{}, map[Ep]Watch{}
+	for i := 1; i <= 4; i++ {
+		markEarlier[ep(1, i)] = Watch{Watched: ago(10 * time.Minute), Source: "mark"}
+		playbackLater[ep(1, i)] = Watch{Watched: ago(time.Minute), Source: "playback"}
+	}
 	for _, tc := range []struct {
 		name    string
 		ms      []Member
@@ -319,6 +386,7 @@ func TestKeep(t *testing.T) {
 		{"a mark-watched waits an hour", []Member{member("a", markRecent)}, ep(1, 2), nil, KeepWait, nil, true},
 		{"an unknown source waits like a mark", []Member{member("a", unknownRecent)}, ep(1, 2), nil, KeepWait, nil, true},
 		{"a playback watch has no wait", []Member{member("a", playbackRecent)}, ep(1, 2), nil, "", nil, true},
+		{"any required watcher's wait holds it, not only the newest's", []Member{member("a", markEarlier), member("b", playbackLater)}, ep(1, 2), nil, KeepWait, nil, true},
 		{"a member's rewatch holds it", []Member{member("a", rewatch)}, ep(1, 2), nil, KeepInProgress, nil, true},
 		{"a non-member's unfinished hold holds it", []Member{member("a", other)}, ep(1, 2),
 			[]Hold{{Ref: "h1", Ep: ep(1, 2), LastAt: ago(20 * day)}}, KeepHeld, nil, true},
@@ -329,11 +397,55 @@ func TestKeep(t *testing.T) {
 		{"a skipped episode waits skip_days", []Member{member("a", other), member("b", skip)}, ep(1, 2), nil, KeepSkipWait, []string{"b"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reason, waiting, started := Compute(input(eps, tc.ms...)).Keep(tc.e, tc.holds)
-			if reason != tc.reason || !slices.Equal(waiting, tc.waiting) || started != tc.started {
-				t.Fatalf("keep = %q %v %v, want %q %v %v", reason, waiting, started, tc.reason, tc.waiting, tc.started)
+			v := Compute(input(eps, tc.ms...)).Keep(tc.e, tc.holds)
+			if v.Reason != tc.reason || !slices.Equal(v.WaitingFor, tc.waiting) || v.Started != tc.started ||
+				v.Offloadable != (tc.started && tc.reason == "") {
+				t.Fatalf("keep = %+v, want %q %v started %v", v, tc.reason, tc.waiting, tc.started)
 			}
 		})
+	}
+}
+
+func TestSnapshotAgrees(t *testing.T) {
+	eps := season(1, 6)
+	ms := []Member{member("a", watched(2*day, through(1, 4)...)), member("b", watched(2*day, through(1, 3)...))}
+	p := Compute(input(eps, ms...))
+	fresh := func(eps ...Ep) Snapshot {
+		s := Snapshot{ReceivedAt: ago(10 * time.Minute), Watched: map[Ep]bool{}}
+		for _, e := range eps {
+			s.Watched[e] = true
+		}
+		return s
+	}
+	stale := fresh(through(1, 4)...)
+	stale.ReceivedAt = ago(2 * time.Hour)
+	for _, tc := range []struct {
+		name  string
+		e     Ep
+		snaps map[string]Snapshot
+		want  bool
+	}{
+		{"both say every required member watched", ep(1, 2), map[string]Snapshot{"a": fresh(through(1, 4)...), "b": fresh(through(1, 3)...)}, true},
+		{"one member's entry is missing", ep(1, 2), map[string]Snapshot{"a": fresh(through(1, 4)...)}, false},
+		{"one member's entry is stale", ep(1, 2), map[string]Snapshot{"a": stale, "b": fresh(through(1, 3)...)}, false},
+		{"the snapshot disagrees", ep(1, 2), map[string]Snapshot{"a": fresh(through(1, 4)...), "b": fresh(ep(1, 1))}, false},
+		{"the events disagree", ep(1, 4), map[string]Snapshot{"a": fresh(through(1, 4)...), "b": fresh(through(1, 4)...)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.SnapshotAgrees(tc.e, tc.snaps); got != tc.want {
+				t.Fatalf("agrees = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Decided during build: each active member's next episode is admissible
+// even at the budget, so a full span can never deadlock.
+func TestMustAdmit(t *testing.T) {
+	eps := season(1, 12)
+	p := Compute(input(eps, member("a", watched(day, through(1, 7)...)), member("b", watched(day, through(1, 2)...))))
+	if got := p.MustAdmit(); !slices.Equal(got, []Ep{ep(1, 8), ep(1, 3)}) {
+		t.Fatalf("must admit = %v", got)
 	}
 }
 
@@ -341,7 +453,7 @@ func TestDormantPlanKeepsEverythingAndOffloadsNothing(t *testing.T) {
 	m := member("a", watched(2*day, through(1, 6)...))
 	m.State = MemberPaused
 	p := Compute(input(season(1, 10), m))
-	if _, _, started := p.Keep(ep(1, 1), nil); started || p.Active != 0 || len(p.Window) != 0 {
+	if v := p.Keep(ep(1, 1), nil); v.Started || v.Offloadable || p.Active != 0 || len(p.Window) != 0 {
 		t.Fatalf("a dormant plan must not read as everyone has watched: %+v", p)
 	}
 }
@@ -350,34 +462,56 @@ func TestPauseClock(t *testing.T) {
 	const pause = 21
 	t0 := now.Add(-60 * day)
 	activity := t0
+	tick := func(c Clock, running bool, from time.Time, d time.Duration, step time.Duration) (Clock, time.Time) {
+		at := from
+		for end := from.Add(d); at.Before(end); {
+			at = at.Add(step)
+			c = c.Advance(activity, running, at, 0)
+		}
+		return c, at
+	}
 	var c Clock
-	c = c.Advance(activity, false, t0)
-	if !c.RunningSince.IsZero() || c.Elapsed(t0) != 0 {
+	c = c.Advance(activity, false, t0, 0)
+	if !c.Ticked.IsZero() || c.Accumulated != 0 {
 		t.Fatalf("nothing ready: the clock must not run: %+v", c)
 	}
 	// Ready for 10 days, then a slow download for 30 days: only 10 count.
-	c = c.Advance(activity, true, t0.Add(time.Hour))
-	c = c.Advance(activity, false, t0.Add(time.Hour+10*day))
-	c = c.Advance(activity, false, t0.Add(time.Hour+40*day))
-	if got := c.Elapsed(t0.Add(time.Hour + 40*day)); got != 10*day {
-		t.Fatalf("elapsed = %v, want 10 days", got)
+	c = c.Advance(activity, true, t0, 0)
+	c, at := tick(c, true, t0, 10*day, time.Hour)
+	c = c.Advance(activity, false, at, 0)
+	c, at = tick(c, false, at, 30*day, time.Hour)
+	if c.Accumulated != 10*day {
+		t.Fatalf("accumulated = %v, want 10 days", c.Accumulated)
 	}
-	if _, ok := c.PausesAt(t0, pause); ok {
+	if _, ok := c.PausesAt(pause); ok {
 		t.Fatal("a stopped clock has no pause date")
 	}
-	// Ready again: 11 more days reaches 21.
-	at := t0.Add(time.Hour + 40*day)
-	c = c.Advance(activity, true, at)
-	if when, ok := c.PausesAt(at, pause); !ok || !when.Equal(at.Add(11*day)) {
+	c = c.Advance(activity, true, at, 0)
+	if when, ok := c.PausesAt(pause); !ok || !when.Equal(at.Add(11*day)) {
 		t.Fatalf("pauses at %v %v, want %v", when, ok, at.Add(11*day))
 	}
-	if c.Due(at.Add(11*day-time.Minute), pause) || !c.Due(at.Add(11*day), pause) {
-		t.Fatal("due exactly at 21 days on the clock")
+	c, at = tick(c, true, at, 11*day-time.Hour, time.Hour)
+	if c.Due(pause) {
+		t.Fatal("not due an hour early")
+	}
+	c, at = tick(c, true, at, time.Hour, time.Hour)
+	if !c.Due(pause) {
+		t.Fatal("due at 21 days on the clock")
 	}
 	// Activity resets it.
-	c = c.Advance(at.Add(5*day), true, at.Add(5*day))
-	if c.Elapsed(at.Add(5*day)) != 0 || c.Due(at.Add(20*day), pause) {
+	c = c.Advance(at, true, at, 0)
+	if c.Accumulated != 0 || c.Due(pause) {
 		t.Fatalf("activity must reset the clock: %+v", c)
+	}
+}
+
+// Review finding: time Curator was down does not count toward a pause.
+func TestPauseClockIgnoresDowntime(t *testing.T) {
+	var c Clock
+	c = c.Advance(time.Time{}, true, now, 2*time.Minute)
+	c = c.Advance(time.Time{}, true, now.Add(30*day), 2*time.Minute)
+	if c.Accumulated != 2*time.Minute || c.Due(21) {
+		t.Fatalf("a 30-day gap counted %v", c.Accumulated)
 	}
 }
 

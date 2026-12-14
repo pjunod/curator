@@ -105,6 +105,8 @@ type Server struct {
 	loginFailures householdLoginFailures
 	cinemaStarts  householdLoginFailures
 	deps          Deps
+	bingeOnce     sync.Once
+	binge         *binge.Service
 
 	streamsCtx         context.Context
 	cancelStreams      context.CancelFunc

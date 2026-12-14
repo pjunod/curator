@@ -1,6 +1,7 @@
 package binge
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -31,6 +32,9 @@ func newService(t *testing.T) (*clockSvc, *sqlite.DB) {
 	}
 	c := &clockSvc{Service: New(db, nil, nil), at: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
 	c.now = func() time.Time { return c.at }
+	// The tests jump days between passes; the downtime cap is tested in
+	// the core.
+	c.clockStep = 0
 	return c, db
 }
 
@@ -179,5 +183,220 @@ func TestEstimateFallsBackToTheProfile(t *testing.T) {
 	got := c.Estimate(t.Context(), plan)
 	if got <= 0 || got%gib != 0 {
 		t.Fatalf("estimate = %d, want whole GiB", got)
+	}
+}
+
+func member0(t *testing.T, db *sqlite.DB, planID int64, user string) domain.BingeMember {
+	t.Helper()
+	members, err := db.BingeMembers(t.Context(), planID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members {
+		if m.UserID == user {
+			return m
+		}
+	}
+	t.Fatalf("no member %s", user)
+	return domain.BingeMember{}
+}
+
+// Review finding: every way back to active starts a fresh clock, so
+// leaving with 20 days on the clock and rejoining never re-pauses at once.
+func TestRejoiningStartsAFreshClock(t *testing.T) {
+	c, db := newService(t)
+	item := show(t, db, false)
+	plan, err := c.Start(t.Context(), StartRequest{Person: Person{Issuer: issuer, UserID: "sam"}, ItemID: item, TmdbID: 7, Invitations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Approve(t.Context(), plan.ID, ApproveInput{}, "Paul"); err != nil {
+		t.Fatal(err)
+	}
+	mia := Person{Issuer: issuer, UserID: "mia"}
+	if _, err := c.Join(t.Context(), JoinRequest{Person: mia, PlanID: plan.ID, Invitation: "inv_1"}); err != nil {
+		t.Fatal(err)
+	}
+	m := member0(t, db, plan.ID, "mia")
+	m.ClockAccumulated = 20 * 24 * time.Hour
+	if err := db.SaveBingeMember(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Leave(t.Context(), mia, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Rejoining with the same invitation takes no further slot.
+	if _, err := c.Join(t.Context(), JoinRequest{Person: mia, PlanID: plan.ID, Invitation: "inv_1"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := db.GetBingePlan(t.Context(), plan.ID); p.InvitationsUsed != 1 {
+		t.Fatalf("invitations used = %d", p.InvitationsUsed)
+	}
+	c.at = c.at.Add(2 * 24 * time.Hour)
+	if _, m := c.reconcile(t, plan.ID); member0(t, db, plan.ID, "mia").State != "active" || m.UserID != "sam" {
+		t.Fatalf("rejoined member re-paused: %s", member0(t, db, plan.ID, "mia").State)
+	}
+	if got := member0(t, db, plan.ID, "mia").ClockAccumulated; got > 3*24*time.Hour {
+		t.Fatalf("old clock carried over: %v", got)
+	}
+}
+
+// A paused member's activity newer than their last recorded activity wakes
+// them, even when it was delivered after they were paused.
+func TestLateActivityWakesAPausedMember(t *testing.T) {
+	c, db := newService(t)
+	item := show(t, db, false)
+	plan := c.approved(t, item)
+	m := member0(t, db, plan.ID, "sam")
+	m.State, m.PausedAt, m.LastActivity = "paused", c.at, c.at.Add(-48*time.Hour)
+	if err := db.SaveBingeMember(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ApplyPlurxWatchEvent(t.Context(), sqlite.PlurxWatchEvent{Kind: sqlite.WatchStarted, MediaItemID: item,
+		Issuer: issuer, UserID: "sam", Season: 1, Episode: 1, At: c.at.Add(-24 * time.Hour), Seq: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.TouchShow(t.Context(), item, Person{Issuer: issuer, UserID: "sam"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := member0(t, db, plan.ID, "sam"); got.State != "active" || got.ClockAccumulated != 0 {
+		t.Fatalf("member = %+v", got)
+	}
+}
+
+// A requester who left keeps no requester privileges, but may rejoin their
+// own plan without the owner. A pending join is filed as a request.
+func TestRequesterWhoLeft(t *testing.T) {
+	c, db := newService(t)
+	item := show(t, db, false)
+	plan, _ := c.Start(t.Context(), StartRequest{Person: Person{Issuer: issuer, UserID: "sam"}, ItemID: item, TmdbID: 7})
+	if _, err := c.Approve(t.Context(), plan.ID, ApproveInput{}, "Paul"); err != nil {
+		t.Fatal(err)
+	}
+	mia := Person{Issuer: issuer, UserID: "mia"}
+	if _, err := c.Join(t.Context(), JoinRequest{Person: mia, PlanID: plan.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if m := member0(t, db, plan.ID, "mia"); m.State != "pending" || m.JoinedBy != "request" {
+		t.Fatalf("pending join = %+v", m)
+	}
+	pv, _ := c.Get(t.Context(), plan.ID)
+	for _, m := range pv.Members {
+		if m.UserID == "mia" {
+			if _, err := c.DecideMember(t.Context(), plan.ID, m.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	sam := Person{Issuer: issuer, UserID: "sam"}
+	if _, err := c.Leave(t.Context(), sam, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.EndByPerson(t.Context(), sam, plan.ID); err != ErrForbidden {
+		t.Fatalf("a requester who left ended the plan: %v", err)
+	}
+	if _, err := c.Join(t.Context(), JoinRequest{Person: sam, PlanID: plan.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if m := member0(t, db, plan.ID, "sam"); m.State != "active" {
+		t.Fatalf("requester rejoining: %s", m.State)
+	}
+	if p, err := c.EndByPerson(t.Context(), sam, plan.ID); err != nil || p.EndReason != EndRequester {
+		t.Fatalf("requester back in may end it: %v %s", err, p.EndReason)
+	}
+}
+
+// A plan that ended is never written again, even by a stale writer.
+func TestEndedPlanIsNeverRewritten(t *testing.T) {
+	c, db := newService(t)
+	plan := c.approved(t, show(t, db, false))
+	stale, _ := db.GetBingePlan(t.Context(), plan.ID)
+	if _, err := c.End(t.Context(), plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale.State = StateActive
+	if err := db.SaveBingePlan(t.Context(), stale); err != sqlite.ErrBingePlanClosed {
+		t.Fatalf("stale write = %v", err)
+	}
+	if p, _ := db.GetBingePlan(t.Context(), plan.ID); p.State != StateEnded {
+		t.Fatalf("state = %s", p.State)
+	}
+}
+
+// Holds: an older delivery never flips finished; reconcile prunes finished
+// and lapsed holds.
+func TestHoldsOrderingAndPruning(t *testing.T) {
+	c, db := newService(t)
+	item := show(t, db, false)
+	plan := c.approved(t, item)
+	hold := func(ref string, finished bool, at time.Time) {
+		if _, _, err := c.Hold(t.Context(), issuer, item, domain.BingeHold{Ref: ref, Season: 1, Episode: 1, Finished: finished, LastAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold("h1", false, c.at)
+	hold("h1", true, c.at.Add(-time.Hour)) // late "finished" from before the newer progress
+	hold("h2", true, c.at)
+	hold("h3", false, c.at.Add(-22*24*time.Hour))
+	holds, _ := db.BingeHolds(t.Context(), plan.ID)
+	for _, h := range holds {
+		if h.Ref == "h1" && h.Finished {
+			t.Fatal("an older finished closed a newer hold")
+		}
+	}
+	c.reconcile(t, plan.ID)
+	holds, _ = db.BingeHolds(t.Context(), plan.ID)
+	if len(holds) != 1 || holds[0].Ref != "h1" {
+		t.Fatalf("holds after prune = %+v", holds)
+	}
+}
+
+// Only current members' snapshot entries are kept, each with its own
+// received time.
+func TestSyncKeepsCurrentMembersOnly(t *testing.T) {
+	c, db := newService(t)
+	plan := c.approved(t, show(t, db, false))
+	_, n, err := c.Sync(t.Context(), issuer, plan.ID, []domain.BingeSyncEntry{
+		{UserID: "sam", Seq: 1, Watched: [][2]int{{1, 1}}}, {UserID: "stranger", Seq: 1},
+	}, c.at)
+	if err != nil || n != 1 {
+		t.Fatalf("applied %d %v", n, err)
+	}
+	snaps, err := c.Snapshots(t.Context(), plan.ID)
+	if err != nil || len(snaps) != 1 || snaps["sam"].ReceivedAt.IsZero() || !snaps["sam"].Watched[Ep{1, 1}] {
+		t.Fatalf("snapshots = %+v %v", snaps, err)
+	}
+}
+
+func TestApprovalValidatesRootAndProfile(t *testing.T) {
+	c, db := newService(t)
+	plan, _ := c.Start(t.Context(), StartRequest{Person: Person{Issuer: issuer, UserID: "sam"}, ItemID: show(t, db, false), TmdbID: 7})
+	for _, in := range []ApproveInput{{RootFolderID: 999}, {ProfileID: 999}} {
+		if _, err := c.Approve(t.Context(), plan.ID, in, "Paul"); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%+v: %v", in, err)
+		}
+	}
+}
+
+func TestOwnerStartNamesSeenPeople(t *testing.T) {
+	c, db := newService(t)
+	item := show(t, db, false)
+	if _, err := db.ApplyPlurxWatchEvent(t.Context(), sqlite.PlurxWatchEvent{Kind: sqlite.WatchWatched, MediaItemID: item,
+		Issuer: issuer, UserID: "mia", Username: "Mia", Season: 1, Episode: 1, At: c.at, Seq: 1}); err != nil {
+		t.Fatal(err)
+	}
+	people, err := c.People(t.Context())
+	if err != nil || len(people) != 1 || people[0].Name != "Mia" {
+		t.Fatalf("people = %+v %v", people, err)
+	}
+	if _, err := c.OwnerStart(t.Context(), OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "ghost"}}}, "Paul"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown person: %v", err)
+	}
+	v, err := c.OwnerStart(t.Context(), OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "mia", From: Ep{1, 2}}}}, "Paul")
+	if err != nil || v.State != StateCaughtUp || v.ApprovedBy != "Paul" || v.RequesterUserID != "mia" || v.AddedShow {
+		t.Fatalf("owner start: %+v %v", v.BingePlan, err)
+	}
+	if _, err := c.OwnerStart(t.Context(), OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "mia"}}}, "Paul"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second plan for the show: %v", err)
 	}
 }

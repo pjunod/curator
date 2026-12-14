@@ -103,6 +103,10 @@ plan.
   latest watch, stops waiting for that member after `skip_days` (default 7),
   or at once if Cinema sends `skipped` for it. Without this, one skipped
   episode would hold the trail, and so the budget, for good.
+  - *Decided during build:* `skip_days` counts from that latest watch, the
+    one that put the episode behind them, and never applies to their next
+    episode or later. A member who sampled E6 early and then went back to E2
+    still holds E3 to E5.
 - **Lead:** the furthest *next* of any active member.
 - **Trail:** the last episode of the unbroken run, from the earliest active
   member's `from`, that every active member required for it has watched. A
@@ -119,8 +123,8 @@ plan.
 - **When the members spread too far apart.** What fills the budget then is the
   span kept on disk from the trail to the lead, not the window. When that span
   is what puts the plan at its budget, the plan says `waiting: group`, naming
-  the member furthest behind, rather than `waiting: space`. The lead stalls
-  until that member catches up, pauses or leaves. This is intended: the group
+  the members the episode after the trail still waits for, rather than
+  `waiting: space`. The lead stalls until they catch up, pause or leave. This is intended: the group
   watches together within the budget it was given.
 - **Caught up.** The window is cut at the last aired episode. When that cut is
   what limits it, the plan is `caught_up` and admits each new episode as it
@@ -195,6 +199,11 @@ and that rule applies again.
   plan's files on disk plus the expected size of plan grabs in flight.
 - **At the budget,** nothing more is admitted, and the plan says `waiting:
   space`.
+  - *Amended, decided during build:* each active member's next episode is
+    still admitted at the budget (never at the store's floor). Otherwise a
+    budget filled by the trail-to-lead span would deadlock: the member
+    behind could never get the episode that moves the trail. The rest of
+    the window waits for space.
 - **At the store's floor** (ADR 0032 §2), every plan on that store stops
   admitting new grabs. Imports already admitted are parked by ADR 0032 §3 as
   any import is.

@@ -147,10 +147,12 @@ type Plan struct {
 	// Complete: the show has ended and every active member has watched (or
 	// skipped) its last episode.
 	Complete bool
-	// Active counts active members; Behind names the active member furthest
-	// behind, and Spread is how many episodes the trail-to-lead span covers.
+	// Active counts active members. Behind names the active members the
+	// episode after the trail still waits for: who is holding the group
+	// (`waiting: group`). Spread is how many episodes lie between the trail
+	// and the lead.
 	Active int
-	Behind string
+	Behind []string
 	Spread int
 
 	in       Input
@@ -215,21 +217,31 @@ func Compute(in Input) Plan {
 	if len(active) == 0 {
 		return p
 	}
-	// Furthest ahead first, ties by id so the order is stable.
+	// The lead first, then the others furthest behind first: admitting the
+	// members holding the trail clears `waiting: group` soonest. Ties by id
+	// so the order is stable.
 	slices.SortFunc(active, func(a, b *memberCalc) int {
 		if c := cmp.Compare(b.nextIdx, a.nextIdx); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.m.UserID, b.m.UserID)
 	})
-	lead, behind := active[0], active[len(active)-1]
-	p.Behind = behind.m.UserID
+	lead := active[0]
+	slices.SortFunc(active[1:], func(a, b *memberCalc) int {
+		if c := cmp.Compare(a.nextIdx, b.nextIdx); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.m.UserID, b.m.UserID)
+	})
 	if lead.nextIdx < len(eps) {
 		p.Lead = eps[lead.nextIdx].Ep
 	}
 	p.trailIdx = p.trail(active)
 	if p.trailIdx >= 0 {
 		p.Trail = eps[p.trailIdx].Ep
+	}
+	if after := p.trailIdx + 1; after < len(eps) {
+		p.Behind = p.Required(eps[after].Ep)
 	}
 	if lead.nextIdx < len(eps) {
 		p.Spread = lead.nextIdx - p.trailIdx - 1
@@ -247,31 +259,6 @@ func (p *Plan) calc(m Member) *memberCalc {
 	for i, e := range p.eps {
 		c.watched[i] = m.Watches[e.Ep].Counts()
 	}
-	// Skips (§3): an unwatched episode at or after `from` stops waiting for
-	// the member at once on an explicit `skipped`, or skip_days after their
-	// first watch past it. Walking backwards carries that first watch.
-	skipAfter := time.Duration(p.in.Policy.SkipDays) * 24 * time.Hour
-	var firstPast time.Time
-	for i := n - 1; i >= 0; i-- {
-		w := m.Watches[p.eps[i].Ep]
-		if c.watched[i] {
-			if firstPast.IsZero() || w.Watched.Before(firstPast) {
-				firstPast = w.Watched
-			}
-			continue
-		}
-		if i < c.fromIdx {
-			continue
-		}
-		switch {
-		case w.skippedNow():
-			c.skipped[i] = true
-		case !firstPast.IsZero() && !p.in.Now.Before(firstPast.Add(skipAfter)):
-			c.skipped[i] = true
-		case !firstPast.IsZero():
-			c.skipWait[i] = true
-		}
-	}
 	// Position (§3): the first episode after their most recently watched one
 	// (by time, ties to the later episode) that they have neither watched
 	// nor skipped; their `from` when they have watched nothing from it on.
@@ -280,6 +267,28 @@ func (p *Plan) calc(m Member) *memberCalc {
 	for i := c.fromIdx; i < n; i++ {
 		if w := m.Watches[p.eps[i].Ep]; c.watched[i] && !w.Watched.Before(latest) {
 			latest, start = w.Watched, i+1
+		}
+	}
+	// Skips (§3): an unwatched episode at or after `from` stops waiting for
+	// the member at once on an explicit `skipped`. skip_days applies only to
+	// an episode BEHIND their most recent watch, counted from that watch,
+	// which is what put it behind them; their next episode and everything
+	// after it are never skipped by time. So a member who sampled E6 early
+	// and then went back to E2 and E3 still holds E4 and E5.
+	skipAfter := time.Duration(p.in.Policy.SkipDays) * 24 * time.Hour
+	for i := c.fromIdx; i < n; i++ {
+		if c.watched[i] {
+			continue
+		}
+		switch {
+		case m.Watches[p.eps[i].Ep].skippedNow():
+			c.skipped[i] = true
+		case i >= start-1:
+			// at or after their position: never skipped by time
+		case !p.in.Now.Before(latest.Add(skipAfter)):
+			c.skipped[i] = true
+		default:
+			c.skipWait[i] = true
 		}
 	}
 	c.nextIdx = n
@@ -324,7 +333,8 @@ func (p *Plan) trail(active []*memberCalc) int {
 }
 
 // complete: the show has ended and every active member has watched or no
-// longer needs its last episode.
+// longer needs its last episode. Noted, not changed: a member who watches
+// the finale first counts as done with it, as §7 is written.
 func (p *Plan) complete(active []*memberCalc) bool {
 	if !p.in.ShowEnded || len(p.eps) == 0 {
 		return false
@@ -432,69 +442,128 @@ const (
 	KeepHeld       = "held"
 )
 
-// Keep answers why a ready episode the group has started on must stay, or
-// "" when ADR 0033 §5's watch rules would let it go. It returns "" with
-// started=false for an episode no active member has watched yet: that is
-// simply ready, ahead of the group, and never an offload candidate.
-//
-// The rules that need the file's origin (the plan acquired it) and the
-// snapshot agreement are not here: they are facts about files and
-// deliveries, and phase 2c's offload pass adds them around this verdict.
-func (p Plan) Keep(e Ep, holds []Hold) (reason string, waitingFor []string, started bool) {
+// Verdict is the watch rules' answer for one ready episode (ADR 0033 §5).
+type Verdict struct {
+	// Started: an active member has watched it. An episode nobody has
+	// watched yet is simply ready, ahead of the group, never a candidate.
+	Started bool
+	// Offloadable: every watch rule lets it go. Reason is "" exactly then.
+	Offloadable bool
+	Reason      string
+	WaitingFor  []string
+}
+
+// Keep answers whether the watch rules of §5 let a ready episode go. The
+// rules that need the file's origin (the plan acquired it) are facts about
+// files and stay with phase 2c's offload pass; it must also require
+// SnapshotAgrees.
+func (p Plan) Keep(e Ep, holds []Hold) Verdict {
 	i, ok := p.index[e]
 	if !ok || p.Active == 0 {
-		return "", nil, false
+		// A dormant plan offloads nothing: an empty member set must not
+		// read as "everyone has watched".
+		return Verdict{}
 	}
-	var lastWatch time.Time
-	lastSource := ""
+	var v Verdict
 	allSkipWait := true
+	waitUntil := time.Time{}
 	for _, c := range p.sortedMembers() {
 		if c.m.State != MemberActive {
 			continue
 		}
 		if c.watched[i] {
-			started = true
-			if w := c.m.Watches[e]; w.Watched.After(lastWatch) {
-				lastWatch, lastSource = w.Watched, w.Source
+			v.Started = true
+			if !c.required(i) {
+				continue
+			}
+			// Each required watcher's own wait (§5): a mark waits an hour
+			// even when someone else's playback came later. An unknown
+			// source waits like a mark, the safe side.
+			w := c.m.Watches[e]
+			wait := p.in.Policy.WaitMark
+			if w.Source == "playback" {
+				wait = p.in.Policy.WaitPlayback
+			}
+			if until := w.Watched.Add(wait); until.After(waitUntil) {
+				waitUntil = until
 			}
 			continue
 		}
 		if c.required(i) {
-			waitingFor = append(waitingFor, c.m.UserID)
+			v.WaitingFor = append(v.WaitingFor, c.m.UserID)
 			allSkipWait = allSkipWait && c.skipWait[i]
 		}
 	}
-	if !started {
-		return "", nil, false
+	switch {
+	case !v.Started:
+		v.WaitingFor = nil
+		return v
+	case len(v.WaitingFor) > 0 && allSkipWait:
+		v.Reason = KeepSkipWait
+	case len(v.WaitingFor) > 0:
+		v.Reason = KeepWaitingFor
+	case p.trailIdx < 0 || i > p.trailIdx-p.in.Policy.KeepAfter:
+		v.Reason = KeepAfter
+	case p.inProgress(e):
+		v.Reason = KeepInProgress
+	case held(e, holds, p.in.Now):
+		v.Reason = KeepHeld
+	case p.in.Now.Before(waitUntil):
+		v.Reason = KeepWait
+	default:
+		v.Offloadable = true
 	}
-	if len(waitingFor) > 0 {
-		if allSkipWait {
-			return KeepSkipWait, waitingFor, true
-		}
-		return KeepWaitingFor, waitingFor, true
-	}
-	if p.trailIdx < 0 || i > p.trailIdx-p.in.Policy.KeepAfter {
-		return KeepAfter, nil, true
-	}
+	return v
+}
+
+func (p Plan) inProgress(e Ep) bool {
 	for _, c := range p.members {
 		if c.m.Watches[e].InProgress() {
-			return KeepInProgress, nil, true
+			return true
 		}
 	}
+	return false
+}
+
+func held(e Ep, holds []Hold, now time.Time) bool {
 	for _, h := range holds {
-		if h.Ep == e && !h.Finished && p.in.Now.Before(h.LastAt.Add(HoldFor)) {
-			return KeepHeld, nil, true
+		if h.Ep == e && !h.Finished && now.Before(h.LastAt.Add(HoldFor)) {
+			return true
 		}
 	}
-	wait := p.in.Policy.WaitPlayback
-	if lastSource != "playback" {
-		// An unknown source waits like a mark: the safe side of §5.
-		wait = p.in.Policy.WaitMark
+	return false
+}
+
+// Snapshot is one member's latest binge_sync entry (§10).
+type Snapshot struct {
+	ReceivedAt time.Time
+	Watched    map[Ep]bool
+}
+
+// SnapshotFresh is how old a member's snapshot entry may be for an offload
+// to rely on it (§5).
+const SnapshotFresh = time.Hour
+
+// SnapshotAgrees reports whether the snapshot backs the event state for e:
+// every active member required for it has watched it by the applied events
+// AND has a snapshot entry under an hour old that lists it watched. A
+// missing or stale entry, or any disagreement, means no (§5, §10). Phase
+// 2c's offload requires it together with Keep's Offloadable.
+func (p Plan) SnapshotAgrees(e Ep, snaps map[string]Snapshot) bool {
+	i, ok := p.index[e]
+	if !ok || p.Active == 0 {
+		return false
 	}
-	if p.in.Now.Before(lastWatch.Add(wait)) {
-		return KeepWait, nil, true
+	for _, c := range p.members {
+		if !c.required(i) {
+			continue
+		}
+		s, ok := snaps[c.m.UserID]
+		if !c.watched[i] || !ok || !p.in.Now.Before(s.ReceivedAt.Add(SnapshotFresh)) || !s.Watched[e] {
+			return false
+		}
 	}
-	return "", nil, true
+	return true
 }
 
 // NeedsReady reports whether an episode the member needs is ready on disk:
@@ -510,6 +579,24 @@ func (p Plan) NeedsReady(userID string) bool {
 
 // Episodes returns the plan's regular episodes in air order.
 func (p Plan) Episodes() []Episode { return slices.Clone(p.eps) }
+
+// MustAdmit is each active member's next episode, when aired, in admission
+// order. These are admitted even when the plan is at its budget, so a plan
+// whose span fills the budget can never deadlock with nobody able to move
+// (decided during build, amending ADR 0033 §6); they are never admitted at
+// the store's floor. The rest of Window is admitted only within the budget.
+func (p Plan) MustAdmit() []Ep {
+	var out []Ep
+	for _, e := range p.Window {
+		for _, c := range p.members {
+			if c.m.State == MemberActive && c.nextIdx < len(p.eps) && p.eps[c.nextIdx].Ep == e {
+				out = append(out, e)
+				break
+			}
+		}
+	}
+	return out
+}
 
 // Usage is the budget arithmetic of §6.
 type Usage struct {
@@ -530,62 +617,67 @@ const (
 // Waiting answers the budget's waiting reason (§3, §6). At the budget, when
 // the members are spread further apart than one member's window plus what
 // is kept behind it, the span from trail to lead is what fills the budget:
-// the plan waits for the group, naming the member furthest behind, rather
-// than for space.
-func (p Plan) Waiting(u Usage) (reason, waitingFor string) {
+// the plan waits for the group, naming the members the episode after the
+// trail still waits for, rather than for space.
+func (p Plan) Waiting(u Usage) (reason string, waitingFor []string) {
 	if u.Budget <= 0 || p.Active == 0 || u.Used+u.Next <= u.Budget {
-		return WaitingNone, ""
+		return WaitingNone, nil
 	}
-	if p.Active > 1 && p.Spread > p.in.Policy.Lookahead+p.in.Policy.KeepAfter {
+	if p.Active > 1 && p.Spread > p.in.Policy.Lookahead+p.in.Policy.KeepAfter && len(p.Behind) > 0 {
 		return WaitingGroup, p.Behind
 	}
-	return WaitingSpace, ""
+	return WaitingSpace, nil
 }
 
 // Clock is one member's pause clock (§4): time accumulated while an episode
-// they need was ready, since their last activity.
+// they need was ready, since their last activity. Ticked is when it last
+// counted while running (zero when stopped).
 type Clock struct {
 	Accumulated  time.Duration
-	RunningSince time.Time // zero when stopped
+	Ticked       time.Time
 	LastActivity time.Time
 }
 
 // Advance moves the clock to now. Newer activity resets it; it runs only
-// while running is true.
-func (c Clock) Advance(activity time.Time, running bool, now time.Time) Clock {
+// while running is true. One step counts at most maxStep (0 = no cap), so a
+// stretch while Curator was down, and so not looking, never counts toward a
+// pause.
+func (c Clock) Advance(activity time.Time, running bool, now time.Time, maxStep time.Duration) Clock {
 	if activity.After(c.LastActivity) {
 		c = Clock{LastActivity: activity}
 	}
-	switch {
-	case running && c.RunningSince.IsZero():
-		c.RunningSince = now
-	case !running && !c.RunningSince.IsZero():
-		c.Accumulated += now.Sub(c.RunningSince)
-		c.RunningSince = time.Time{}
+	if !c.Ticked.IsZero() {
+		c.Accumulated += step(now.Sub(c.Ticked), maxStep)
+	}
+	c.Ticked = time.Time{}
+	if running {
+		c.Ticked = now
 	}
 	return c
 }
 
-// Elapsed is the clock's reading at now.
-func (c Clock) Elapsed(now time.Time) time.Duration {
-	if c.RunningSince.IsZero() {
-		return c.Accumulated
+func step(d, maxStep time.Duration) time.Duration {
+	if d < 0 {
+		return 0
 	}
-	return c.Accumulated + now.Sub(c.RunningSince)
+	if maxStep > 0 && d > maxStep {
+		return maxStep
+	}
+	return d
 }
 
 // Due reports whether the member has reached the pause.
-func (c Clock) Due(now time.Time, pauseDays int) bool {
-	return c.Elapsed(now) >= time.Duration(pauseDays)*24*time.Hour
+func (c Clock) Due(pauseDays int) bool {
+	return c.Accumulated >= time.Duration(pauseDays)*24*time.Hour
 }
 
-// PausesAt is when the member will be paused if nothing changes; false while
-// the clock is stopped, since then it may never happen.
-func (c Clock) PausesAt(now time.Time, pauseDays int) (time.Time, bool) {
-	if c.RunningSince.IsZero() {
+// PausesAt is when the member will be paused if the clock keeps running;
+// false while it is stopped, since then it may never happen.
+func (c Clock) PausesAt(pauseDays int) (time.Time, bool) {
+	if c.Ticked.IsZero() {
 		return time.Time{}, false
 	}
-	return now.Add(time.Duration(pauseDays)*24*time.Hour - c.Elapsed(now)), true
+	return c.Ticked.Add(time.Duration(pauseDays)*24*time.Hour - c.Accumulated), true
 }
 
 // Plan states (ADR 0033 §7).

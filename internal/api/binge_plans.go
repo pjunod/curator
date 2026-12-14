@@ -19,6 +19,51 @@ func (s *Server) ListBingePlans(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) CreateBingePlan(w http.ResponseWriter, r *http.Request) {
+	var body apigen.CreateBingePlanJSONRequestBody
+	if !decodeHouseholdBody(w, r, &body) {
+		return
+	}
+	in := binge.OwnerStartInput{TmdbID: body.TmdbId}
+	for _, m := range body.Members {
+		om := binge.OwnerMember{UserID: m.UserId}
+		if m.Name != nil {
+			om.Name = *m.Name
+		}
+		if m.From != nil {
+			om.From = binge.Ep{Season: m.From.Season, Episode: m.From.Episode}
+		}
+		in.Members = append(in.Members, om)
+	}
+	in.ApproveInput = approveInput(body.RootFolderId, body.ProfileId, body.BudgetBytes, body.PauseDays)
+	plan, err := s.bingeService().OwnerStart(r.Context(), in, approverName(currentPrincipal(r)))
+	s.writeBingePlan(w, plan, err)
+}
+
+func (s *Server) ListBingePeople(w http.ResponseWriter, r *http.Request) {
+	people, err := s.bingeService().People(r.Context())
+	if !s.bingeOwnerErr(w, err) {
+		writeJSON(w, http.StatusOK, people)
+	}
+}
+
+func approveInput(root, profile, budget *int64, pause *int) binge.ApproveInput {
+	in := binge.ApproveInput{}
+	if root != nil {
+		in.RootFolderID = *root
+	}
+	if profile != nil {
+		in.ProfileID = *profile
+	}
+	if budget != nil {
+		in.BudgetBytes = *budget
+	}
+	if pause != nil {
+		in.PauseDays = *pause
+	}
+	return in
+}
+
 func (s *Server) GetBingePlan(w http.ResponseWriter, r *http.Request, id int64) {
 	plan, err := s.bingeService().Get(r.Context(), id)
 	s.writeBingePlan(w, plan, err)
@@ -38,19 +83,7 @@ func (s *Server) ApproveBingePlan(w http.ResponseWriter, r *http.Request, id int
 	if r.ContentLength != 0 && !decodeHouseholdBody(w, r, &body) {
 		return
 	}
-	in := binge.ApproveInput{}
-	if body.RootFolderId != nil {
-		in.RootFolderID = *body.RootFolderId
-	}
-	if body.ProfileId != nil {
-		in.ProfileID = *body.ProfileId
-	}
-	if body.BudgetBytes != nil {
-		in.BudgetBytes = *body.BudgetBytes
-	}
-	if body.PauseDays != nil {
-		in.PauseDays = *body.PauseDays
-	}
+	in := approveInput(body.RootFolderId, body.ProfileId, body.BudgetBytes, body.PauseDays)
 	plan, err := s.bingeService().Approve(r.Context(), id, in, approverName(currentPrincipal(r)))
 	s.writeBingePlan(w, plan, err)
 }

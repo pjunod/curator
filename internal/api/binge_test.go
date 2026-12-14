@@ -201,6 +201,9 @@ func TestBingePlanLifecycleOverTheWire(t *testing.T) {
 		t.Fatalf("a Cinema admin sees members and positions: %v", out)
 	}
 	_, out = postWatched(t, srv, planEvent("binge_status", miaID, "mia", nil))
+	if out["state"] != "ok" {
+		t.Fatalf("the list form carries state ok: %v", out)
+	}
 	if plans, _ := out["plans"].([]any); len(plans) != 1 {
 		t.Fatalf("mia's plans: %v", out)
 	}
@@ -248,8 +251,8 @@ func TestPausedMemberRejoinsAndPlayingWakesThem(t *testing.T) {
 	ownerCall(t, func(w http.ResponseWriter, r *http.Request) { srv.ApproveBingePlan(w, r, id) }, nil)
 	postWatched(t, srv, planEvent("binge_join", miaID, "mia", map[string]any{"plan_id": id, "invitation": "inv_1"}))
 	pause := func(user string) {
-		if _, err := db.W.ExecContext(t.Context(), `UPDATE binge_members SET state='paused', paused_at=? WHERE user_id=?`,
-			time.Now().Add(-time.Hour).UnixMilli(), user); err != nil {
+		if _, err := db.W.ExecContext(t.Context(), `UPDATE binge_members SET state='paused', paused_at=?, last_activity_at=? WHERE user_id=?`,
+			time.Now().Add(-time.Hour).UnixMilli(), time.Now().Add(-2*time.Hour).UnixMilli(), user); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -290,8 +293,8 @@ func TestPausedMemberRejoinsAndPlayingWakesThem(t *testing.T) {
 	if code, out := postWatched(t, srv, sync(60)); code != 200 || out["applied"] != float64(1) {
 		t.Fatalf("fresh sync: %d %v", code, out)
 	}
-	if plan, _ := db.GetBingePlan(t.Context(), id); plan.SyncedAt.IsZero() {
-		t.Fatal("sync time not recorded")
+	if entries, _ := db.BingeSync(t.Context(), id); len(entries) != 1 || entries[0].ReceivedAt.IsZero() {
+		t.Fatalf("snapshot entries = %+v", entries)
 	}
 	_ = item
 }
@@ -380,5 +383,31 @@ func TestOwnerDecisionsOnPlans(t *testing.T) {
 	var list []binge.PlanView
 	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil || len(list) != 1 {
 		t.Fatalf("list: %v %s", err, rr.Body.String())
+	}
+}
+
+// The owner starts a plan in Curator for people seen in identified watches.
+func TestOwnerStartsAPlan(t *testing.T) {
+	srv, db := watchServer(t)
+	bingeShow(t, db)
+	connectCinema(t, db, bingeIssuer)
+	watch := identityEvent("watched", 1, 1)
+	watch["user_id"], watch["user"] = miaID, "mia"
+	if code, out := postWatched(t, srv, watch); code != 200 {
+		t.Fatalf("watch: %d %v", code, out)
+	}
+	req := httptest.NewRequest("GET", "/api/v1/binge/people", nil)
+	rr := httptest.NewRecorder()
+	srv.ListBingePeople(rr, req)
+	var people []map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &people); err != nil || len(people) != 1 || people[0]["userId"] != miaID {
+		t.Fatalf("people: %s", rr.Body.String())
+	}
+	code, v := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396, "members": []map[string]any{{"userId": miaID}}, "pauseDays": 30})
+	if code != 200 || v.State != binge.StateActive || v.PauseDays != 30 || len(v.Members) != 1 {
+		t.Fatalf("owner start: %d %+v", code, v.BingePlan)
+	}
+	if code, _ := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396, "members": []map[string]any{{"userId": "nobody"}}}); code != http.StatusBadRequest {
+		t.Fatalf("unknown member: %d", code)
 	}
 }

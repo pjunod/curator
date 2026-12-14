@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
@@ -18,7 +19,7 @@ const bingePlanColumns = `p.id, COALESCE(p.media_item_id, 0), p.tmdb_id, COALESC
  p.waiting_for, p.issuer, p.connection_generation, p.requester_user_id, p.requester_name, p.invitations,
  p.invitations_used, p.root_folder_id, p.profile_id, p.lookahead, p.keep_after, p.wait_playback_secs,
  p.wait_mark_secs, p.pause_days, p.skip_days, p.budget_bytes, p.approved_by, p.approved_at, p.dormant_since,
- p.dormant_prompt, p.synced_at, p.ended_at, p.end_reason, p.declined_reason, p.created_at, p.updated_at`
+ p.dormant_prompt, p.added_show, p.ended_at, p.end_reason, p.declined_reason, p.created_at, p.updated_at`
 
 const bingePlanFrom = ` FROM binge_plans p LEFT JOIN media_items m ON m.id = p.media_item_id`
 
@@ -31,16 +32,20 @@ func timeMs(t time.Time) int64 {
 
 func scanBingePlan(r accountScanner) (domain.BingePlan, error) {
 	var p domain.BingePlan
-	var approved, dormant, synced, ended, created, updated int64
-	err := r.Scan(&p.ID, &p.MediaItemID, &p.TmdbID, &p.Title, &p.State, &p.Waiting, &p.WaitingFor, &p.Issuer,
+	var approved, dormant, ended, created, updated int64
+	var waitingFor string
+	err := r.Scan(&p.ID, &p.MediaItemID, &p.TmdbID, &p.Title, &p.State, &p.Waiting, &waitingFor, &p.Issuer,
 		&p.ConnectionGeneration, &p.RequesterUserID, &p.RequesterName, &p.Invitations, &p.InvitationsUsed,
 		&p.RootFolderID, &p.ProfileID, &p.Lookahead, &p.KeepAfter, &p.WaitPlaybackSecs, &p.WaitMarkSecs,
 		&p.PauseDays, &p.SkipDays, &p.BudgetBytes, &p.ApprovedBy, &approved, &dormant, &p.DormantPrompt,
-		&synced, &ended, &p.EndReason, &p.DeclinedReason, &created, &updated)
+		&p.AddedShow, &ended, &p.EndReason, &p.DeclinedReason, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
-	p.ApprovedAt, p.DormantSince, p.SyncedAt = msTime(approved), msTime(dormant), msTime(synced)
+	p.ApprovedAt, p.DormantSince = msTime(approved), msTime(dormant)
+	if waitingFor != "" {
+		p.WaitingFor = strings.Split(waitingFor, ",")
+	}
 	p.EndedAt, p.CreatedAt, p.UpdatedAt = msTime(ended), msTime(created), msTime(updated)
 	return p, err
 }
@@ -79,10 +84,11 @@ func openPlanIDForShow(ctx context.Context, q interface {
 	return id, err
 }
 
-// CreateBingePlan inserts a plan with its requester as the first member. A
+// CreateBingePlan inserts a plan with its requester as the first member, and
+// any further members an owner named when starting it. A
 // show that already has an open plan keeps it (contract §4.8 binge_start):
 // the existing plan is returned with created=false.
-func (d *DB) CreateBingePlan(ctx context.Context, p domain.BingePlan, requester domain.BingeMember) (domain.BingePlan, bool, error) {
+func (d *DB) CreateBingePlan(ctx context.Context, p domain.BingePlan, requester domain.BingeMember, others []domain.BingeMember) (domain.BingePlan, bool, error) {
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
 		return p, false, err
@@ -117,9 +123,11 @@ func (d *DB) CreateBingePlan(ctx context.Context, p domain.BingePlan, requester 
 	if err != nil {
 		return p, false, err
 	}
-	requester.PlanID = id
-	if err := saveBingeMember(ctx, tx, requester); err != nil {
-		return p, false, err
+	for _, m := range append([]domain.BingeMember{requester}, others...) {
+		m.PlanID = id
+		if err := saveBingeMember(ctx, tx, m); err != nil {
+			return p, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return p, false, err
@@ -160,7 +168,13 @@ func (d *DB) BingePlansForPerson(ctx context.Context, issuer, userID string) ([]
    AND b.state IN ('pending','active','paused'))) ORDER BY p.id`, issuer, userID)
 }
 
-// SaveBingePlan writes a plan's mutable columns.
+// ErrBingePlanClosed is returned when a write would change a plan that has
+// already ended or been declined.
+var ErrBingePlanClosed = errors.New("sqlite: binge plan is ended or declined")
+
+// SaveBingePlan writes a plan's mutable columns. A plan already ended or
+// declined is never written again (ErrBingePlanClosed): the service
+// serialises writers per plan, and this is the belt to those braces.
 func (d *DB) SaveBingePlan(ctx context.Context, p domain.BingePlan) error {
 	var item any
 	if p.MediaItemID > 0 {
@@ -169,25 +183,28 @@ func (d *DB) SaveBingePlan(ctx context.Context, p domain.BingePlan) error {
 	res, err := d.W.ExecContext(ctx, `UPDATE binge_plans SET media_item_id = ?, state = ?, waiting = ?,
  waiting_for = ?, root_folder_id = ?, profile_id = ?, lookahead = ?, keep_after = ?, wait_playback_secs = ?,
  wait_mark_secs = ?, pause_days = ?, skip_days = ?, budget_bytes = ?, approved_by = ?, approved_at = ?,
- dormant_since = ?, dormant_prompt = ?, ended_at = ?, end_reason = ?, declined_reason = ?, updated_at = ?
- WHERE id = ?`,
-		item, p.State, p.Waiting, p.WaitingFor, p.RootFolderID, p.ProfileID, p.Lookahead, p.KeepAfter,
-		p.WaitPlaybackSecs, p.WaitMarkSecs, p.PauseDays, p.SkipDays, p.BudgetBytes, p.ApprovedBy,
-		timeMs(p.ApprovedAt), timeMs(p.DormantSince), p.DormantPrompt, timeMs(p.EndedAt), p.EndReason,
-		p.DeclinedReason, time.Now().UnixMilli(), p.ID)
+ dormant_since = ?, dormant_prompt = ?, added_show = ?, ended_at = ?, end_reason = ?, declined_reason = ?,
+ updated_at = ? WHERE id = ? AND state NOT IN ('ended','declined')`,
+		item, p.State, p.Waiting, strings.Join(p.WaitingFor, ","), p.RootFolderID, p.ProfileID, p.Lookahead,
+		p.KeepAfter, p.WaitPlaybackSecs, p.WaitMarkSecs, p.PauseDays, p.SkipDays, p.BudgetBytes, p.ApprovedBy,
+		timeMs(p.ApprovedAt), timeMs(p.DormantSince), p.DormantPrompt, p.AddedShow, timeMs(p.EndedAt),
+		p.EndReason, p.DeclinedReason, time.Now().UnixMilli(), p.ID)
 	if err != nil {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return err
 	} else if n == 0 {
-		return ErrNotFound
+		if _, err := d.GetBingePlan(ctx, p.ID); err != nil {
+			return err
+		}
+		return ErrBingePlanClosed
 	}
 	return nil
 }
 
 const bingeMemberColumns = `id, plan_id, issuer, user_id, display_name, from_season, from_episode, state, joined_by,
- invitation, last_activity_at, clock_ms, clock_since, joined_at, paused_at, left_at`
+ invitation, last_activity_at, clock_ms, clock_ticked_at, joined_at, paused_at, left_at`
 
 func scanBingeMember(r accountScanner) (domain.BingeMember, error) {
 	var m domain.BingeMember
@@ -197,7 +214,7 @@ func scanBingeMember(r accountScanner) (domain.BingeMember, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, ErrNotFound
 	}
-	m.LastActivity, m.ClockRunningSince = msTime(activity), msTime(since)
+	m.LastActivity, m.ClockTicked = msTime(activity), msTime(since)
 	m.ClockAccumulated = time.Duration(clock) * time.Millisecond
 	m.JoinedAt, m.PausedAt, m.LeftAt = msTime(joined), msTime(paused), msTime(left)
 	return m, err
@@ -234,59 +251,76 @@ func saveBingeMember(ctx context.Context, x execer, m domain.BingeMember) error 
 	}
 	_, err := x.ExecContext(ctx, `INSERT INTO binge_members
  (plan_id, issuer, user_id, display_name, from_season, from_episode, state, joined_by, invitation,
-  last_activity_at, clock_ms, clock_since, joined_at, paused_at, left_at, updated_at)
+  last_activity_at, clock_ms, clock_ticked_at, joined_at, paused_at, left_at, updated_at)
  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT (plan_id, issuer, user_id) DO UPDATE SET
   display_name = CASE WHEN excluded.display_name <> '' THEN excluded.display_name ELSE display_name END,
   from_season = excluded.from_season, from_episode = excluded.from_episode, state = excluded.state,
   joined_by = excluded.joined_by, invitation = excluded.invitation, last_activity_at = excluded.last_activity_at,
-  clock_ms = excluded.clock_ms, clock_since = excluded.clock_since, joined_at = excluded.joined_at,
+  clock_ms = excluded.clock_ms, clock_ticked_at = excluded.clock_ticked_at, joined_at = excluded.joined_at,
   paused_at = excluded.paused_at, left_at = excluded.left_at, updated_at = excluded.updated_at`,
 		m.PlanID, m.Issuer, m.UserID, m.Name, max(m.FromSeason, 1), max(m.FromEpisode, 1), m.State, m.JoinedBy,
-		m.Invitation, timeMs(m.LastActivity), m.ClockAccumulated.Milliseconds(), timeMs(m.ClockRunningSince),
+		m.Invitation, timeMs(m.LastActivity), m.ClockAccumulated.Milliseconds(), timeMs(m.ClockTicked),
 		joined, timeMs(m.PausedAt), timeMs(m.LeftAt), now)
 	return err
 }
 
-// AcceptBingeInvitation makes m an active member by invitation, if the
-// approval allows one more and the invitation id has not been used by
-// someone else. It reports whether it was accepted; a refusal leaves the
-// plan unchanged so the caller can file an ordinary join instead.
+// AcceptBingeInvitation saves m (already made active by the caller) as a
+// member by invitation, if the approval allows one more and the invitation
+// id has not been used by someone else. The same person accepting the same
+// invitation again (rejoining after leaving) takes no further slot. It
+// reports whether it was accepted; a refusal leaves the plan unchanged so
+// the caller can file an ordinary join instead.
 func (d *DB) AcceptBingeInvitation(ctx context.Context, m domain.BingeMember) (bool, error) {
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var used bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM binge_members WHERE plan_id = ? AND invitation = ?
- AND NOT (issuer = ? AND user_id = ?))`, m.PlanID, m.Invitation, m.Issuer, m.UserID).Scan(&used); err != nil {
-		return false, err
-	}
-	if used {
+	var holder struct{ issuer, userID string }
+	err = tx.QueryRowContext(ctx, `SELECT issuer, user_id FROM binge_members WHERE plan_id = ? AND invitation = ?`,
+		m.PlanID, m.Invitation).Scan(&holder.issuer, &holder.userID)
+	switch {
+	case err == nil && (holder.issuer != m.Issuer || holder.userID != m.UserID):
 		return false, nil
-	}
-	res, err := tx.ExecContext(ctx, `UPDATE binge_plans SET invitations_used = invitations_used + 1, updated_at = ?
+	case err == nil:
+		// their own invitation, already counted
+	case errors.Is(err, sql.ErrNoRows):
+		res, err := tx.ExecContext(ctx, `UPDATE binge_plans SET invitations_used = invitations_used + 1, updated_at = ?
  WHERE id = ? AND invitations_used < invitations`, time.Now().UnixMilli(), m.PlanID)
-	if err != nil {
+		if err != nil {
+			return false, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return false, err
+		}
+	default:
 		return false, err
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return false, err
-	}
-	m.State, m.JoinedBy = "active", "invitation"
+	m.JoinedBy = "invitation"
 	if err := saveBingeMember(ctx, tx, m); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
 }
 
-// SaveBingeHold records a non-member's hold; progress moves last_at on.
+// SaveBingeHold records a non-member's hold; progress moves last_at on. An
+// older delivery never changes `finished`, so a late "still watching" cannot
+// reopen a finished hold and a late "finished" cannot close a newer one.
 func (d *DB) SaveBingeHold(ctx context.Context, h domain.BingeHold) error {
 	_, err := d.W.ExecContext(ctx, `INSERT INTO binge_holds (plan_id, holder_ref, season, episode, finished, last_at)
  VALUES (?, ?, ?, ?, ?, ?)
- ON CONFLICT (plan_id, holder_ref, season, episode) DO UPDATE SET finished = excluded.finished,
-  last_at = MAX(last_at, excluded.last_at)`, h.PlanID, h.Ref, h.Season, h.Episode, h.Finished, timeMs(h.LastAt))
+ ON CONFLICT (plan_id, holder_ref, season, episode) DO UPDATE SET
+  finished = CASE WHEN excluded.last_at >= binge_holds.last_at THEN excluded.finished ELSE binge_holds.finished END,
+  last_at = MAX(binge_holds.last_at, excluded.last_at)`, h.PlanID, h.Ref, h.Season, h.Episode, h.Finished, timeMs(h.LastAt))
+	return err
+}
+
+// PruneBingeHolds deletes a plan's finished holds and those without
+// progress since before `stale`: neither holds anything any more.
+func (d *DB) PruneBingeHolds(ctx context.Context, planID int64, stale time.Time) error {
+	_, err := d.W.ExecContext(ctx, `DELETE FROM binge_holds WHERE plan_id = ? AND (finished = 1 OR last_at < ?)`,
+		planID, stale.UnixMilli())
 	return err
 }
 
@@ -311,12 +345,13 @@ func (d *DB) BingeHolds(ctx context.Context, planID int64) ([]domain.BingeHold, 
 	return out, rows.Err()
 }
 
-// ApplyBingeSync stores a snapshot's member entries and marks the plan
-// synced. An entry is ignored when its seq is older than the highest seq
-// Curator has seen for that person and show (plurx_watch_seq) or than the
-// entry already stored, so a snapshot built before an `unwatched` cannot undo
-// it (contract §4.8). It returns how many entries were applied.
-func (d *DB) ApplyBingeSync(ctx context.Context, planID, itemID int64, issuer string, entries []domain.BingeSyncEntry, snapshotAt time.Time) (int, error) {
+// ApplyBingeSync stores a snapshot's entries for the plan's current members
+// (members names them; anyone else's entry is not kept). An entry is ignored
+// when its seq is older than the highest seq Curator has seen for that
+// person and show (plurx_watch_seq) or than the entry already stored, so a
+// snapshot built before an `unwatched` cannot undo it (contract §4.8). It
+// returns how many entries were applied.
+func (d *DB) ApplyBingeSync(ctx context.Context, planID, itemID int64, issuer string, members map[string]bool, entries []domain.BingeSyncEntry, snapshotAt time.Time) (int, error) {
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -325,6 +360,9 @@ func (d *DB) ApplyBingeSync(ctx context.Context, planID, itemID int64, issuer st
 	now := time.Now().UnixMilli()
 	applied := 0
 	for _, e := range entries {
+		if !members[e.UserID] {
+			continue
+		}
 		var seen int64
 		err := tx.QueryRowContext(ctx, `SELECT seq FROM plurx_watch_seq WHERE issuer = ? AND user_id = ? AND media_item_id = ?`,
 			issuer, e.UserID, itemID).Scan(&seen)
@@ -363,16 +401,13 @@ func (d *DB) ApplyBingeSync(ctx context.Context, planID, itemID int64, issuer st
 			applied++
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE binge_plans SET synced_at = ? WHERE id = ?`, now, planID); err != nil {
-		return 0, err
-	}
 	return applied, tx.Commit()
 }
 
 // BingeSync returns a plan's stored snapshot entries, by user id.
 func (d *DB) BingeSync(ctx context.Context, planID int64) ([]domain.BingeSyncEntry, error) {
-	rows, err := d.R.QueryContext(ctx, `SELECT user_id, seq, from_season, from_episode, watched, skipped, in_progress
- FROM binge_sync WHERE plan_id = ? ORDER BY user_id`, planID)
+	rows, err := d.R.QueryContext(ctx, `SELECT user_id, seq, from_season, from_episode, watched, skipped, in_progress,
+ received_at FROM binge_sync WHERE plan_id = ? ORDER BY user_id`, planID)
 	if err != nil {
 		return nil, err
 	}
@@ -381,9 +416,11 @@ func (d *DB) BingeSync(ctx context.Context, planID int64) ([]domain.BingeSyncEnt
 	for rows.Next() {
 		var e domain.BingeSyncEntry
 		var w, s, ip string
-		if err := rows.Scan(&e.UserID, &e.Seq, &e.FromSeason, &e.FromEpisode, &w, &s, &ip); err != nil {
+		var received int64
+		if err := rows.Scan(&e.UserID, &e.Seq, &e.FromSeason, &e.FromEpisode, &w, &s, &ip, &received); err != nil {
 			return nil, err
 		}
+		e.ReceivedAt = msTime(received)
 		for _, l := range []struct {
 			raw string
 			dst *[][2]int
@@ -453,4 +490,37 @@ func (d *DB) MedianEpisodeBytes(ctx context.Context, itemID int64) (int64, error
 	}
 	slices.Sort(sizes)
 	return sizes[len(sizes)/2], nil
+}
+
+// CinemaPerson is a Cinema identity Curator has seen in identified watch
+// events, with their current display name: who an owner-started plan can
+// name as members (ADR 0033 phase 2).
+type CinemaPerson struct {
+	UserID   string    `json:"userId"`
+	Name     string    `json:"name"`
+	LastSeen time.Time `json:"lastSeen"`
+}
+
+// CinemaPeople lists the identified people of one Cinema issuer, most
+// recently seen first, each under the name of their latest event.
+func (d *DB) CinemaPeople(ctx context.Context, issuer string) ([]CinemaPerson, error) {
+	rows, err := d.R.QueryContext(ctx, `SELECT user_id, username, updated_at FROM (
+ SELECT user_id, username, updated_at,
+        ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY updated_at DESC, id DESC) AS n
+   FROM plurx_watched WHERE issuer = ? AND user_id <> '') WHERE n = 1 ORDER BY updated_at DESC`, issuer)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []CinemaPerson{}
+	for rows.Next() {
+		var p CinemaPerson
+		var seen int64
+		if err := rows.Scan(&p.UserID, &p.Name, &seen); err != nil {
+			return nil, err
+		}
+		p.LastSeen = msTime(seen)
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }

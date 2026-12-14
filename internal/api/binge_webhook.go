@@ -11,11 +11,15 @@ import (
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
+// bingeService is the one Service every binge write goes through, so its
+// per-plan locks serialise them; without Deps.Binge (tests) one is built
+// once over Store.
 func (s *Server) bingeService() *binge.Service {
 	if s.deps.Binge != nil {
 		return s.deps.Binge
 	}
-	return binge.New(s.deps.Store, s.deps.Library, s.deps.Log)
+	s.bingeOnce.Do(func() { s.binge = binge.New(s.deps.Store, s.deps.Library, s.deps.Log) })
+	return s.binge
 }
 
 // isBingeEvent reports the plan events of contract §4.8.

@@ -126,7 +126,7 @@ type BingeMember struct {
 	Invitation     string
 	LastActivityAt int64
 	ClockMs        int64
-	ClockSince     int64
+	ClockTickedAt  int64
 	JoinedAt       int64
 	PausedAt       int64
 	LeftAt         int64
@@ -159,7 +159,7 @@ type BingePlan struct {
 	ApprovedAt           int64
 	DormantSince         int64
 	DormantPrompt        int64
-	SyncedAt             int64
+	AddedShow            int64
 	EndedAt              int64
 	EndReason            string
 	DeclinedReason       string

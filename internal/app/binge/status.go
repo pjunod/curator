@@ -69,14 +69,16 @@ func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]an
 			plans = append(plans, short)
 		}
 	}
-	return map[string]any{"matched": true, "plans": plans, "plan_shows": shows}, nil
+	// `state: ok` marks a Curator with binge plans, as every other binge
+	// reply's state does (contract §4.8).
+	return map[string]any{"matched": true, "state": "ok", "plans": plans, "plan_shows": shows}, nil
 }
 
 func (s *Service) privileged(plan domain.BingePlan, members []domain.BingeMember, asker Person) bool {
 	if asker.UserID == "" {
 		return false
 	}
-	if plan.RequesterUserID == asker.UserID || asker.Admin {
+	if asker.Admin || requesterPresent(plan, members, asker.UserID) {
 		return true
 	}
 	for _, m := range members {
@@ -111,7 +113,7 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 	if plan.Waiting != "" {
 		out["waiting"] = plan.Waiting
 		if plan.Waiting == WaitingGroup && priv {
-			out["waiting_for"] = []string{plan.WaitingFor}
+			out["waiting_for"] = plan.WaitingFor
 		}
 	}
 	if plan.State == StateDeclined {
@@ -128,7 +130,7 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 			if pos, ok := ev.result.Positions[m.UserID]; ok {
 				entry["next"] = epJSON(pos.Next)
 			}
-			if at, ok := pausesAt(m, plan, ev.in.Now); ok {
+			if at, ok := pausesAt(m, plan); ok {
 				entry["pauses_at"] = at.Unix()
 			}
 			members = append(members, entry)
@@ -163,10 +165,10 @@ func episodeStates(p Plan, holds []Hold, priv bool) []map[string]any {
 			entry["state"] = "offloaded"
 		case e.Ready:
 			entry["state"] = "ready"
-			if reason, waiting, _ := p.Keep(e.Ep, holds); reason != "" {
-				entry["state"], entry["reason"] = "kept", reason
-				if priv && len(waiting) > 0 {
-					entry["waiting_for"] = waiting
+			if v := p.Keep(e.Ep, holds); v.Reason != "" {
+				entry["state"], entry["reason"] = "kept", v.Reason
+				if priv && len(v.WaitingFor) > 0 {
+					entry["waiting_for"] = v.WaitingFor
 				}
 			}
 		case !e.Aired:
