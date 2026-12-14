@@ -28,6 +28,7 @@ import { CalendarPage } from './pages/Calendar'
 import type { CalendarSearch } from './pages/Calendar'
 import { LoginPage } from './pages/Login'
 import { WantedPage } from './pages/Wanted'
+import { BingesPage } from './pages/Binges'
 import type { MediaKind } from './api'
 import { getHealth, getStatus, getSignInInfo, getCurrentAccount } from './api'
 import {
@@ -145,6 +146,7 @@ function MobileShell(props: { overall: string; version: string; children: React.
             <GlobalSearch />
             <nav className="sheet-nav"><Link to="/requests">Requests</Link><Link to="/account">Account</Link>
               <Link to="/calendar" activeProps={{ className: 'active' }}>Calendar</Link>
+              <Link to="/binges" activeProps={{ className: 'active' }}>Binges</Link>
               <Link to="/system" activeProps={{ className: 'active' }}>
                 System
                 {props.overall !== 'ok' && <span className={`dot dot-${props.overall}`} aria-label={props.overall} />}
@@ -216,6 +218,9 @@ function OwnerLayout() {
           <Link to="/account" activeProps={{className:'active'}}>Account</Link>
           <Link to="/wanted" activeProps={{ className: 'active' }}>
             Wanted
+          </Link>
+          <Link to="/binges" activeProps={{ className: 'active' }}>
+            Binges
           </Link>
           <Link to="/calendar" activeProps={{ className: 'active' }}>
             Calendar
@@ -315,6 +320,12 @@ const wantedRoute = createRoute({
   component: WantedPage,
 })
 
+const bingesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/binges',
+  component: BingesPage,
+})
+
 const calendarRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/calendar',
@@ -368,6 +379,7 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   joinRoute,
   wantedRoute,
+  bingesRoute,
   calendarRoute,
   activityRoute,
   importsRoute,

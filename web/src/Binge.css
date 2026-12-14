@@ -1,0 +1,249 @@
+/* The owner's binge screens (ADR 0033). */
+
+.binge-reasons {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.binge-members {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.binge-member {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* An invitation is not a member yet: shown apart, never as watching. */
+.binge-member-invited {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.binge-member-who {
+  min-width: 12em;
+}
+
+.binge-usage {
+  display: grid;
+  gap: 4px;
+  min-width: 9em;
+}
+
+.binge-usage-over .progress-track > i {
+  background: var(--warning);
+}
+
+.binge-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 16px;
+  margin: 0 0 16px;
+}
+
+.binge-facts dt {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.binge-facts dd {
+  margin: 2px 0 0;
+}
+
+.binge-panel h3,
+.binge-season h3 {
+  font-size: 13px;
+  margin: 14px 0 8px;
+}
+
+.binge-legend {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.binge-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.binge-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.binge-episode-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 6px;
+}
+
+.binge-ep {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  font-size: 12px;
+}
+
+.binge-ep-num {
+  font-weight: 600;
+}
+
+.binge-ep-state {
+  color: var(--text-muted);
+}
+
+.binge-ep-mark {
+  color: var(--accent);
+}
+
+.binge-ep-ready { border-left-color: var(--ok); }
+.binge-ep-kept { border-left-color: var(--accent); }
+.binge-ep-downloading { border-left-color: var(--accent); }
+.binge-ep-searching { border-left-color: var(--warning); }
+.binge-ep-waiting_space { border-left-color: var(--warning); border-left-style: dashed; }
+.binge-ep-offloaded { border-left-color: var(--text-muted); opacity: 0.75; }
+.binge-ep-not_in_window,
+.binge-ep-not_aired { border-left-color: var(--border); opacity: 0.6; }
+
+.binge-swatch.binge-ep-ready { background: var(--ok); }
+.binge-swatch.binge-ep-kept,
+.binge-swatch.binge-ep-downloading { background: var(--accent); }
+.binge-swatch.binge-ep-searching,
+.binge-swatch.binge-ep-waiting_space { background: var(--warning); }
+.binge-swatch.binge-ep-offloaded { background: var(--text-muted); }
+.binge-swatch.binge-ep-not_in_window,
+.binge-swatch.binge-ep-not_aired { background: var(--border); }
+
+.binge-policy {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin: 12px 0;
+}
+
+.binge-policy legend,
+.binge-people legend {
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 0 4px;
+}
+
+.binge-people {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.binge-people-list,
+.binge-show-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.binge-people-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.binge-show-list {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.binge-show-list button {
+  width: 100%;
+  text-align: left;
+}
+
+.binge-show-picker label,
+.binge-decline label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.binge-decline textarea {
+  width: 100%;
+  font: inherit;
+}
+
+.binge-invited-note {
+  margin: 10px 0 0;
+}
+
+.binge-dialog .row-actions,
+.binge-panel-actions {
+  align-items: center;
+  margin-top: 12px;
+}
+
+.binge-plan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.binge-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.binge-plan-head h2 {
+  margin: 0;
+}
+
+.binge-plan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(9em, 1fr);
+  gap: 12px 20px;
+}
+
+@media (max-width: 720px) {
+  .binge-plan-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.binge-tabs {
+  margin-bottom: 16px;
+  width: fit-content;
+}

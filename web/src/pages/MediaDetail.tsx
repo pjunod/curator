@@ -10,6 +10,7 @@ import {
   addLibraryAlias,
   addMediaCopy,
   autoSearchItem,
+  bookTypeForSource,
   completeness,
   deleteLibraryItem,
   deleteLibraryAlias,
@@ -55,6 +56,7 @@ import { RematchDialog } from '../RematchDialog'
 import { OffloadDialog, OffloadOperations } from '../OffloadDialog'
 import { TitleStorageActivity } from '../StorageActivity'
 import { AfterWatchingPanel } from '../AfterWatching'
+import { BingeSeriesPanel } from '../Binge'
 import { ItemStatusPanel } from '../ItemStatusPanel'
 import { seasonOffload } from '../libraryPresence'
 import { statusPollMs } from '../itemStatus'
@@ -339,13 +341,6 @@ function CopiesPanel(props: { item: MediaItemDetail }) {
   )
 }
 
-const EBOOK_SOURCES = new Set(['pdf', 'mobi', 'azw3', 'epub'])
-const AUDIOBOOK_SOURCES = new Set(['mp3', 'wma', 'aac', 'ogg', 'opus', 'm4a', 'm4b', 'flac', 'wav'])
-const bookTypeForSource = (source: string): BookType | undefined => {
-  if (EBOOK_SOURCES.has(source)) return 'ebook'
-  if (AUDIOBOOK_SOURCES.has(source)) return 'audiobook'
-  return undefined
-}
 
 // BookEditionsPanel makes medium a first-class target. Ebook and audiobook
 // are peers with their own profiles, files, search buttons, and automation;
@@ -1944,6 +1939,7 @@ export function MediaDetailPage() {
           </details>
         </section>
       )}
+      {m.kind === 'series' && <BingeSeriesPanel key={`binge-${m.id}`} item={m} />}
       {m.kind === 'series' && <AfterWatchingPanel key={`after-watching-${m.id}`} itemId={m.id} title={m.title} />}
 
       <FilesPanel key={`files-${m.id}`} item={m} onChanged={() => {
