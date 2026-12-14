@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Binge plans offload behind the group · 0.64.0
+
+An active binge plan now offloads the episodes its group has finished with, as ordinary offloads you can follow in Storage and undo with Re-acquire. An episode goes only when the plan downloaded every file of it, every member it waits for has watched it, it is Keep after episodes behind the trail, an hour has passed since a *mark watched*, nobody is rewatching it or watching it outside the plan, and Cinema's latest snapshot for each of those members is under an hour old and agrees. Without that snapshot Cinema shows the episode as kept (`sync`), so nothing is deleted while Cinema is unreachable. Files you already had are never the plan's to delete; while a plan is open, the show's after-watching rule skips the plan's files and takes them back when the plan ends. A complete plan ends once its last offload has finished, and ending a plan cancels offloads that have not started ([ADR 0033](docs/adr/0033-binge-plans.md) §5).
+
 ## Binge plans download ahead of the group · 0.63.0
 
 An approved binge plan now downloads what its group is about to watch: each member's next episode first, then the rest of the window while the plan's files and downloads fit its budget, never past the store's free-space floor. Exact episodes come first; a season pack only when no episode release exists and the pack fits what is left of the budget. A failed download is blocklisted and retried on its own with growing waits. A show the plan adds is in the new **Binge plan** monitoring mode and wants only what its plan admits; a show you already had keeps its mode. Cinema's `binge_status` now gives every episode a state (downloading with progress, searching, waiting for space, outside the window). Ending a plan cancels its unfinished downloads and its files become ordinary library files. Offloading behind the group is next ([ADR 0033](docs/adr/0033-binge-plans.md)).

@@ -26,6 +26,9 @@ import (
 //     re-acquired one lets the rule take it again);
 //   - split a multi-episode file: it goes only when every episode on it
 //     qualifies;
+//   - touch a file an open binge plan acquired (it carries the plan's id):
+//     the plan decides those (ADR 0033 §5), and they come back under the
+//     rule when the plan ends;
 //   - run through a Cinema that would drop the title's watch history (no
 //     offload feature): the run stops for review instead;
 //   - compete with an import or a playback on the same device: the run waits.
@@ -307,7 +310,18 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 		}
 		return a.EpisodeNumber < b.EpisodeNumber
 	})
-	onDisk := func(e domain.Episode) bool { return !e.Offloaded() && len(files[e.ID]) > 0 }
+	// A file carrying a binge plan's id belongs to that open plan, which
+	// decides its offload (ADR 0033 §5): the rule skips it as if it were not
+	// here. When the plan ends the id is cleared and the rule applies again.
+	planHeld := func(e domain.Episode) bool {
+		for _, f := range files[e.ID] {
+			if f.BingePlanID != 0 {
+				return true
+			}
+		}
+		return false
+	}
+	onDisk := func(e domain.Episode) bool { return !e.Offloaded() && len(files[e.ID]) > 0 && !planHeld(e) }
 
 	if rule.Mode == "episodes" {
 		var watched []domain.Episode
@@ -388,6 +402,11 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 		}
 		sort.Ints(numbers)
 		for _, n := range numbers {
+			// A season Offload deletes every file of the season, so a season
+			// holding a plan's file is neither counted nor targeted.
+			if slices.ContainsFunc(seasonEps[n], planHeld) {
+				continue
+			}
 			var last time.Time
 			all, here := true, false
 			for _, e := range seasonEps[n] {
@@ -624,11 +643,12 @@ func (s *Service) runAfterWatchingRule(ctx context.Context, rule sqlite.AfterWat
 	var ready []prepared
 	for _, t := range plan.Targets {
 		req := OffloadRequest{ItemID: rule.ItemID, Scope: t.Scope, Season: t.Season, EpisodeID: t.EpisodeID}
-		p, e := s.PreviewOffload(ctx, req)
+		op, e := s.planOffload(ctx, req)
 		if e != nil {
 			s.log.Info("after watching: target skipped", "item", rule.ItemID, "target", t.Label, "err", e)
 			continue
 		}
+		p := op.preview
 		if p.CinemaWarning {
 			return park("needs_review", "Cinema does not keep watch history for offloaded titles; offload these yourself if that is fine: "+p.Cinema)
 		}
@@ -641,6 +661,11 @@ func (s *Service) runAfterWatchingRule(ctx context.Context, rule sqlite.AfterWat
 		// The preview widens a multi-episode file; the plan already only
 		// chose whole files, so any widening means the files changed.
 		if len(p.Widened) > 0 && !subset(p.Widened, t.Episodes) {
+			continue
+		}
+		// The Offload deletes only the files the rule chose, never a file a
+		// binge plan acquired since (ADR 0033 §5).
+		if !afterWatchingOwnsOffload(op, t) {
 			continue
 		}
 		req.RequestID, req.PlanFingerprint = afterWatchingRequestID(rule.ItemID, t), p.Fingerprint
@@ -668,6 +693,23 @@ func (s *Service) runAfterWatchingRule(ctx context.Context, rule sqlite.AfterWat
 		return s.db.DismissAfterWatchingRun(ctx, id)
 	}
 	return nil
+}
+
+// afterWatchingOwnsOffload reports whether every media file the Offload
+// would delete is one the rule chose and none carries a binge plan's id.
+func afterWatchingOwnsOffload(plan *offloadPlan, t AfterWatchingTarget) bool {
+	planned := map[int64]bool{}
+	for _, f := range plan.item.Files {
+		if f.BingePlanID != 0 {
+			planned[f.ID] = true
+		}
+	}
+	for _, f := range plan.files {
+		if f.Kind == "media" && (!slices.Contains(t.fileIDs, f.FileID) || planned[f.FileID]) {
+			return false
+		}
+	}
+	return true
 }
 
 func subset(a, b []string) bool {

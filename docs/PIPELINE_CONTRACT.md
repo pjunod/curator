@@ -837,7 +837,8 @@ Curator 0.61.0 answers every plan event below, `binge_sync` and
 `binge_status`. Curator 0.63.0 acquires for plans: every regular episode is
 in `episodes` (`downloading`, `searching`, `waiting_space` and
 `not_in_window` included), and `waiting` can be `floor` or
-`pack_over_budget`. Offloading behind the group is not built yet.
+`pack_over_budget`. Curator 0.64.0 offloads behind the group (ADR 0033 §5)
+and adds the `kept` reason `sync`.
 
 #### Delivery
 
@@ -1007,6 +1008,14 @@ plan for that show:
     - `skip_wait`
     - `in_progress`
     - `held`, which names no one
+    - `sync`: the watch rules let it go, but Curator has no `binge_sync`
+      entry under an hour old for every required member that agrees, so
+      it is not offloaded (cinema unreachable, or a snapshot not yet
+      sent). Added in curator 0.64.0.
+    - `offload_unavailable`: the watch rules let it go, but an offload
+      would make cinema drop the title's watch history (cinema does not
+      advertise the offload feature), so no plan offloads. A `complete`
+      plan then ends. Added in curator 0.64.0.
   - `ready`
   - `downloading`, with `progress`
   - `searching`

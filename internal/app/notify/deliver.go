@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -354,12 +355,23 @@ func (d *Dispatcher) refreshFeatures(ctx context.Context, cfg ports.NotifierConf
 		cfg.Features = last.features
 		return d.new(cfg), true
 	}
+	features, err := d.probeFeatures(ctx, cfg, prober)
+	if err != nil {
+		return target, false
+	}
+	cfg.Features = features
+	return d.new(cfg), true
+}
+
+// probeFeatures reads what Cinema supports now, remembers it as confirmed
+// and stores it.
+func (d *Dispatcher) probeFeatures(ctx context.Context, cfg ports.NotifierConfig, prober ports.FeatureProber) ([]string, error) {
 	pctx, cancel := context.WithTimeout(ctx, d.sendTimeout)
 	features, err := prober.ProbeFeatures(pctx)
 	cancel()
 	if err != nil {
 		d.log.Info("notify: cinema features not re-read", "notifier", cfg.ID, "err", err)
-		return target, false
+		return nil, err
 	}
 	d.mu.Lock()
 	if d.featuresRead == nil {
@@ -370,8 +382,35 @@ func (d *Dispatcher) refreshFeatures(ctx context.Context, cfg ports.NotifierConf
 	if err := d.db.SetNotifierFeatures(ctx, cfg.ID, features); err != nil {
 		d.log.Warn("notify: cannot store cinema features", "notifier", cfg.ID, "err", err)
 	}
-	cfg.Features = features
-	return d.new(cfg), true
+	return features, nil
+}
+
+// LacksFeature re-reads now, from every enabled Cinema told of imports, what
+// it supports (as before a moved request, ADR 0028 §7) and names those that
+// lack f. known is false when any of them could not be read: the answer is
+// then unconfirmed and must not decide anything lasting.
+func (d *Dispatcher) LacksFeature(ctx context.Context, f string) (lacking []string, known bool) {
+	notifiers, err := d.db.ListNotifiers(ctx)
+	if err != nil {
+		return nil, false
+	}
+	for _, cfg := range notifiers {
+		if !cfg.Enabled || !cfg.OnImport || !ports.QueuedNotifier(cfg) {
+			continue
+		}
+		prober, ok := d.new(cfg).(ports.FeatureProber)
+		if !ok {
+			return nil, false
+		}
+		features, err := d.probeFeatures(ctx, cfg, prober)
+		if err != nil {
+			return nil, false
+		}
+		if !slices.Contains(features, f) {
+			lacking = append(lacking, cfg.Name)
+		}
+	}
+	return lacking, true
 }
 
 // removedVerdict is what Cinema said of a moved request's removed paths

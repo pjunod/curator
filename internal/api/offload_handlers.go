@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	apigen "github.com/pjunod/monarr/internal/api/gen"
 	"github.com/pjunod/monarr/internal/app/acquisition"
@@ -85,6 +86,12 @@ func (s *Server) PreviewOffload(w http.ResponseWriter, r *http.Request, id int64
 func (s *Server) StartOffload(w http.ResponseWriter, r *http.Request, id int64) {
 	in, ok := decodeOffload(w, r)
 	if !ok {
+		return
+	}
+	// Plan offloads' request ids are reserved (ADR 0033 §5): a person's
+	// request must never join or impersonate one.
+	if in.RequestId != nil && strings.HasPrefix(*in.RequestId, acquisition.BingeRequestPrefix) {
+		writeError(w, http.StatusBadRequest, "requestId may not start with "+acquisition.BingeRequestPrefix)
 		return
 	}
 	op, err := s.deps.Acquisition.StartOffload(r.Context(), offloadRequest(id, in))

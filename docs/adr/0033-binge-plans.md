@@ -1,6 +1,6 @@
 # ADR 0033 — Binge plans: acquire ahead of a named group, offload behind it
 
-**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0; acquisition built in 0.63.0) · **Date:** 2026-12-13 ·
+**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0; acquisition built in 0.63.0; offload built in 0.64.0) · **Date:** 2026-12-13 ·
 **Contract:** [binge](../PIPELINE_CONTRACT.md#48-binge--watch-signals-and-binge_status-proposed) (section 4.8)
 
 **Amends:** [ADR 0028](0028-offload.md) (a second automatic starter of
@@ -206,6 +206,36 @@ is offloaded only when **all** of these hold:
 with the preview fingerprint, history, fences and Cinema sub-deliveries of
 ADR 0028. A multi-episode file goes only when every episode on it qualifies.
 
+*Decided during build (0.64.0):*
+
+- "The plan acquired it" means every file of the episode on disk, every
+  copy included, carries the plan's id. An episode-scope Offload deletes all
+  of them, so an owner's copy beside the plan's file keeps the episode.
+- An episode the watch rules let go but no fresh, agreeing snapshot backs is
+  `kept` with reason `sync` in `binge_status`: nothing is deleted while
+  Cinema is unreachable, and Cinema can say why.
+- Before an offload starts, its episodes' targets are marked acquired, so
+  admission later re-acquires them for a member's backfill as plan-offloaded
+  (§11), even if the reconcile pass never recorded it.
+- Each offload's request id carries the plan and the file ids, under the
+  prefix `binge:`, which a person's Offload may not use. A group whose
+  Offload finished, or that a person stopped, is never started again; new
+  files, after a re-acquire, are a new request. A failed one, or one waiting
+  for review, is retried under a new request (`:r<n>`) after a backoff of 15
+  minutes doubling to 6 hours.
+- A plan's Offload may wait queued. Right before it deletes anything the
+  plan is asked again, under its lock, whether that exact group still goes
+  now; if not (a hold, a rewatch, an unwatched, a stale snapshot, a plan no
+  longer offloading) it is cancelled with nothing deleted, and starts again
+  under a new request once the group goes again. A restart's resume asks
+  the same way. Each pass, and each hold, also cancels the plan's queued
+  offloads whose group no longer goes.
+- An Offload a person's request also joined (same title and files) is never
+  cancelled by the plan, and counts as open until it finishes.
+- The show's after-watching rule treats a file carrying a plan id as not
+  there. A season holding one is neither counted nor offloaded as a season,
+  since a season Offload deletes every file of the season.
+
 **Offloads never go faster to make room.** The budget and the disk floor
 pause acquisition (§6), not the other way round. A `dormant` plan offloads
 nothing, because an empty member set must not read as "everyone has watched".
@@ -266,6 +296,34 @@ and that rule applies again.
 - **What is on disk stays,** as ordinary library files: the plan id is
   cleared from them.
 - **`complete`** becomes `ended` on its own once its last offload has settled.
+  - *Decided during build (0.64.0):* settled means no offload the plan
+    started is still open, every plan file that could go now has its
+    Offload, and no plan file is waiting on something bounded that will let
+    it go: the mark-watched wait, a skip not yet due, a non-member's hold
+    (at most 21 days) or a snapshot. A file kept for `keep_after` or for a
+    member's rewatch in progress does not hold the plan open; when it ends,
+    such files fall to the show's own rule. A `complete` plan whose Cinema
+    stops sending snapshots stays `complete` until they resume or the plan
+    is ended. A failed plan offload, or one waiting for review, is retried,
+    so it does not settle; only a finished one, or one a person stopped,
+    does.
+  - When an Offload would make Cinema drop the title's watch history (a
+    Cinema without the offload feature), plans offload nothing and their
+    episodes are `kept` with reason `offload_unavailable`. An `active` or
+    `caught_up` plan keeps waiting, as with missing snapshots. A `complete`
+    plan asks Cinema again at that moment, as an Offload does before a
+    moved request (ADR 0028 §7); only a read that succeeds and confirms the
+    feature missing settles it. It then ends with `end_reason`
+    `offload_unavailable`, shown in the owner's plan view, and its files
+    fall to the show's own rule. A failed or unknown read keeps it
+    waiting: a transient error never ends a plan. Only the minute pass
+    reads, never a request from Cinema, and a failed or unknown read is not
+    repeated for that plan for 10 minutes. A notifier that cannot probe its
+    features gives an unknown read, so it never ends a plan with
+    `offload_unavailable`.
+  - Ending cancels the plan's offloads not yet started and those waiting
+    for review, unless a person also asked for them; one already deleting
+    finishes.
 
 ### 8. Acquisition: a standing intent with its own targets
 

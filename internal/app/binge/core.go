@@ -453,6 +453,12 @@ const (
 	KeepSkipWait   = "skip_wait"
 	KeepInProgress = "in_progress"
 	KeepHeld       = "held"
+	// KeepSync: the watch rules let it go, but no fresh binge_sync
+	// snapshot of every required member backs it yet (§5, §10).
+	KeepSync = "sync"
+	// KeepUnavailable: an offload would make Cinema drop the title's watch
+	// history (a Cinema without the offload feature).
+	KeepUnavailable = "offload_unavailable"
 )
 
 // Verdict is the watch rules' answer for one ready episode (ADR 0033 §5).
@@ -467,9 +473,8 @@ type Verdict struct {
 }
 
 // Keep answers whether the watch rules of §5 let a ready episode go. The
-// rules that need the file's origin (the plan acquired it) are facts about
-// files and stay with phase 2c's offload pass; it must also require
-// SnapshotAgrees.
+// rules that need the file's origin (the plan acquired it) and the
+// binge_sync snapshot are Offloads'.
 func (p Plan) Keep(e Ep, holds []Hold) Verdict {
 	i, ok := p.index[e]
 	if !ok || p.Active == 0 {
@@ -560,8 +565,8 @@ const SnapshotFresh = time.Hour
 // SnapshotAgrees reports whether the snapshot backs the event state for e:
 // every active member required for it has watched it by the applied events
 // AND has a snapshot entry under an hour old that lists it watched. A
-// missing or stale entry, or any disagreement, means no (§5, §10). Phase
-// 2c's offload requires it together with Keep's Offloadable.
+// missing or stale entry, or any disagreement, means no (§5, §10). Offloads
+// requires it together with Keep's Offloadable.
 func (p Plan) SnapshotAgrees(e Ep, snaps map[string]Snapshot) bool {
 	i, ok := p.index[e]
 	if !ok || p.Active == 0 {
@@ -577,6 +582,167 @@ func (p Plan) SnapshotAgrees(e Ep, snaps map[string]Snapshot) bool {
 		}
 	}
 	return true
+}
+
+// PlanFile is one file of the show on disk: whether it carries this plan's
+// id (§8) and the episodes it covers. An episode outside the plan's regular
+// episodes (a special, or one Curator cannot place) is the zero Ep.
+type PlanFile struct {
+	ID       int64
+	Plan     bool
+	Episodes []Ep
+}
+
+// OffloadGroup is one plan offload: episodes sharing files, every one of
+// them let go, and the files that cover them.
+type OffloadGroup struct {
+	Episodes []Ep
+	Files    []int64
+}
+
+// Offloads is §5's answer for the plan's files on disk.
+type Offloads struct {
+	// Groups go now, in air order of their first episode.
+	Groups []OffloadGroup
+	// Sync names the episodes the watch rules let go that Curator's
+	// binge_sync snapshot does not back yet (missing, an hour old, or
+	// disagreeing): kept, with reason `sync`, until one does.
+	Sync map[Ep]bool
+	// Pending: a plan file that cannot go yet will once something bounded
+	// passes — a wait, a skip not yet due, a non-member's hold or a snapshot
+	// — so a complete plan does not end yet (§7).
+	Pending bool
+	// Unavailable says why no plan offload can run at all (a Cinema that
+	// would drop the watch history); "" when they can. The service fills it.
+	Unavailable string
+}
+
+// Goes reports whether e is in one of the groups that go now.
+func (o Offloads) Goes(e Ep) bool {
+	for _, g := range o.Groups {
+		if slices.Contains(g.Episodes, e) {
+			return true
+		}
+	}
+	return false
+}
+
+// Offloads decides which of the plan's files go behind the trail (§5). An
+// episode is offloaded only when:
+//
+//   - every file of it on disk carries this plan's id: a file that was in the
+//     library already, came from another grab, or replaced the plan's by an
+//     upgrade or a Re-acquire is never the plan's to delete;
+//   - Keep lets it go (watched by everyone required, behind the trail by
+//     keep_after, the wait passed, nobody holding it);
+//   - SnapshotAgrees: a fresh binge_sync entry of every required member
+//     backs the event state;
+//   - every other episode on each of its files qualifies too (a
+//     multi-episode file goes whole or not at all).
+//
+// A plan with no active member offloads nothing (Keep).
+func (p Plan) Offloads(files []PlanFile, holds []Hold, snaps map[string]Snapshot) Offloads {
+	out := Offloads{Sync: map[Ep]bool{}}
+	byEp := map[Ep][]int{}
+	for i, f := range files {
+		for _, e := range f.Episodes {
+			byEp[e] = append(byEp[e], i)
+		}
+	}
+	goes, eventual := map[Ep]bool{}, map[Ep]bool{}
+	for _, e := range p.eps {
+		if !e.Ready || len(byEp[e.Ep]) == 0 {
+			continue
+		}
+		owned := true
+		for _, i := range byEp[e.Ep] {
+			owned = owned && files[i].Plan
+		}
+		if !owned {
+			continue
+		}
+		v := p.Keep(e.Ep, holds)
+		switch {
+		case v.Offloadable && p.SnapshotAgrees(e.Ep, snaps):
+			goes[e.Ep], eventual[e.Ep] = true, true
+		case v.Offloadable:
+			out.Sync[e.Ep], eventual[e.Ep] = true, true
+		case v.Reason == KeepWait || v.Reason == KeepSkipWait || v.Reason == KeepHeld:
+			eventual[e.Ep] = true
+		}
+	}
+	wholeFiles(files, eventual)
+	for e := range goes {
+		if !eventual[e] {
+			delete(goes, e)
+		}
+	}
+	wholeFiles(files, goes)
+	for e := range eventual {
+		if !goes[e] {
+			out.Pending = true
+		}
+	}
+	done := map[Ep]bool{}
+	for _, e := range p.eps {
+		if !goes[e.Ep] || done[e.Ep] {
+			continue
+		}
+		var g OffloadGroup
+		seen := map[int]bool{}
+		queue := []Ep{e.Ep}
+		done[e.Ep] = true
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			g.Episodes = append(g.Episodes, cur)
+			for _, i := range byEp[cur] {
+				if seen[i] {
+					continue
+				}
+				seen[i] = true
+				g.Files = append(g.Files, files[i].ID)
+				for _, o := range files[i].Episodes {
+					if goes[o] && !done[o] {
+						done[o] = true
+						queue = append(queue, o)
+					}
+				}
+			}
+		}
+		slices.SortFunc(g.Episodes, Ep.Compare)
+		slices.Sort(g.Files)
+		out.Groups = append(out.Groups, g)
+	}
+	return out
+}
+
+// wholeFiles drops from set every episode on a file that also covers an
+// episode outside it, until no file is split: a multi-episode file goes only
+// when every episode on it qualifies.
+func wholeFiles(files []PlanFile, set map[Ep]bool) {
+	for changed := true; changed; {
+		changed = false
+		for _, f := range files {
+			in, split := false, false
+			for _, e := range f.Episodes {
+				if set[e] {
+					in = true
+				} else {
+					split = true
+				}
+			}
+			if !in || !split {
+				continue
+			}
+			for _, e := range f.Episodes {
+				if set[e] {
+					delete(set, e)
+					changed = true
+				}
+			}
+		}
+	}
 }
 
 // NeedsReady reports whether an episode the member needs is ready on disk:
@@ -725,6 +891,10 @@ const (
 	EndNoMembers = "no_members"
 	EndDormant   = "dormant"
 	EndComplete  = "complete"
+	// EndOffloadUnavailable: complete, and ended without offloading because
+	// Cinema, read at that moment, would drop offloaded titles' watch
+	// history (§7).
+	EndOffloadUnavailable = "offload_unavailable"
 )
 
 // Dormancy thresholds (§4).
@@ -747,7 +917,10 @@ type Lifecycle struct {
 	// Settled: no plan offload is still due. Complete becomes ended once it
 	// holds (§7).
 	Settled bool
-	Now     time.Time
+	// OffloadUnavailable: Settled only because Cinema, read fresh, cannot
+	// keep offloaded titles' watch history; the plan ends saying so.
+	OffloadUnavailable bool
+	Now                time.Time
 }
 
 // Transition is the decided state.
@@ -782,6 +955,9 @@ func (l Lifecycle) Advance() Transition {
 		return Transition{State: StateDormant, DormantSince: since, Prompt: dormant >= DormantPrompt}
 	case l.Complete:
 		if l.State == StateComplete && l.Settled {
+			if l.OffloadUnavailable {
+				return Transition{State: StateEnded, EndReason: EndOffloadUnavailable}
+			}
 			return Transition{State: StateEnded, EndReason: EndComplete}
 		}
 		return Transition{State: StateComplete}

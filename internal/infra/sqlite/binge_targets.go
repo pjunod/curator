@@ -493,6 +493,34 @@ func (d *DB) EndBingeAcquisition(ctx context.Context, planID int64) (int64, erro
 	return n, tx.Commit()
 }
 
+// MarkBingeAcquired records that the plan acquired these episodes (acquired
+// = 1) before it offloads their files (ADR 0033 §5), so admission later
+// re-acquires them for a member's backfill as the plan's own (§11) even if
+// the reconcile pass never wrote the flag. An episode without a target gets
+// a ready one. Idempotent: a target already marked is not written.
+func (d *DB) MarkBingeAcquired(ctx context.Context, planID, itemID int64, eps [][2]int) error {
+	if len(eps) == 0 {
+		return nil
+	}
+	tx, err := d.W.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := time.Now().UnixMilli()
+	for _, e := range eps {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO binge_targets
+ (plan_id, media_item_id, season, episode, state, acquired, created_at, updated_at)
+ VALUES (?, ?, ?, ?, 'ready', 1, ?, ?)
+ ON CONFLICT (plan_id, season, episode) DO UPDATE SET acquired = 1, revision = binge_targets.revision + 1,
+  updated_at = excluded.updated_at
+ WHERE binge_targets.acquired = 0`, planID, itemID, e[0], e[1], now, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // BingeCancellable is a plan grab not yet downloaded.
 type BingeCancellable struct {
 	ID, MediaItemID int64

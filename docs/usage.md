@@ -1032,6 +1032,10 @@ undo with Re-acquire.
 - Never removed: an unwatched episode, season 0 (specials), or an episode
   whose file arrived after the watch (a re-acquired episode has to be
   watched again).
+- Skipped while a binge plan is open: the files the plan downloaded. The
+  plan offloads those itself (below); when it ends they are ordinary files
+  and this rule takes them again. A season holding one is not offloaded as
+  a season until then.
 
 The sentence beside **Preview episodes** says what the rule removes right
 now; the preview lists it. Turning the rule on asks you to confirm that
@@ -1281,8 +1285,44 @@ mode; a show you already had keeps its mode, and the plan only fills the
 window's missing episodes. Episodes you offloaded yourself are brought back
 only if they were listed when you approved the plan (or a join); episodes
 the plan downloaded and later offloaded come back on their own. Ending a
-plan cancels its downloads that have not finished, and its files become
-ordinary library files.
+plan cancels its downloads that have not finished and its offloads that
+have not started, and its files become ordinary library files.
+
+**Behind the group (0.64.0).** An active, caught-up or complete plan
+offloads the episodes its group has finished with, as ordinary offloads
+you can follow in Activity · Storage and undo with Re-acquire. An episode
+goes only when all of these hold:
+
+- the plan downloaded every file of it (a file you already had, or one an
+  upgrade or your Re-acquire replaced, is never the plan's to delete);
+- every active member it waits for has watched it, and it is at least
+  Keep after episodes behind the trail;
+- an hour has passed since a *mark watched* (a playback watch has no
+  wait);
+- no member is rewatching it and no one outside the plan is watching it
+  (for up to 21 days after their last progress);
+- Cinema's latest snapshot for every member it waits for is under an hour
+  old and agrees. Without one, Cinema shows the episode as kept, reason
+  `sync`, so nothing is deleted while Cinema is unreachable;
+- every other episode on its file qualifies too.
+
+Each offload is of one episode (or the episodes sharing its file) and
+removes, with the video, the subtitles and other sidecar files named after
+it, as any episode Offload does.
+
+A plan's offload can wait in the queue. Right before it deletes anything,
+Curator checks the plan again: if someone started rewatching the episode,
+marked it unwatched, or someone outside the plan started watching it, the
+offload is cancelled with nothing deleted. One that fails is tried again
+later; one you stop is left stopped.
+
+A pending or dormant plan offloads nothing. A complete plan ends once its
+last offload has finished. If Cinema cannot keep watch history for
+offloaded titles, plans offload nothing (episodes show as kept,
+`offload_unavailable`). A complete plan then checks with Cinema once more
+and, if Cinema confirms it, ends with the reason *offload unavailable*,
+leaving its files to the show's own after-watching rule; if Cinema cannot
+be reached, it keeps waiting.
 
 Refresh preserves existing checkboxes. New episodes inherit the season's
 selection, constrained by the Future episodes date when applicable. Episodes
