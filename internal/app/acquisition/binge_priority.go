@@ -37,7 +37,7 @@ const bingePriorityCallTimeout = 5 * time.Second
 // errBingePriorityRefused: Runner answered 404 to the change while the job is
 // still in its queue (it refused and rolled the change back). Curator keeps
 // the priority it last set and tries again on the next pass.
-var errBingePriorityRefused = errors.New("Runner refused the priority change")
+var errBingePriorityRefused = errors.New("the runner refused the priority change")
 
 // clientFailure marks an error from the download client itself (transport,
 // timeout, a refusal it answered with an error): the pass stops talking to
