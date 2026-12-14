@@ -136,7 +136,7 @@ func (s *Server) plurxBinge(w http.ResponseWriter, r *http.Request, body apigen.
 	if s.bingeErr(w, err) {
 		return
 	}
-	s.deps.Log.Info("plurx: "+body.Event, "plan", plan.ID, "user", person.Name, "state", plan.State)
+	s.deps.Log.Info("plurx: binge event", "event", logSafe(body.Event), "plan", plan.ID, "user", logSafe(person.Name), "state", plan.State)
 	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "plan_id": plan.ID, "state": plan.State})
 }
 
