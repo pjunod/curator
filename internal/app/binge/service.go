@@ -12,6 +12,7 @@ import (
 
 	"github.com/pjunod/monarr/internal/app/library"
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
@@ -43,7 +44,15 @@ type Service struct {
 	clockStep time.Duration
 
 	mu    sync.Mutex
-	locks map[int64]*sync.Mutex
+	locks map[int64]*planLock
+}
+
+// planLock is one plan's lock and how many callers hold or wait for it; the
+// entry goes when the last one releases, so the map holds only plans in use
+// and a plan that has ended leaves nothing behind.
+type planLock struct {
+	sync.Mutex
+	refs int
 }
 
 // New returns a Service. lib may be nil (tests): approving a plan for a show
@@ -52,7 +61,7 @@ func New(db *sqlite.DB, lib *library.Service, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{db: db, lib: lib, log: log, now: time.Now, clockStep: 2 * ReconcileInterval, locks: map[int64]*sync.Mutex{}}
+	return &Service{db: db, lib: lib, log: log, now: time.Now, clockStep: 2 * ReconcileInterval, locks: map[int64]*planLock{}}
 }
 
 // lock takes the plan's lock and returns its release.
@@ -60,12 +69,20 @@ func (s *Service) lock(planID int64) func() {
 	s.mu.Lock()
 	l, ok := s.locks[planID]
 	if !ok {
-		l = &sync.Mutex{}
+		l = &planLock{}
 		s.locks[planID] = l
 	}
+	l.refs++
 	s.mu.Unlock()
 	l.Lock()
-	return l.Unlock
+	return func() {
+		l.Unlock()
+		s.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(s.locks, planID)
+		}
+		s.mu.Unlock()
+	}
 }
 
 // Person is a verified Cinema identity (contract §4.8): the issuer is the
@@ -124,17 +141,18 @@ func (s *Service) Start(ctx context.Context, r StartRequest) (domain.BingePlan, 
 	if err != nil || !created {
 		return plan, err
 	}
-	if approver, ok := s.ownerLinked(ctx, r.Person, conn); ok {
-		defer s.lock(plan.ID)()
-		if approved, err := s.approve(ctx, plan, ApproveInput{}, approver); err != nil {
-			// The plan stands as a request; the owner sees it and can
-			// approve it by hand once the show can be added.
-			s.log.Warn("binge: could not approve an owner's plan at once", "plan", plan.ID, "err", err)
-		} else {
-			plan = approved
-		}
+	approver, ok := s.ownerLinked(ctx, r.Person, conn)
+	if !ok {
+		return plan, nil
 	}
-	return plan, nil
+	approved, err := s.approveOutside(ctx, plan.ID, ApproveInput{}, approver)
+	if err != nil {
+		// The plan stands as a request; the owner sees it and can approve
+		// it by hand once the show can be added.
+		s.log.Warn("binge: could not approve an owner's plan at once", "plan", plan.ID, "err", logging.SafeErr(err))
+		return s.ownerPlan(ctx, plan.ID)
+	}
+	return approved, nil
 }
 
 // ownerLinked reports whether the person is linked (ADR 0030 cinema_links)
@@ -214,6 +232,8 @@ type JoinRequest struct {
 //   - an active member: nothing changes (idempotent);
 //   - a paused member, or the requester rejoining their own plan after
 //     leaving: active again at once, at a new `from` if given;
+//   - a person the owner invited when starting the plan in Curator:
+//     active at once, accepting without using an invitation slot;
 //   - an invitation the approval still allows (or the person's own,
 //     already accepted): an active member;
 //   - anyone else, or a pending join repeated: a join awaiting the owner.
@@ -242,6 +262,11 @@ func (s *Service) Join(ctx context.Context, r JoinRequest) (domain.BingePlan, er
 	case state == MemberActive:
 		return plan, nil
 	case state == MemberPaused, state == MemberLeft && m.JoinedBy == "requester":
+		activate(&m, now)
+		err = s.db.SaveBingeMember(ctx, m)
+	case state == MemberInvited:
+		// The owner named them; their own join is the consent (§2), with
+		// no owner decision and no invitation slot.
 		activate(&m, now)
 		err = s.db.SaveBingeMember(ctx, m)
 	case state == MemberPending && r.Invitation == "":
@@ -397,7 +422,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		_, err := s.reconcileLocked(ctx, plan.ID)
 		unlock()
 		if err != nil {
-			s.log.Warn("binge: reconcile failed", "plan", plan.ID, "err", err)
+			s.log.Warn("binge: reconcile failed", "plan", plan.ID, "err", logging.SafeErr(err))
 			errs = append(errs, fmt.Errorf("plan %d: %w", plan.ID, err))
 		}
 	}
@@ -513,28 +538,38 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 	if err := s.db.PruneBingeHolds(ctx, plan.ID, ev.in.Now.Add(-HoldFor)); err != nil {
 		return plan, err
 	}
-	active, paused := 0, 0
+	active, paused, invited := 0, 0, 0
 	for _, m := range ev.members {
 		switch MemberState(m.State) {
 		case MemberActive:
 			active++
 		case MemberPaused:
 			paused++
+		case MemberInvited:
+			invited++
 		}
 	}
+	next := plan
+	if active > 0 && next.AcceptedAt.IsZero() {
+		next.AcceptedAt = ev.in.Now
+	}
 	t := Lifecycle{
-		State: plan.State, Active: active, Paused: paused, Complete: ev.result.Complete,
+		State: plan.State, Active: active, Paused: paused, Invited: invited, Accepted: !next.AcceptedAt.IsZero(),
+		Complete: ev.result.Complete,
 		CaughtUp: ev.result.CaughtUp, DormantSince: plan.DormantSince, Settled: s.offloadsSettled(ev), Now: ev.in.Now,
 	}.Advance()
 	if t.State == StateEnded {
 		return s.end(ctx, plan, t.EndReason)
 	}
-	next := plan
 	next.State, next.DormantSince, next.DormantPrompt = t.State, t.DormantSince, t.Prompt
 	next.Waiting, next.WaitingFor = WaitingNone, nil
-	switch next.State {
-	case StatePending:
+	switch {
+	case next.State == StatePending:
 		next.Waiting = WaitingApproval
+	case next.State == StateDormant && active == 0 && invited > 0:
+		next.Waiting = WaitingInvited
+	}
+	switch next.State {
 	case StateActive, StateCaughtUp:
 		next.Waiting, next.WaitingFor = ev.result.Waiting(Usage{
 			Budget: plan.BudgetBytes, Used: s.planUsage(ev), Next: s.episodeEstimate(ctx, plan),

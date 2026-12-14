@@ -19,7 +19,7 @@ const bingePlanColumns = `p.id, COALESCE(p.media_item_id, 0), p.tmdb_id, COALESC
  p.waiting_for, p.issuer, p.connection_generation, p.requester_user_id, p.requester_name, p.invitations,
  p.invitations_used, p.root_folder_id, p.profile_id, p.lookahead, p.keep_after, p.wait_playback_secs,
  p.wait_mark_secs, p.pause_days, p.skip_days, p.budget_bytes, p.approved_by, p.approved_at, p.dormant_since,
- p.dormant_prompt, p.added_show, p.ended_at, p.end_reason, p.declined_reason, p.created_at, p.updated_at`
+ p.accepted_at, p.dormant_prompt, p.added_show, p.ended_at, p.end_reason, p.declined_reason, p.created_at, p.updated_at`
 
 const bingePlanFrom = ` FROM binge_plans p LEFT JOIN media_items m ON m.id = p.media_item_id`
 
@@ -32,17 +32,17 @@ func timeMs(t time.Time) int64 {
 
 func scanBingePlan(r accountScanner) (domain.BingePlan, error) {
 	var p domain.BingePlan
-	var approved, dormant, ended, created, updated int64
+	var approved, dormant, accepted, ended, created, updated int64
 	var waitingFor string
 	err := r.Scan(&p.ID, &p.MediaItemID, &p.TmdbID, &p.Title, &p.State, &p.Waiting, &waitingFor, &p.Issuer,
 		&p.ConnectionGeneration, &p.RequesterUserID, &p.RequesterName, &p.Invitations, &p.InvitationsUsed,
 		&p.RootFolderID, &p.ProfileID, &p.Lookahead, &p.KeepAfter, &p.WaitPlaybackSecs, &p.WaitMarkSecs,
-		&p.PauseDays, &p.SkipDays, &p.BudgetBytes, &p.ApprovedBy, &approved, &dormant, &p.DormantPrompt,
+		&p.PauseDays, &p.SkipDays, &p.BudgetBytes, &p.ApprovedBy, &approved, &dormant, &accepted, &p.DormantPrompt,
 		&p.AddedShow, &ended, &p.EndReason, &p.DeclinedReason, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
-	p.ApprovedAt, p.DormantSince = msTime(approved), msTime(dormant)
+	p.ApprovedAt, p.DormantSince, p.AcceptedAt = msTime(approved), msTime(dormant), msTime(accepted)
 	if waitingFor != "" {
 		p.WaitingFor = strings.Split(waitingFor, ",")
 	}
@@ -161,11 +161,11 @@ func (d *DB) OpenBingePlans(ctx context.Context) ([]domain.BingePlan, error) {
 }
 
 // BingePlansForPerson returns the open plans a Cinema person requested or
-// belongs to (pending, active or paused).
+// belongs to (invited, pending, active or paused).
 func (d *DB) BingePlansForPerson(ctx context.Context, issuer, userID string) ([]domain.BingePlan, error) {
 	return d.queryBingePlans(ctx, `WHERE `+openBingePlan+` AND p.issuer = ?1 AND (p.requester_user_id = ?2 OR EXISTS
  (SELECT 1 FROM binge_members b WHERE b.plan_id = p.id AND b.issuer = ?1 AND b.user_id = ?2
-   AND b.state IN ('pending','active','paused'))) ORDER BY p.id`, issuer, userID)
+   AND b.state IN ('invited','pending','active','paused'))) ORDER BY p.id`, issuer, userID)
 }
 
 // ErrBingePlanClosed is returned when a write would change a plan that has
@@ -183,11 +183,11 @@ func (d *DB) SaveBingePlan(ctx context.Context, p domain.BingePlan) error {
 	res, err := d.W.ExecContext(ctx, `UPDATE binge_plans SET media_item_id = ?, state = ?, waiting = ?,
  waiting_for = ?, root_folder_id = ?, profile_id = ?, lookahead = ?, keep_after = ?, wait_playback_secs = ?,
  wait_mark_secs = ?, pause_days = ?, skip_days = ?, budget_bytes = ?, approved_by = ?, approved_at = ?,
- dormant_since = ?, dormant_prompt = ?, added_show = ?, ended_at = ?, end_reason = ?, declined_reason = ?,
+ dormant_since = ?, accepted_at = ?, dormant_prompt = ?, added_show = ?, ended_at = ?, end_reason = ?, declined_reason = ?,
  updated_at = ? WHERE id = ? AND state NOT IN ('ended','declined')`,
 		item, p.State, p.Waiting, strings.Join(p.WaitingFor, ","), p.RootFolderID, p.ProfileID, p.Lookahead,
 		p.KeepAfter, p.WaitPlaybackSecs, p.WaitMarkSecs, p.PauseDays, p.SkipDays, p.BudgetBytes, p.ApprovedBy,
-		timeMs(p.ApprovedAt), timeMs(p.DormantSince), p.DormantPrompt, p.AddedShow, timeMs(p.EndedAt),
+		timeMs(p.ApprovedAt), timeMs(p.DormantSince), timeMs(p.AcceptedAt), p.DormantPrompt, p.AddedShow, timeMs(p.EndedAt),
 		p.EndReason, p.DeclinedReason, time.Now().UnixMilli(), p.ID)
 	if err != nil {
 		return err

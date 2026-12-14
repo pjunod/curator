@@ -81,6 +81,21 @@ open means not `ended` or `declined`.
   `binge_leave` when a user leaves, and when a Cinema user is deleted.
 - **Ending.** A plan ends when no active or paused member remains. It is
   `dormant` while members remain but none is active.
+- *Amended during build: owner-started plans invite.* An owner who starts a
+  plan in Curator (§11) names Cinema people Curator has seen in identified
+  watch events. Naming is not consent, so each named person is `invited`:
+  - An invited member counts for nothing (trail, window, pause clock, holds)
+    until they accept.
+  - Their own `binge_join` for that plan makes them active at once. It needs
+    no owner OK and uses no invitation slot.
+  - `binge_status` without show ids lists the plans the asker is invited
+    to, marked `invited: true`, so Cinema can offer them.
+  - Until a member is active, the plan is `dormant` with waiting `invited`.
+    The 30- and 90-day dormancy clocks start only once someone has accepted
+    at least once (`accepted_at`), so an unanswered invitation never ends the
+    plan.
+  - A plan with invited members remaining is not ended for having no
+    members.
 - **No Curator account is needed:** a member is a Cinema person. A Curator
   account linked to that identity (ADR 0030) sees the plan in its requests
   view, and linking grants nothing more.
@@ -103,10 +118,12 @@ plan.
   latest watch, stops waiting for that member after `skip_days` (default 7),
   or at once if Cinema sends `skipped` for it. Without this, one skipped
   episode would hold the trail, and so the budget, for good.
-  - *Decided during build:* `skip_days` counts from that latest watch, the
-    one that put the episode behind them, and never applies to their next
-    episode or later. A member who sampled E6 early and then went back to E2
-    still holds E3 to E5.
+  - *Decided during build:* `skip_days` applies only to an episode behind
+    their most recent watch and never to their next episode or later. It
+    counts from their earliest watch of a later episode, the first sign they
+    had moved past it. A member who sampled E6 early and then went back to E2
+    still holds E3 to E5. A member who missed E4 on the way to E15 stops
+    holding it `skip_days` after watching E5, not after E15.
 - **Lead:** the furthest *next* of any active member.
 - **Trail:** the last episode of the unbroken run, from the earliest active
   member's `from`, that every active member required for it has watched. A

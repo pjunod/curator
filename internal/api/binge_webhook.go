@@ -8,6 +8,7 @@ import (
 	apigen "github.com/pjunod/monarr/internal/api/gen"
 	"github.com/pjunod/monarr/internal/app/binge"
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
@@ -136,7 +137,7 @@ func (s *Server) plurxBinge(w http.ResponseWriter, r *http.Request, body apigen.
 	if s.bingeErr(w, err) {
 		return
 	}
-	s.deps.Log.Info("plurx: binge event", "event", logSafe(body.Event), "plan", plan.ID, "user", logSafe(person.Name), "state", plan.State)
+	s.deps.Log.Info("plurx: binge event", "event", logging.Safe(body.Event), "plan", plan.ID, "user", logging.Safe(person.Name), "state", plan.State)
 	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "plan_id": plan.ID, "state": plan.State})
 }
 
@@ -245,7 +246,7 @@ func (s *Server) bingeErr(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, binge.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:
-		s.deps.Log.Warn("binge: request failed", "err", err)
+		s.deps.Log.Warn("binge: request failed", "err", logging.SafeErr(err))
 		writeError(w, http.StatusInternalServerError, "binge plans are unavailable")
 	}
 	return true

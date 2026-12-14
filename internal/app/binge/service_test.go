@@ -393,10 +393,94 @@ func TestOwnerStartNamesSeenPeople(t *testing.T) {
 		t.Fatalf("unknown person: %v", err)
 	}
 	v, err := c.OwnerStart(t.Context(), OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "mia", From: Ep{1, 2}}}}, "Paul")
-	if err != nil || v.State != StateCaughtUp || v.ApprovedBy != "Paul" || v.RequesterUserID != "mia" || v.AddedShow {
+	// Named is not consent: mia is invited, and a plan nobody has accepted
+	// is dormant, waiting for them, with no dormancy clock running.
+	if err != nil || v.State != StateDormant || v.Waiting != WaitingInvited || !v.DormantSince.IsZero() ||
+		v.ApprovedBy != "Paul" || v.RequesterUserID != "mia" || v.AddedShow || v.Members[0].State != string(MemberInvited) {
 		t.Fatalf("owner start: %+v %v", v.BingePlan, err)
+	}
+	c.at = c.at.Add(200 * 24 * time.Hour)
+	c.reconcile(t, v.ID)
+	st, err := c.PersonStatus(t.Context(), Person{Issuer: issuer, UserID: "mia"})
+	plans, _ := st["plans"].([]map[string]any)
+	if err != nil || len(plans) != 1 || plans[0]["invited"] != true || plans[0]["state"] != StateDormant || plans[0]["waiting"] != WaitingInvited {
+		t.Fatalf("invited status after 200 days: %+v %v", st, err)
+	}
+	// Her own join accepts: active at once, no owner decision, no slot.
+	plan, err := c.Join(t.Context(), JoinRequest{Person: Person{Issuer: issuer, UserID: "mia"}, PlanID: v.ID})
+	if err != nil || plan.State != StateCaughtUp || plan.Waiting != WaitingNone || plan.InvitationsUsed != 0 || plan.AcceptedAt.IsZero() {
+		t.Fatalf("invited join: %+v %v", plan, err)
 	}
 	if _, err := c.OwnerStart(t.Context(), OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "mia"}}}, "Paul"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second plan for the show: %v", err)
+	}
+}
+
+// A show that cannot be added leaves no plan behind, so the owner can retry
+// once it can be (R3).
+func TestOwnerStartWithoutTheShowLeavesNoPlan(t *testing.T) {
+	c, db := newService(t)
+	other, err := db.CreateMediaItem(t.Context(), domain.MediaItem{Kind: domain.KindSeries, Title: "Other", IDs: domain.ExternalIDs{TMDB: 99}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ApplyPlurxWatchEvent(t.Context(), sqlite.PlurxWatchEvent{Kind: sqlite.WatchWatched, MediaItemID: other,
+		Issuer: issuer, UserID: "mia", Username: "Mia", Season: 1, Episode: 1, At: c.at, Seq: 1}); err != nil {
+		t.Fatal(err)
+	}
+	in := OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "mia"}}}
+	if _, err := c.OwnerStart(t.Context(), in, "Paul"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("no library: %v", err)
+	}
+	if plans, err := db.ListBingePlans(t.Context()); err != nil || len(plans) != 0 {
+		t.Fatalf("a failed owner start left %+v %v", plans, err)
+	}
+	show(t, db, false)
+	if _, err := c.OwnerStart(t.Context(), in, "Paul"); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+}
+
+// The per-plan lock map holds only plans in use: an ended plan leaves no
+// entry behind.
+func TestPlanLocksArePruned(t *testing.T) {
+	c, db := newService(t)
+	plan := c.approved(t, show(t, db, false))
+	if _, err := c.End(t.Context(), plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.locks) != 0 {
+		t.Fatalf("locks = %v", c.locks)
+	}
+}
+
+// Approving re-reads the plan under its lock after adding the show: a plan
+// declined meanwhile is not approved (R2).
+func TestApproveRechecksUnderTheLock(t *testing.T) {
+	c, db := newService(t)
+	plan, _ := c.Start(t.Context(), StartRequest{Person: Person{Issuer: issuer, UserID: "sam"}, ItemID: show(t, db, false), TmdbID: 7})
+	release := c.lock(plan.ID)
+	done := make(chan error, 1)
+	go func() { _, err := c.Approve(t.Context(), plan.ID, ApproveInput{}, "Paul"); done <- err }()
+	// Approve has read the plan as pending and now waits for the lock.
+	for {
+		c.mu.Lock()
+		refs := c.locks[plan.ID].refs
+		c.mu.Unlock()
+		if refs == 2 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cur, _ := db.GetBingePlan(t.Context(), plan.ID)
+	cur.State, cur.DeclinedReason, cur.Waiting = StateDeclined, "no", WaitingNone
+	if err := db.SaveBingePlan(t.Context(), cur); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-done; !errors.Is(err, ErrConflict) {
+		t.Fatalf("approve after a decline: %v", err)
 	}
 }

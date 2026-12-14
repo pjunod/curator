@@ -4470,8 +4470,12 @@ paths:
       summary: Start a plan in Curator, approved by that act (owner, ADR 0033 §11)
       description: >
         Members are Cinema people Curator has seen in identified watch events
-        (GET /binge/people); the first is the requester. The show is added to
-        the library, unmonitored, when Curator does not have it.
+        (GET /binge/people); the first is the requester. Each is `invited`,
+        not active: they count for nothing until their own `binge_join`
+        accepts, and until someone has, the plan is `dormant` with waiting
+        `invited` and no dormancy clock. The show is added to the library,
+        unmonitored, when Curator does not have it, before the plan is
+        created, so a show that cannot be added leaves no plan behind.
       requestBody:
         required: true
         content:
@@ -4590,7 +4594,8 @@ paths:
         contract §4.8): `binge_start`, `binge_join`, `binge_leave`,
         `binge_end`, `holder` and `binge_sync` answer the plan's `state`;
         `binge_status` is a direct read of a show's plan, or of the asker's
-        plans and `plan_shows` when no show ids are given.
+        plans (those they are invited to marked `invited: true`) and
+        `plan_shows` when no show ids are given.
       requestBody:
         required: true
         content:
@@ -7615,7 +7620,10 @@ components:
           description: binge_start only. How many invitations Cinema sent; never who.
         invitation:
           type: string
-          description: binge_join only. The invitation id being accepted.
+          description: >
+            binge_join only. The invitation id being accepted. A person the
+            owner invited when starting the plan in Curator accepts by joining
+            without one.
         holder_ref:
           type: string
           description: holder only. Cinema's HMAC of the plan and the user; names no one.

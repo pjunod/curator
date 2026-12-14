@@ -83,6 +83,10 @@ const (
 	MemberPaused   MemberState = "paused"
 	MemberLeft     MemberState = "left"
 	MemberDeclined MemberState = "declined" // a join the owner refused
+	// MemberInvited: named by the owner when starting a plan from Curator,
+	// not yet accepted. An invited member counts for nothing (trail, window,
+	// pause, holds) until their own binge_join makes them active.
+	MemberInvited MemberState = "invited"
 )
 
 // Member is one plan member with their watches of this show. Only identified
@@ -99,8 +103,8 @@ type Member struct {
 type Policy struct {
 	Lookahead int
 	KeepAfter int
-	// SkipDays: an unwatched episode behind a member's watches stops waiting
-	// for them this long after their first watch past it.
+	// SkipDays: an unwatched episode behind a member's most recent watch stops
+	// waiting for them this long after their earliest watch past it.
 	SkipDays     int
 	WaitPlayback time.Duration
 	WaitMark     time.Duration
@@ -271,11 +275,20 @@ func (p *Plan) calc(m Member) *memberCalc {
 	}
 	// Skips (§3): an unwatched episode at or after `from` stops waiting for
 	// the member at once on an explicit `skipped`. skip_days applies only to
-	// an episode BEHIND their most recent watch, counted from that watch,
-	// which is what put it behind them; their next episode and everything
-	// after it are never skipped by time. So a member who sampled E6 early
-	// and then went back to E2 and E3 still holds E4 and E5.
+	// an episode BEHIND their most recent watch, counted from their EARLIEST
+	// watch of a later episode, the first sign they had moved past it; their
+	// next episode and everything after it are never skipped by time. So a
+	// member who sampled E6 early and then went back to E2 and E3 still holds
+	// E4 and E5, and a member who missed E4 on the way to E15 stops holding
+	// it skip_days after they watched E5.
 	skipAfter := time.Duration(p.in.Policy.SkipDays) * 24 * time.Hour
+	past := make([]time.Time, n+1) // past[i]: earliest watch of an episode after i-1
+	for i := n - 1; i >= c.fromIdx; i-- {
+		past[i] = past[i+1]
+		if w := m.Watches[p.eps[i].Ep]; c.watched[i] && (past[i].IsZero() || w.Watched.Before(past[i])) {
+			past[i] = w.Watched
+		}
+	}
 	for i := c.fromIdx; i < n; i++ {
 		if c.watched[i] {
 			continue
@@ -285,7 +298,7 @@ func (p *Plan) calc(m Member) *memberCalc {
 			c.skipped[i] = true
 		case i >= start-1:
 			// at or after their position: never skipped by time
-		case !p.in.Now.Before(latest.Add(skipAfter)):
+		case !p.in.Now.Before(past[i+1].Add(skipAfter)):
 			c.skipped[i] = true
 		default:
 			c.skipWait[i] = true
@@ -612,6 +625,8 @@ const (
 	WaitingApproval = "approval"
 	WaitingSpace    = "space"
 	WaitingGroup    = "group"
+	// WaitingInvited: no member is active and some are still invited.
+	WaitingInvited = "invited"
 )
 
 // Waiting answers the budget's waiting reason (§3, §6). At the budget, when
@@ -712,11 +727,15 @@ const (
 
 // Lifecycle is what decides a plan's next state.
 type Lifecycle struct {
-	State          string
-	Active, Paused int
-	Complete       bool
-	CaughtUp       bool
-	DormantSince   time.Time
+	State                   string
+	Active, Paused, Invited int
+	// Accepted: some member has been active at least once. Until then the
+	// dormancy clocks do not run, so an owner-started plan nobody has
+	// accepted yet never ends for dormancy.
+	Accepted     bool
+	Complete     bool
+	CaughtUp     bool
+	DormantSince time.Time
 	// Settled: no plan offload is still due. Complete becomes ended once it
 	// holds (§7).
 	Settled bool
@@ -737,10 +756,12 @@ func (l Lifecycle) Advance() Transition {
 	switch {
 	case !Open(l.State):
 		return t
-	case l.Active+l.Paused == 0:
+	case l.Active+l.Paused+l.Invited == 0:
 		return Transition{State: StateEnded, EndReason: EndNoMembers}
 	case l.State == StatePending:
 		return t
+	case l.Active == 0 && !l.Accepted:
+		return Transition{State: StateDormant}
 	case l.Active == 0:
 		since := l.DormantSince
 		if since.IsZero() {

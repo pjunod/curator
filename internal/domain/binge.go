@@ -34,6 +34,9 @@ type BingePlan struct {
 	ApprovedAt           time.Time `json:"approvedAt"`
 	DormantSince         time.Time `json:"dormantSince"`
 	DormantPrompt        bool      `json:"dormantPrompt"`
+	// AcceptedAt: when a member was first active; zero while every member
+	// is still only invited.
+	AcceptedAt time.Time `json:"acceptedAt"`
 	// AddedShow: approval added the show to the library for this plan.
 	AddedShow      bool      `json:"addedShow"`
 	EndedAt        time.Time `json:"endedAt"`

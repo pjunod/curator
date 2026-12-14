@@ -4472,7 +4472,7 @@ type PlurxWatchedEvent struct {
 	HolderRef *string `json:"holder_ref,omitempty"`
 	Imdb      *string `json:"imdb,omitempty"`
 
-	// Invitation binge_join only. The invitation id being accepted.
+	// Invitation binge_join only. The invitation id being accepted. A person the owner invited when starting the plan in Curator accepts by joining without one.
 	Invitation *string `json:"invitation,omitempty"`
 
 	// Invitations binge_start only. How many invitations Cinema sent; never who.

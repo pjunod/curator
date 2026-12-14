@@ -888,7 +888,8 @@ are answered with the plan's `state`. Unlike a watch, a plan event whose
 identity cannot be verified against the connected Cinema is refused with
 `403`: members are Cinema identities and never match by name. The owner
 decides plans at `/api/v1/binge/plans`, and can start one there for
-Cinema people seen in identified watches (`/api/v1/binge/people`). Plans do not download or offload
+Cinema people seen in identified watches (`/api/v1/binge/people`), who are
+invited and accept by sending `binge_join`. Plans do not download or offload
 anything yet.
 
 ### `reacquire` and `reacquire_status` (0.49.0)

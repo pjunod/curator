@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	apigen "github.com/pjunod/monarr/internal/api/gen"
 	"github.com/pjunod/monarr/internal/app/acquisition"
 	"github.com/pjunod/monarr/internal/app/binge"
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
@@ -97,7 +97,7 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Not in the library. Say so plainly and do not make Cinema retry it.
 		s.deps.Log.Debug("plurx webhook: no such item",
-			"kind", kind, "tmdb", tmdb, "imdb", imdb)
+			"kind", kind, "tmdb", tmdb, "imdb", logging.Safe(imdb))
 		writeJSON(w, http.StatusOK, map[string]any{"matched": false})
 		return
 	}
@@ -141,12 +141,12 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 		// at once rather than at the next reconcile pass. The watch is
 		// already recorded, so a failure here is the pass's to repair.
 		if err := s.bingeService().TouchShow(r.Context(), itemID, binge.Person{Issuer: issuer, UserID: userID}); err != nil {
-			s.deps.Log.Warn("plurx webhook: binge plan not re-evaluated", "item", itemID, "err", err)
+			s.deps.Log.Warn("plurx webhook: binge plan not re-evaluated", "item", itemID, "err", logging.SafeErr(err))
 		}
 	}
 	s.deps.Log.Info("plurx: watch event",
-		"event", logSafe(kindOfEvent), "item", itemID, "kind", logSafe(string(body.Kind)),
-		"user", logSafe(ev.Username), "identified", userID != "",
+		"event", logging.Safe(kindOfEvent), "item", itemID, "kind", logging.Safe(string(body.Kind)),
+		"user", logging.Safe(ev.Username), "identified", userID != "",
 		"season", ev.Season, "episode", ev.Episode, "seq", ev.Seq, "applied", applied)
 	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "mediaItemId": itemID, "applied": applied})
 }
@@ -179,7 +179,7 @@ func (s *Server) plurxIdentity(w http.ResponseWriter, r *http.Request, body apig
 		// final), so it is kept by username, which can never count for a plan,
 		// and the mismatch is logged for the owner to reconnect.
 		s.deps.Log.Warn("plurx webhook: issuer is not the connected Cinema; keeping the watch by username",
-			"issuer", logSafe(*body.Issuer), "connected", logSafe(conn.Issuer))
+			"issuer", logging.Safe(*body.Issuer), "connected", logging.Safe(conn.Issuer))
 		return "", "", true
 	}
 	return *body.Issuer, *body.UserId, true
@@ -226,7 +226,7 @@ func (s *Server) plurxReacquire(w http.ResponseWriter, r *http.Request, body api
 	}
 	itemID, err := s.deps.Store.FindItemByIDs(r.Context(), kind, tmdb, imdb)
 	if err != nil {
-		s.deps.Log.Debug("plurx webhook: no such item", "event", body.Event, "kind", kind, "tmdb", tmdb, "imdb", imdb)
+		s.deps.Log.Debug("plurx webhook: no such item", "event", logging.Safe(body.Event), "kind", kind, "tmdb", tmdb, "imdb", logging.Safe(imdb))
 		notFound(0)
 		return
 	}
@@ -282,16 +282,11 @@ func (s *Server) plurxReacquire(w http.ResponseWriter, r *http.Request, body api
 	if body.User != nil {
 		user = *body.User
 	}
-	s.deps.Log.Info("plurx: "+body.Event, "item", itemID, "scope", scope, "user", user, "state", res.State)
+	s.deps.Log.Info("plurx: request event", "event", logging.Safe(body.Event), "item", itemID, "scope", logging.Safe(scope),
+		"user", logging.Safe(user), "state", res.State)
 	out := map[string]any{"matched": true, "mediaItemId": itemID, "state": res.State}
 	if res.Message != "" {
 		out["message"] = res.Message
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// logSafe strips line breaks from a value Cinema sent before it is logged,
-// so a crafted username or issuer cannot forge extra log lines.
-func logSafe(v string) string {
-	return strings.NewReplacer("\r", " ", "\n", " ").Replace(v)
 }

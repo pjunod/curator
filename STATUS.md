@@ -2,7 +2,7 @@
 
 ## Binge plans: the plan and its rules · 0.61.0
 
-Cinema can ask for a binge plan on a show, or the owner can start one in Curator for Cinema people it has seen watching (`/api/v1/binge/people`). The owner approves, declines or ends it, approves or declines join requests and changes a plan's pause days and budget (`/api/v1/binge/plans`). Curator keeps each plan's members, works out everyone's next episode, the lead, the trail and the window to keep ahead, pauses members who stop watching (counted only while their next episode is ready), and ends plans nobody is in or that stayed dormant for 90 days. Cinema reads all of it with `binge_status`. Nothing is downloaded or offloaded for a plan yet; that is the next release ([ADR 0033](docs/adr/0033-binge-plans.md)).
+Cinema can ask for a binge plan on a show, or the owner can start one in Curator and invite Cinema people it has seen watching (`/api/v1/binge/people`); each joins from Cinema to accept. The owner approves, declines or ends it, approves or declines join requests and changes a plan's pause days and budget (`/api/v1/binge/plans`). Curator keeps each plan's members, works out everyone's next episode, the lead, the trail and the window to keep ahead, pauses members who stop watching (counted only while their next episode is ready), and ends plans nobody is in or that stayed dormant for 90 days. Cinema reads all of it with `binge_status`. Nothing is downloaded or offloaded for a plan yet; that is the next release ([ADR 0033](docs/adr/0033-binge-plans.md)).
 
 ## Cinema users are people, not names · 0.60.2
 

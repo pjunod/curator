@@ -19,7 +19,7 @@ CREATE TABLE binge_plans (
     tmdb_id               INTEGER NOT NULL DEFAULT 0,
     state                 TEXT    NOT NULL CHECK (state IN
         ('pending_approval','active','caught_up','dormant','complete','ended','declined')),
-    -- '' | space | floor | approval | pack_over_budget | group
+    -- '' | space | floor | approval | pack_over_budget | group | invited
     waiting               TEXT    NOT NULL DEFAULT '',
     -- when waiting = group: the members (user_ids, comma-separated) the
     -- episode after the trail still waits for
@@ -45,6 +45,9 @@ CREATE TABLE binge_plans (
     approved_at           INTEGER NOT NULL DEFAULT 0,
     -- when the plan last became dormant (§4); 0 while it is not
     dormant_since         INTEGER NOT NULL DEFAULT 0,
+    -- when a member was first active (0 = never): an owner-started plan whose
+    -- invited members have not accepted yet runs no dormancy clock (§2, §4)
+    accepted_at           INTEGER NOT NULL DEFAULT 0,
     -- set after 30 days dormant: the owner is asked whether to end it
     dormant_prompt        INTEGER NOT NULL DEFAULT 0 CHECK (dormant_prompt IN (0,1)),
     -- approval added the show to the library (it was not there before)
@@ -64,7 +67,8 @@ CREATE UNIQUE INDEX binge_plans_open_tmdb ON binge_plans (tmdb_id)
 
 -- Members are Cinema identities (§2), never inferred from watch history.
 -- `pending` is a join awaiting the owner; `declined` is a join the owner
--- refused. The pause clock (§4) runs only while an episode the member needs
+-- refused; `invited` is a person the owner named when starting the plan in
+-- Curator, who counts for nothing until their own binge_join accepts. The pause clock (§4) runs only while an episode the member needs
 -- is ready: clock_ms is what has accumulated since their last activity, and
 -- clock_ticked_at is when the running clock last counted (0 = stopped). A
 -- tick counts at most a couple of reconcile intervals, so Curator's own
@@ -77,7 +81,7 @@ CREATE TABLE binge_members (
     display_name     TEXT    NOT NULL DEFAULT '',
     from_season      INTEGER NOT NULL DEFAULT 1 CHECK (from_season >= 1),
     from_episode     INTEGER NOT NULL DEFAULT 1 CHECK (from_episode >= 1),
-    state            TEXT    NOT NULL CHECK (state IN ('pending','active','paused','left','declined')),
+    state            TEXT    NOT NULL CHECK (state IN ('invited','pending','active','paused','left','declined')),
     -- requester | invitation | approved (by the owner) | request (a pending join)
     joined_by        TEXT    NOT NULL CHECK (joined_by IN ('requester','invitation','approved','request')),
     invitation       TEXT    NOT NULL DEFAULT '',

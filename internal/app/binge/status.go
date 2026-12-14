@@ -35,7 +35,8 @@ func (s *Service) ShowStatus(ctx context.Context, itemID, tmdbID int64, asker Pe
 }
 
 // PersonStatus answers binge_status without show ids: the asker's open
-// plans in the short form, and plan_shows — every open plan's show, which
+// plans in the short form (including plans they are invited to, marked
+// `invited: true`), and plan_shows — every open plan's show, which
 // Cinema needs to apply the consent rule and to know when to send holder.
 func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]any, error) {
 	open, err := s.db.OpenBingePlans(ctx)
@@ -118,6 +119,13 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 	}
 	if plan.State == StateDeclined {
 		out["declined_reason"] = plan.DeclinedReason
+	}
+	// invited: the owner named the asker when starting the plan and their
+	// binge_join would accept (§2).
+	for _, m := range ev.members {
+		if asker.UserID != "" && m.Issuer == asker.Issuer && m.UserID == asker.UserID && m.State == string(MemberInvited) {
+			out["invited"] = true
+		}
 	}
 	if priv {
 		members := []map[string]any{}

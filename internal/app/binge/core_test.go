@@ -320,9 +320,12 @@ func TestSkipRule(t *testing.T) {
 	// c missed E3: E1, E2 then E4 (latest), 8 days ago in total.
 	missed := member("c", map[Ep]Watch{ep(1, 1): {Watched: now.Add(-10 * day)}, ep(1, 2): {Watched: now.Add(-9 * day)},
 		ep(1, 4): {Watched: now.Add(-8 * day), Source: "playback"}})
-	// d missed E3 too, but E4 was 2 days ago, and E5 (after it) long ago.
+	// d missed E3 too: E4 was 2 days ago, but E5 (after it) long ago.
 	recent := member("d", map[Ep]Watch{ep(1, 1): {Watched: now.Add(-30 * day)}, ep(1, 2): {Watched: now.Add(-29 * day)},
 		ep(1, 5): {Watched: now.Add(-28 * day)}, ep(1, 4): {Watched: now.Add(-2 * day), Source: "playback"}})
+	// e missed E3 and watched E4 (the first past it) only 2 days ago.
+	fresh := member("e", map[Ep]Watch{ep(1, 1): {Watched: now.Add(-30 * day)}, ep(1, 2): {Watched: now.Add(-29 * day)},
+		ep(1, 4): {Watched: now.Add(-2 * day), Source: "playback"}})
 	for _, tc := range []struct {
 		name    string
 		m       Member
@@ -334,7 +337,8 @@ func TestSkipRule(t *testing.T) {
 		{"the episode after an early sample still waits", sampler, ep(1, 4), ep(1, 4), KeepWaitingFor, []string{"b"}},
 		{"and so does the one after it", sampler, ep(1, 5), ep(1, 4), KeepWaitingFor, []string{"b"}},
 		{"behind the latest watch, skip_days past: no longer waits", missed, ep(1, 3), ep(1, 5), "", nil},
-		{"counted from the latest watch, not an older one past it", recent, ep(1, 3), ep(1, 6), KeepSkipWait, []string{"d"}},
+		{"counted from the earliest watch past it, not the latest", recent, ep(1, 3), ep(1, 6), "", nil},
+		{"behind the latest watch, the earliest past it recent: still waits", fresh, ep(1, 3), ep(1, 5), KeepSkipWait, []string{"e"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := Compute(input(eps, a, tc.m))
@@ -344,6 +348,52 @@ func TestSkipRule(t *testing.T) {
 			v := p.Keep(tc.e, nil)
 			if v.Reason != tc.reason || !slices.Equal(v.WaitingFor, tc.waiting) || v.Offloadable != (tc.reason == "") {
 				t.Fatalf("keep = %+v, want %q %v", v, tc.reason, tc.waiting)
+			}
+		})
+	}
+}
+
+// TestSkipRuleMissedEpisode ports the z_test review repro: b watches E1..E15
+// a day apart, missing E4. E4 holds the trail until skip_days after E5, the
+// first watch past it, then the trail moves on.
+func TestSkipRuleMissedEpisode(t *testing.T) {
+	eps := season(1, 20)
+	for i := range eps {
+		eps[i].Ready = true
+	}
+	d0 := now.Add(-100 * day)
+	b := member("b", map[Ep]Watch{})
+	for i := 1; i <= 15; i++ {
+		if i != 4 {
+			b.Watches[ep(1, i)] = Watch{Watched: d0.Add(time.Duration(i) * day), Source: "playback"}
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		at     time.Time
+		trail  Ep
+		behind []string
+		next   Ep
+	}{
+		{"on day 11, six days after E5, the missed E4 holds the trail", d0.Add(11*day + time.Hour), ep(1, 3), []string{"b"}, ep(1, 12)},
+		{"on day 15, ten days after E5, it no longer does", d0.Add(15*day + time.Hour), ep(1, 15), []string{"b"}, ep(1, 16)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Only the watches made by tc.at.
+			m := member("b", map[Ep]Watch{})
+			for e, w := range b.Watches {
+				if w.Watched.Before(tc.at) {
+					m.Watches[e] = w
+				}
+			}
+			in := input(eps, m)
+			in.Now = tc.at
+			p := Compute(in)
+			if p.Trail != tc.trail || !slices.Equal(p.Behind, tc.behind) {
+				t.Fatalf("trail = %v behind %v, want %v %v", p.Trail, p.Behind, tc.trail, tc.behind)
+			}
+			if got := p.Positions["b"].Next; got != tc.next {
+				t.Fatalf("next = %v, want %v", got, tc.next)
 			}
 		})
 	}
@@ -535,12 +585,18 @@ func TestLifecycle(t *testing.T) {
 		{"no member left ends it", Lifecycle{State: StateActive}, Transition{State: StateEnded, EndReason: EndNoMembers}},
 		{"a pending plan whose requester left ends", Lifecycle{State: StatePending}, Transition{State: StateEnded, EndReason: EndNoMembers}},
 		{"pending stays pending", Lifecycle{State: StatePending, Active: 1}, Transition{State: StatePending}},
-		{"no active member: dormant from now", Lifecycle{State: StateActive, Paused: 1, Now: now},
+		{"no active member: dormant from now", Lifecycle{State: StateActive, Paused: 1, Accepted: true, Now: now},
 			Transition{State: StateDormant, DormantSince: now}},
-		{"30 days dormant prompts the owner", Lifecycle{State: StateDormant, Paused: 1, Now: now, DormantSince: now.Add(-31 * day)},
+		{"30 days dormant prompts the owner", Lifecycle{State: StateDormant, Paused: 1, Accepted: true, Now: now, DormantSince: now.Add(-31 * day)},
 			Transition{State: StateDormant, DormantSince: now.Add(-31 * day), Prompt: true}},
-		{"90 days dormant ends", Lifecycle{State: StateDormant, Paused: 1, Now: now, DormantSince: now.Add(-90 * day)},
+		{"90 days dormant ends", Lifecycle{State: StateDormant, Paused: 1, Accepted: true, Now: now, DormantSince: now.Add(-90 * day)},
 			Transition{State: StateEnded, EndReason: EndDormant}},
+		{"invited only, nobody accepted yet: dormant with no clock", Lifecycle{State: StateActive, Invited: 2, Now: now},
+			Transition{State: StateDormant}},
+		{"invited only stays clockless however long it waits", Lifecycle{State: StateDormant, Invited: 1, Now: now.Add(200 * day)},
+			Transition{State: StateDormant}},
+		{"invited only after someone accepted and left: the clock runs", Lifecycle{State: StateActive, Invited: 1, Accepted: true, Now: now},
+			Transition{State: StateDormant, DormantSince: now}},
 		{"a member back wakes it", Lifecycle{State: StateDormant, Active: 1, Now: now, DormantSince: now.Add(-40 * day)},
 			Transition{State: StateActive}},
 		{"complete", Lifecycle{State: StateActive, Active: 1, Complete: true, Settled: true}, Transition{State: StateComplete}},

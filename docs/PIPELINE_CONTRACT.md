@@ -895,8 +895,9 @@ as *asked*, and learns the result through `binge_status`.
   user's watch of the episode.
 - **`skipped`** is sent when a member chooses *Skip this episode*. The episode
   stops waiting for them at once. Without it, an episode behind their most
-  recent watch stops waiting 7 days after that watch; their next episode and
-  everything after it never stop waiting by time.
+  recent watch stops waiting 7 days after their earliest watch of a later
+  episode; their next episode and everything after it never stop waiting by
+  time.
 - **`watched`** gains `source`: `playback` or `mark`. A mark-watched waits
   1 hour before it can cause an offload, so a mistaken *mark season watched*
   can be undone. A playback watch has no wait.
@@ -940,6 +941,9 @@ as *asked*, and learns the result through `binge_status`.
   - With an `invitation` id: accepts the invitation, if the approval allows
     one more.
   - From a paused member: they become active again, and `from` may move.
+  - From a person the owner invited when starting the plan in curator: they
+    accept and become active at once, with no owner decision and no
+    invitation used.
   - From anyone else: a join request, `pending_approval` until the owner says
     yes.
 - **`binge_leave`** takes effect at once and is always allowed. Cinema also
@@ -1016,6 +1020,8 @@ plan for that show:
   - `pack_over_budget`
   - `group`, with `waiting_for` naming the members the episode after the
     trail still waits for
+  - `invited`: an owner-started plan with no active member yet, whose
+    invited members have not accepted (state `dormant`)
 - **Bytes are never included.**
 - **`members` and `waiting_for`** are included only when the asker is a
   member, the requester or a cinema admin (`"admin": true` on the read).
@@ -1027,7 +1033,10 @@ plan for that show:
   {"lookahead":3,"keep_after":1,"pause_days":21}}` for the start dialog.
 - Without `tmdb`, it answers `{"matched": true, "state": "ok", "plans": [...],
   "plan_shows": [...]}`:
-  - `plans` holds the asker's open plans in the short form (no `episodes`).
+  - `plans` holds the asker's open plans in the short form (no `episodes`),
+    including plans the owner started in Curator and invited them to, marked
+    `"invited": true`. Their `binge_join` for such a plan (no `invitation`
+    needed) accepts at once, without the owner.
   - `plan_shows` holds the ids of every open plan's show. Cinema needs them
     to apply the consent rule and to know when to send `holder`.
 

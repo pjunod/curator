@@ -9,6 +9,7 @@ import (
 
 	"github.com/pjunod/monarr/internal/app/library"
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
@@ -56,36 +57,58 @@ func (s *Service) ownerPlan(ctx context.Context, id int64) (domain.BingePlan, er
 
 // Approve approves a pending plan, freezing its policy.
 func (s *Service) Approve(ctx context.Context, id int64, in ApproveInput, approver string) (PlanView, error) {
-	defer s.lock(id)()
-	plan, err := s.ownerPlan(ctx, id)
+	plan, err := s.approveOutside(ctx, id, in, approver)
 	if err != nil {
-		return PlanView{}, err
-	}
-	if plan.State != StatePending {
-		return PlanView{}, fmt.Errorf("%w: only a pending plan can be approved", ErrConflict)
-	}
-	if plan, err = s.approve(ctx, plan, in, approver); err != nil {
 		return PlanView{}, err
 	}
 	return s.view(ctx, plan)
 }
 
-// approve freezes the policy and makes the plan active (the reconcile that
-// follows settles caught_up, dormant or complete). A show Curator does not
-// have is added first, unmonitored with monitoring "none", so nothing but
-// the plan will ever want its episodes: the plan's own `binge` monitor mode
-// and acquisition arrive in phase 2b. The caller holds the plan's lock.
-func (s *Service) approve(ctx context.Context, plan domain.BingePlan, in ApproveInput, approver string) (domain.BingePlan, error) {
+var errNotPending = fmt.Errorf("%w: only a pending plan can be approved", ErrConflict)
+
+// approveOutside approves a pending plan without holding its lock across
+// the library: a show Curator does not have is added first (that can be a
+// slow metadata fetch), then the plan is re-read under its lock and
+// approved only if it is still pending. The caller holds no lock.
+func (s *Service) approveOutside(ctx context.Context, id int64, in ApproveInput, approver string) (domain.BingePlan, error) {
+	plan, err := s.ownerPlan(ctx, id)
+	if err != nil {
+		return plan, err
+	}
+	if plan.State != StatePending {
+		return plan, errNotPending
+	}
 	if err := s.validate(ctx, in); err != nil {
 		return plan, err
 	}
-	if plan.MediaItemID == 0 {
-		item, added, err := s.addShow(ctx, plan, in)
+	itemID, added := plan.MediaItemID, false
+	if itemID == 0 {
+		item, didAdd, err := s.addShow(ctx, plan.TmdbID, in)
 		if err != nil {
 			return plan, err
 		}
-		plan.MediaItemID, plan.AddedShow = item.ID, added
+		itemID, added = item.ID, didAdd
 	}
+	defer s.lock(id)()
+	if plan, err = s.ownerPlan(ctx, id); err != nil {
+		return plan, err
+	}
+	if plan.State != StatePending {
+		return plan, errNotPending
+	}
+	if plan.MediaItemID == 0 {
+		plan.MediaItemID, plan.AddedShow = itemID, added
+	}
+	return s.approveLocked(ctx, plan, in, approver)
+}
+
+// approveLocked freezes the policy and makes the plan active (the reconcile
+// that follows settles caught_up, dormant or complete). The plan's show is
+// already in the library: addShow adds a missing one beforehand,
+// unmonitored with monitoring "none", so nothing but the plan will ever want
+// its episodes (the plan's own `binge` monitor mode and acquisition arrive
+// in phase 2b). The caller holds the plan's lock and has validated in.
+func (s *Service) approveLocked(ctx context.Context, plan domain.BingePlan, in ApproveInput, approver string) (domain.BingePlan, error) {
 	item, err := s.db.GetMediaItemFull(ctx, plan.MediaItemID)
 	if err != nil {
 		return plan, err
@@ -120,20 +143,21 @@ func (s *Service) approve(ctx context.Context, plan domain.BingePlan, in Approve
 			}
 		}
 	}
-	s.log.Info("binge: plan approved", "plan", plan.ID, "item", plan.MediaItemID, "by", approver, "budget", plan.BudgetBytes)
+	s.log.Info("binge: plan approved", "plan", plan.ID, "item", plan.MediaItemID, "by", logging.Safe(approver), "budget", plan.BudgetBytes)
 	return s.reconcileLocked(ctx, plan.ID)
 }
 
-// addShow finds or adds the plan's show and reports whether it added it.
-func (s *Service) addShow(ctx context.Context, plan domain.BingePlan, in ApproveInput) (domain.MediaItem, bool, error) {
-	if id, err := s.db.FindItemByIDs(ctx, domain.KindSeries, plan.TmdbID, ""); err == nil {
+// addShow finds or adds a plan's show and reports whether it added it. It
+// is called holding no plan lock.
+func (s *Service) addShow(ctx context.Context, tmdbID int64, in ApproveInput) (domain.MediaItem, bool, error) {
+	if id, err := s.db.FindItemByIDs(ctx, domain.KindSeries, tmdbID, ""); err == nil {
 		return domain.MediaItem{ID: id}, false, nil
 	}
-	if s.lib == nil || plan.TmdbID == 0 {
+	if s.lib == nil || tmdbID == 0 {
 		return domain.MediaItem{}, false, ErrUnavailable
 	}
 	item, err := s.lib.Add(ctx, library.AddRequest{
-		Kind: domain.KindSeries, TMDBID: plan.TmdbID, RootFolderID: in.RootFolderID,
+		Kind: domain.KindSeries, TMDBID: tmdbID, RootFolderID: in.RootFolderID,
 		QualityProfileID: in.ProfileID, Monitored: false, Monitor: "none",
 	})
 	if err != nil {
@@ -181,7 +205,11 @@ func (s *Service) People(ctx context.Context) ([]sqlite.CinemaPerson, error) {
 
 // OwnerStart starts a plan from Curator, approved by that act (§11). The
 // first member named is the requester; members must be people Curator has
-// seen from the connected Cinema, since membership is never invented.
+// seen from the connected Cinema, since membership is never invented. Each
+// is invited, not active: the owner's word is not their consent (§2), so
+// they count for nothing until their own binge_join accepts. The show is
+// added before the plan exists, so a show that cannot be added leaves no
+// plan behind and the owner can simply retry.
 func (s *Service) OwnerStart(ctx context.Context, in OwnerStartInput, approver string) (PlanView, error) {
 	if in.TmdbID <= 0 || len(in.Members) == 0 {
 		return PlanView{}, fmt.Errorf("%w: a show's tmdb id and at least one member are required", ErrInvalid)
@@ -225,14 +253,15 @@ func (s *Service) OwnerStart(ctx context.Context, in OwnerStartInput, approver s
 		if i == 0 {
 			m.JoinedBy = "requester"
 		}
-		activate(&m, now)
+		m.State = string(MemberInvited)
 		members = append(members, m)
 	}
-	plan := defaultPlan(conn.Issuer, conn.Generation)
-	plan.TmdbID, plan.RequesterUserID, plan.RequesterName = in.TmdbID, members[0].UserID, members[0].Name
-	if id, err := s.db.FindItemByIDs(ctx, domain.KindSeries, in.TmdbID, ""); err == nil {
-		plan.MediaItemID = id
+	item, added, err := s.addShow(ctx, in.TmdbID, in.ApproveInput)
+	if err != nil {
+		return PlanView{}, err
 	}
+	plan := defaultPlan(conn.Issuer, conn.Generation)
+	plan.TmdbID, plan.MediaItemID, plan.RequesterUserID, plan.RequesterName = in.TmdbID, item.ID, members[0].UserID, members[0].Name
 	plan, created, err := s.db.CreateBingePlan(ctx, plan, members[0], members[1:])
 	if err != nil {
 		return PlanView{}, err
@@ -240,11 +269,31 @@ func (s *Service) OwnerStart(ctx context.Context, in OwnerStartInput, approver s
 	if !created {
 		return PlanView{}, fmt.Errorf("%w: the show already has an open plan", ErrConflict)
 	}
-	defer s.lock(plan.ID)()
-	if plan, err = s.approve(ctx, plan, in.ApproveInput, approver); err != nil {
+	plan.AddedShow = added
+	approved, err := s.approveNew(ctx, plan, in.ApproveInput, approver)
+	if err != nil {
 		return PlanView{}, err
 	}
-	return s.view(ctx, plan)
+	return s.view(ctx, approved)
+}
+
+// approveNew approves a plan OwnerStart has just created. Should that fail,
+// the plan is declined rather than left pending, so the show is free for a
+// retry.
+func (s *Service) approveNew(ctx context.Context, plan domain.BingePlan, in ApproveInput, approver string) (domain.BingePlan, error) {
+	defer s.lock(plan.ID)()
+	approved, err := s.approveLocked(ctx, plan, in, approver)
+	if err == nil {
+		return approved, nil
+	}
+	if cur, gerr := s.db.GetBingePlan(ctx, plan.ID); gerr == nil && cur.State == StatePending {
+		cur.State, cur.Waiting, cur.EndedAt = StateDeclined, WaitingNone, s.now()
+		cur.DeclinedReason = "Curator could not approve the plan it started"
+		if derr := s.db.SaveBingePlan(ctx, cur); derr != nil {
+			s.log.Warn("binge: could not decline an owner-started plan after its approval failed", "plan", plan.ID, "err", logging.SafeErr(derr))
+		}
+	}
+	return plan, err
 }
 
 // Decline refuses a pending plan with a reason Cinema shows.

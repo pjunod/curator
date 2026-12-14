@@ -158,6 +158,7 @@ type BingePlan struct {
 	ApprovedBy           string
 	ApprovedAt           int64
 	DormantSince         int64
+	AcceptedAt           int64
 	DormantPrompt        int64
 	AddedShow            int64
 	EndedAt              int64

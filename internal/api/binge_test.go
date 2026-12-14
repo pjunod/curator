@@ -404,8 +404,18 @@ func TestOwnerStartsAPlan(t *testing.T) {
 		t.Fatalf("people: %s", rr.Body.String())
 	}
 	code, v := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396, "members": []map[string]any{{"userId": miaID}}, "pauseDays": 30})
-	if code != 200 || v.State != binge.StateActive || v.PauseDays != 30 || len(v.Members) != 1 {
+	if code != 200 || v.State != binge.StateDormant || v.Waiting != binge.WaitingInvited || v.PauseDays != 30 || len(v.Members) != 1 {
 		t.Fatalf("owner start: %d %+v", code, v.BingePlan)
+	}
+	// binge_status without ids shows mia the plan she is invited to, and
+	// her binge_join accepts it with no owner decision.
+	_, out := postWatched(t, srv, planEvent("binge_status", miaID, "mia", nil))
+	if plans, _ := out["plans"].([]any); len(plans) != 1 || plans[0].(map[string]any)["invited"] != true {
+		t.Fatalf("invited status: %v", out)
+	}
+	_, out = postWatched(t, srv, planEvent("binge_join", miaID, "mia", map[string]any{"plan_id": v.ID}))
+	if out["state"] == binge.StateDormant || out["waiting"] == binge.WaitingInvited {
+		t.Fatalf("invited join: %v", out)
 	}
 	if code, _ := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396, "members": []map[string]any{{"userId": "nobody"}}}); code != http.StatusBadRequest {
 		t.Fatalf("unknown member: %d", code)
