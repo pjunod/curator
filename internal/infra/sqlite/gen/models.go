@@ -105,13 +105,14 @@ type AppMetum struct {
 }
 
 type BingeDownloadOrigin struct {
-	DownloadID int64
-	Generation string
-	PlanID     int64
-	TargetID   sql.NullInt64
-	Season     int64
-	Episode    int64
-	CreatedAt  int64
+	DownloadID     int64
+	Generation     string
+	PlanID         int64
+	TargetID       sql.NullInt64
+	Season         int64
+	Episode        int64
+	CreatedAt      int64
+	RunnerPriority sql.NullInt64
 }
 
 type BingeHold struct {
@@ -218,6 +219,7 @@ type BingeTarget struct {
 	Revision           int64
 	CreatedAt          int64
 	UpdatedAt          int64
+	Priority           int64
 }
 
 type Blocklist struct {

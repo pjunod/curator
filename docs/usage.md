@@ -1288,6 +1288,15 @@ the plan downloaded and later offloaded come back on their own. Ending a
 plan cancels its downloads that have not finished and its offloads that
 have not started, and its files become ordinary library files.
 
+**Runner priority (0.66.0).** With an nzbd (native) download client, a
+plan's downloads go to Runner at priority 100 for an episode a member watches
+next and 50 for the rest of the window, never force, so pausing Runner still
+pauses them. As members watch, Curator moves the plan's queued downloads to
+match and returns them to the show's ordinary priority when the window moves
+past them or the plan ends. A priority you change by hand in Runner is never
+overwritten. Other download clients keep the priority a download was added
+with.
+
 **Behind the group (0.64.0).** An active, caught-up or complete plan
 offloads the episodes its group has finished with, as ordinary offloads
 you can follow in Activity · Storage and undo with Re-acquire. An episode

@@ -96,7 +96,7 @@ func TestCommitPlacementSetsThePlanIDOnlyForPlanImports(t *testing.T) {
 			}
 			ts, _ := db.BingeTargets(ctx, plan.ID)
 			dl, err := db.InsertBingeDownload(ctx, Download{MediaItemID: item, Season: 1, ReleaseTitle: "S.S01E01", State: "downloaded",
-				Protocol: "torrent", Transfer: "x", WantableIDs: []string{"episode:1:1:1"}}, plan.ID, ts[0].ID, 1, 1)
+				Protocol: "torrent", Transfer: "x", WantableIDs: []string{"episode:1:1:1"}}, plan.ID, ts[0].ID, 1, 1, BingePriorityWindow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -187,7 +187,7 @@ func TestBingeImportAllowlistAndCancellable(t *testing.T) {
 	}
 	ts, _ := db.BingeTargets(ctx, plan.ID)
 	dl, err := db.InsertBingeDownload(ctx, Download{MediaItemID: item, Season: 1, ReleaseTitle: "S.S01", State: "downloading",
-		Protocol: "torrent", Transfer: "x", WantableIDs: []string{"season:1:1"}}, plan.ID, ts[0].ID, 1, 0)
+		Protocol: "torrent", Transfer: "x", WantableIDs: []string{"season:1:1"}}, plan.ID, ts[0].ID, 1, 0, BingePriorityWindow)
 	if err != nil {
 		t.Fatal(err)
 	}

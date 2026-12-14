@@ -19,8 +19,12 @@ import (
 
 type bingeAdmissionKey struct{}
 
-// bingeAdmission is the origin a plan grab carries into GrabRequest.
-type bingeAdmission struct{ PlanID, TargetID int64 }
+// bingeAdmission is the origin a plan grab carries into GrabRequest, with
+// the Runner priority its target wants (ADR 0033 §9).
+type bingeAdmission struct {
+	PlanID, TargetID int64
+	Priority         int
+}
 
 // ErrNotBingeAdmitted refuses an automatic grab for a show in the binge
 // monitor mode that the open plan has not admitted (or already covers).
@@ -38,6 +42,9 @@ type BingeTarget struct {
 	// MaxBytes caps an exact-episode release (negative: no cap): the
 	// budget's room, or twice the episode's expected size when larger.
 	MaxBytes int64
+	// Priority is the Runner priority the grab is admitted at (ADR 0033
+	// §9): 100 for an active member's next episode, else 50.
+	Priority int
 }
 
 // BingeOutcome is what one search for a target found.
@@ -111,7 +118,7 @@ func (s *Service) AcquireBingeTarget(ctx context.Context, t BingeTarget) (BingeO
 	if w.OnDisk() || len(s.notInFlight(ctx, []domain.Wantable{w})) == 0 {
 		return BingeOutcome{Covered: true}, nil
 	}
-	ctx = withSearchTrigger(context.WithValue(ctx, bingeAdmissionKey{}, bingeAdmission{t.PlanID, t.ID}), "binge")
+	ctx = withSearchTrigger(context.WithValue(ctx, bingeAdmissionKey{}, bingeAdmission{t.PlanID, t.ID, t.Priority}), "binge")
 	// The plan's own backoff, not the regrab cap, paces its retries: a
 	// failed release is blocklisted, so the next pass takes another.
 	proceed := func() error { return nil }
@@ -235,7 +242,7 @@ func (s *Service) bingeOrigin(ctx context.Context, w domain.Wantable, household 
 	if g.MaxBytes >= 0 && (size <= 0 || size > g.MaxBytes) {
 		return bingeAdmission{}, fmt.Errorf("%w: the release (%d bytes) exceeds what the plan's budget allows (%d)", ErrNotBingeAdmitted, size, g.MaxBytes)
 	}
-	return bingeAdmission{g.PlanID, g.TargetID}, nil
+	return bingeAdmission{g.PlanID, g.TargetID, g.Priority}, nil
 }
 
 // bingeAcquiring is the binge term of the Mon computation for a show: the

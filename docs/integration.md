@@ -181,9 +181,27 @@ carry: job params (§3), a real event stream (§2), and capacity reporting.
 
 **Wire.** `POST /api/v1/jobs` to add · `GET /api/v1/jobs` for the queue ·
 `GET /api/v1/history?since_seq=&limit=100` (the ordered reader, §4) · `GET /api/v1/deliveries?after=&include_accepted=true` (publication facts, §5) · `GET /request-admissions/<token>` (the receipt lookup, §4) · `POST /api/v1/jobs/{id}/actions/delete` ·
-`GET /api/v1/status` for the probe. Auth is a single `Authorization` header:
+`GET /api/v1/status` for the probe · `GET /api/v1/jobs/{id}` and
+`PUT /api/v1/jobs/{id}/priority` for binge plan priority (below). Auth is a single `Authorization` header:
 Bearer when the client has a password and no username, HTTP Basic otherwise.
 Every request carries `X-Nzbd-Client: monarr/<version>`.
+
+**Binge plan priority** ([ADR 0033](adr/0033-binge-plans.md) §9). A binge
+plan's grabs are added at priority **100** for an episode an active member
+watches next and **50** for the rest of the window and backfill — never 900,
+because force runs through Runner's pause and quota and a person's pause must
+win. As members watch, Curator moves the plan's jobs still in Runner's queue
+(on each watch, join or hold, and once a minute) with
+`PUT /api/v1/jobs/{id}/priority`, and puts them back to the show's ordinary
+priority when the window moves past them or the plan ends. It records the
+priority it last set on each job and changes a job only when the wanted
+priority differs and Runner still reports that value: a priority you change by
+hand in Runner is never overwritten, and Curator leaves that job alone from
+then on. A failed call is logged (`binge: could not change a plan grab's
+Runner priority`) and retried on the next pass. Other download client types
+(including nzbd through the NZBGet shim) keep the priority a grab was added
+with. To check, compare a plan grab's `priority` in `GET /api/v1/jobs` with
+the episode's place in the plan.
 
 **Where you configure it.** Settings → **Download clients** → type
 `nzbd (native)`. Fields: `Name`, `Host`, `Port` (default 6789),

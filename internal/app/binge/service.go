@@ -56,6 +56,9 @@ type Service struct {
 	features  FeatureReader
 	admission ports.WorkAdmission
 	wake      chan struct{}
+	// pwake asks the priority worker (acquire.go) for a Runner priority
+	// pass; the pass never runs under a plan lock.
+	pwake chan struct{}
 }
 
 // planLock is one plan's lock and how many callers hold or wait for it; the
@@ -73,7 +76,7 @@ func New(db *sqlite.DB, lib *library.Service, log *slog.Logger) *Service {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Service{db: db, lib: lib, log: log, now: time.Now, clockStep: 2 * ReconcileInterval, locks: map[int64]*planLock{},
-		wake: make(chan struct{}, 1)}
+		wake: make(chan struct{}, 1), pwake: make(chan struct{}, 1)}
 }
 
 // lock takes the plan's lock and returns its release.
@@ -447,9 +450,10 @@ func (s *Service) TouchShow(ctx context.Context, itemID int64, p Person) error {
 	return err
 }
 
-// Reconcile is the minute pass (ADR 0033 §4, §7): pause clocks, dormancy,
-// caught_up and complete, the 90-day end and hold pruning, for every open
-// plan. One plan's failure is logged and never stops the others.
+// Reconcile is the minute pass (ADR 0033 §4, §7, §9): pause clocks,
+// dormancy, caught_up and complete, the 90-day end and hold pruning, for
+// every open plan, then the Runner priority of every plan's queued grabs.
+// One plan's failure is logged and never stops the others.
 func (s *Service) Reconcile(ctx context.Context) error {
 	plans, err := s.db.OpenBingePlans(ctx)
 	if err != nil {
@@ -465,6 +469,9 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("plan %d: %w", plan.ID, err))
 		}
 	}
+	// Runner priority for every plan's queued grabs at once (§9), ended
+	// plans' included, so a reset that failed when a plan ended is retried.
+	s.prioritize()
 	return errors.Join(errs...)
 }
 
@@ -636,6 +643,12 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan, probe bo
 		if admitting {
 			next.Waiting, next.WaitingFor = adm.waiting, adm.waitingFor
 		}
+	}
+	if !probe {
+		// A watch, a join or a hold moved the plan: its grabs' Runner
+		// priority follows at once (§9: each time a member's next episode
+		// changes); the minute pass asks too.
+		s.prioritize()
 	}
 	if !offloading(next.State) {
 		off = Offloads{}
