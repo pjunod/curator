@@ -38,9 +38,12 @@ type BingePlan struct {
 	// is still only invited.
 	AcceptedAt time.Time `json:"acceptedAt"`
 	// AddedShow: approval added the show to the library for this plan.
-	AddedShow      bool      `json:"addedShow"`
-	EndedAt        time.Time `json:"endedAt"`
-	EndReason      string    `json:"endReason,omitempty"`
+	AddedShow bool      `json:"addedShow"`
+	EndedAt   time.Time `json:"endedAt"`
+	EndReason string    `json:"endReason,omitempty"`
+	// EndedBy is the Cinema user id that sent binge_end (the requester or
+	// a Cinema admin); empty for the owner and automatic ends.
+	EndedBy        string    `json:"endedBy,omitempty"`
 	DeclinedReason string    `json:"declinedReason,omitempty"`
 	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `json:"updatedAt"`

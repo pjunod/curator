@@ -517,10 +517,22 @@ func (s *Service) resolveCopyTarget(ctx context.Context, item domain.MediaItem, 
 		return nil, fmt.Errorf("season %d: %w", season, ErrNotFound)
 	}
 	copyMon := cp == nil || cp.Monitored
+	binge, err := s.bingeAcquiring(ctx, item)
+	if err != nil {
+		return nil, err
+	}
 	mkEp := func(e domain.Episode) domain.EpisodeWantable {
+		// THE per-episode Mon. An offloaded episode is never wanted (ADR 0028
+		// §1); a show in the binge monitor mode wants, for its primary only,
+		// exactly the episodes its open plan is acquiring and its checkboxes
+		// play no part (ADR 0033 §8).
+		selected := e.Monitored && copyMon
+		if item.BingeMode() {
+			selected = copyID == 0 && binge[e.ID]
+		}
 		return epStates[e.ID].onEpisode(domain.EpisodeWantable{
 			Item: item.ID, EpisodeID: e.ID, Profile: profileID,
-			Mon: item.Monitored && e.Monitored && copyMon && !e.Offloaded(), Title: item.Title, Year: item.Year,
+			Mon: item.Monitored && selected && !e.Offloaded(), Title: item.Title, Year: item.Year,
 			Identity: mediaIdentity(item),
 			Season:   e.SeasonNumber, Episode: e.EpisodeNumber,
 			Absolute: e.AbsoluteNum, Copy: copyID, CopyName: copyName,
@@ -534,9 +546,11 @@ func (s *Service) resolveCopyTarget(ctx context.Context, item domain.MediaItem, 
 		}
 		return nil, fmt.Errorf("episode %d: %w", episode, ErrNotFound)
 	}
+	// A binge-mode show never wants a season as such: a pack is admitted
+	// only by its plan, within the budget (ADR 0033 §8).
 	pack := domain.SeasonWantable{
 		Item: item.ID, Profile: profileID,
-		Mon: item.Monitored && seasonObj.Monitored && copyMon && !seasonObj.Offloaded(), Title: item.Title, Year: item.Year,
+		Mon: item.Monitored && seasonObj.Monitored && copyMon && !seasonObj.Offloaded() && !item.BingeMode(), Title: item.Title, Year: item.Year,
 		Identity: mediaIdentity(item),
 		Season:   season, Copy: copyID, CopyName: copyName,
 	}
@@ -893,7 +907,11 @@ type GrabRequest struct {
 	ReplacementOperationID string
 	HouseholdTargetID      int64
 	HouseholdGeneration    int64
-	ReservedEpisodeIDs     []int64 // server-derived acquisition scope, never read from HTTP
+	// BingePlanID and BingeTargetID are a binge plan grab's origin (ADR 0033
+	// §8), recorded with the download; server-derived, never read from HTTP.
+	BingePlanID        int64
+	BingeTargetID      int64
+	ReservedEpisodeIDs []int64 // server-derived acquisition scope, never read from HTTP
 }
 
 const (
@@ -1625,6 +1643,8 @@ func (s *Service) grab(ctx context.Context, req GrabRequest, manual bool) (int64
 			releaseAllocation()
 			return inserted.ID, nil
 		}
+	} else if req.BingePlanID != 0 {
+		inserted, err = s.db.InsertBingeDownload(allocationCtx, download, req.BingePlanID, req.BingeTargetID, req.Season, req.Episode)
 	} else if origin := replacementGrabOwner(ctx); origin > 0 {
 		captured, _ := ctx.Value(replacementGrabOwnerKey{}).(replacementGrabOrigin)
 		inserted, err = s.db.InsertReplacementDownload(allocationCtx, download, origin, captured.Generation)

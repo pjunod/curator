@@ -1,0 +1,135 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+	"time"
+
+	"github.com/pjunod/monarr/internal/domain"
+)
+
+// ADR 0033 §8: Re-match keeps a file's plan id while the file stays with its
+// show as a primary file; a file moved to another title leaves the plan.
+func TestRematchKeepsThePlanIDOnlyWithinTheShow(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	show := func(tmdb int64) int64 {
+		id, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindSeries, Title: "S", IDs: domain.ExternalIDs{TMDB: tmdb},
+			Seasons: []domain.Season{{Number: 1, Episodes: []domain.Episode{{SeasonNumber: 1, EpisodeNumber: 1}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a, b := show(1), show(2)
+	plan, _, err := db.CreateBingePlan(ctx, domain.BingePlan{MediaItemID: a, TmdbID: 1, State: "active", Issuer: "i",
+		RequesterUserID: "u", Lookahead: 3, KeepAfter: 1, PauseDays: 21, SkipDays: 7},
+		domain.BingeMember{Issuer: "i", UserID: "u", FromSeason: 1, FromEpisode: 1, State: "active", JoinedBy: "requester"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := func(path string) int64 {
+		res, err := db.W.ExecContext(ctx, `INSERT INTO media_files(media_item_id,path,size,added_at,binge_plan_id) VALUES(?,?,1,0,?)`, a, path, plan.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		return id
+	}
+	stay, leave := file("/tv/a/e1.mkv"), file("/tv/a/e1b.mkv")
+	rematch := func(op string, fileID int64, oldPath, newPath string, target int64) {
+		now := time.Now().UnixMilli()
+		if _, err := db.W.ExecContext(ctx, `INSERT INTO rematch_operations(operation_id,request_id,fingerprint,state,source_item_id,target_item_id,created_at,updated_at) VALUES(?,?,?,'moving',?,?,?,?)`,
+			op, op, op, a, target, now, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CommitRematch(ctx, RematchCommit{OperationID: op, SourceItemID: a, TargetItemID: target,
+			Files: []RematchFileCommit{{FileID: fileID, OldPath: oldPath, NewPath: newPath, TargetItemID: target}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	planOf := func(id int64) sql.NullInt64 {
+		var v sql.NullInt64
+		if err := db.R.QueryRowContext(ctx, `SELECT binge_plan_id FROM media_files WHERE id=?`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	rematch("op1", stay, "/tv/a/e1.mkv", "/tv/a/S01E01.mkv", a)
+	if got := planOf(stay); got.Int64 != plan.ID {
+		t.Fatalf("a rematch within the show keeps the plan id: %v", got)
+	}
+	rematch("op2", leave, "/tv/a/e1b.mkv", "/tv/b/S01E01.mkv", b)
+	if got := planOf(leave); got.Valid {
+		t.Fatalf("a file moved to another title leaves the plan: %v", got)
+	}
+}
+
+// §8: an import of a plan grab sets the file's plan id; the same grab
+// committed as a replacement (an upgrade) or after the plan ended does not.
+func TestCommitPlacementSetsThePlanIDOnlyForPlanImports(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name        string
+		replacement string
+		ended       bool
+		want        bool
+	}{{"plan import", "", false, true}, {"upgrade", "op-1", false, false}, {"after the end", "", true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openTestDB(t)
+			item, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindSeries, Title: "S", IDs: domain.ExternalIDs{TMDB: 1}, Path: t.TempDir(),
+				Seasons: []domain.Season{{Number: 1, Episodes: []domain.Episode{{SeasonNumber: 1, EpisodeNumber: 1}}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, _, err := db.CreateBingePlan(ctx, domain.BingePlan{MediaItemID: item, TmdbID: 1, State: "active", Issuer: "i",
+				RequesterUserID: "u", Lookahead: 3, KeepAfter: 1, PauseDays: 21, SkipDays: 7},
+				domain.BingeMember{Issuer: "i", UserID: "u", FromSeason: 1, FromEpisode: 1, State: "active", JoinedBy: "requester"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.AddBingeTarget(ctx, BingeTarget{PlanID: plan.ID, MediaItemID: item, Season: 1, Episode: 1}); err != nil {
+				t.Fatal(err)
+			}
+			ts, _ := db.BingeTargets(ctx, plan.ID)
+			dl, err := db.InsertBingeDownload(ctx, Download{MediaItemID: item, Season: 1, ReleaseTitle: "S.S01E01", State: "downloaded",
+				Protocol: "torrent", Transfer: "x", WantableIDs: []string{"episode:1:1:1"}}, plan.ID, ts[0].ID, 1, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.ended {
+				if _, err := db.W.ExecContext(ctx, `UPDATE binge_plans SET state='ended' WHERE id=?`, plan.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.replacement != "" {
+				// The owner's upgrade of the episode: a replacement operation.
+				if _, err := db.W.ExecContext(ctx, `INSERT INTO replacement_operations(operation_id,request_id,fingerprint,state,intent,scope,media_item_id,source_generation,blacklist_source_release,reason_code,reason,created_at,updated_at)
+					VALUES(?,?,'fp','replacing','replace_quality','download',?,'',0,'upgrade','upgrade',1,1)`, tc.replacement, tc.replacement, item); err != nil {
+					t.Fatal(err)
+				}
+				// Its source file, already removed.
+				if _, err := db.W.ExecContext(ctx, `INSERT INTO replacement_operation_files(operation_id,media_file_id,file_generation,source_generation,path,removal_state)
+					VALUES(?,999,'g','','/tv/old.mkv','removed')`, tc.replacement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := Placement{ID: "p-" + tc.name, DownloadID: dl.ID, SourceGeneration: dl.GenerationKey, SourceTransfer: dl.Transfer,
+				Target: t.TempDir() + "/S01E01.mkv", ItemID: item, Size: 42, State: "prepared", ReplacementOperationID: tc.replacement}
+			if err := db.PreparePlacement(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.CommitPlacement(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+			var pid sql.NullInt64
+			if err := db.R.QueryRowContext(ctx, `SELECT binge_plan_id FROM media_files WHERE path=?`, p.Target).Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			if pid.Valid != tc.want || (tc.want && pid.Int64 != plan.ID) {
+				t.Fatalf("plan id %v, want set=%v", pid, tc.want)
+			}
+		})
+	}
+}

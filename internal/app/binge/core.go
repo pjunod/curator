@@ -593,19 +593,27 @@ func (p Plan) NeedsReady(userID string) bool {
 // Episodes returns the plan's regular episodes in air order.
 func (p Plan) Episodes() []Episode { return slices.Clone(p.eps) }
 
-// MustAdmit is each active member's next episode, when aired, in admission
-// order. These are admitted even when the plan is at its budget, so a plan
-// whose span fills the budget can never deadlock with nobody able to move
-// (decided during build, amending ADR 0033 §6); they are never admitted at
-// the store's floor. The rest of Window is admitted only within the budget.
+// MustAdmit is the next episode, when aired and in the window, of each
+// member the trail waits for (Behind: those the episode after the trail
+// still waits for), in admission order. Only these are admitted even when
+// the plan is at its budget, so a budget filled by the trail-to-lead span
+// can never deadlock: the members holding the trail can always move it
+// (decided during build, amending ADR 0033 §6). The lead gets no such
+// exemption, so at the budget it stalls (§3) instead of creeping one
+// episode at a time past it. Never admitted at the store's floor. The rest
+// of Window is admitted only within the budget.
 func (p Plan) MustAdmit() []Ep {
+	waited := map[Ep]bool{}
+	for _, id := range p.Behind {
+		c, ok := p.members[id]
+		if ok && c.m.State == MemberActive && c.nextIdx < len(p.eps) {
+			waited[p.eps[c.nextIdx].Ep] = true
+		}
+	}
 	var out []Ep
 	for _, e := range p.Window {
-		for _, c := range p.members {
-			if c.m.State == MemberActive && c.nextIdx < len(p.eps) && p.eps[c.nextIdx].Ep == e {
-				out = append(out, e)
-				break
-			}
+		if waited[e] {
+			out = append(out, e)
 		}
 	}
 	return out

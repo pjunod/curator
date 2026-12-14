@@ -202,7 +202,7 @@ func TestPlanAfterWatchingEpisodes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, awNow, emptyPlan())
+			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, nil, awNow, emptyPlan())
 			if got := targetLabels(p); !slices.Equal(got, tc.want) {
 				t.Fatalf("targets = %q, want %q", got, tc.want)
 			}
@@ -217,7 +217,7 @@ func TestPlanAfterWatchingEpisodes(t *testing.T) {
 
 func TestPlanAfterWatchingMultiEpisodeTargetCarriesBothEpisodes(t *testing.T) {
 	show := newAWShow().season(1, 4).share(900, awID(1, 1), awID(1, 2))
-	p := planAfterWatching(show.item, rule("episodes", 2, "anyone"), watchAll("alice", 1, 1, 4), awNow, emptyPlan())
+	p := planAfterWatching(show.item, rule("episodes", 2, "anyone"), watchAll("alice", 1, 1, 4), nil, awNow, emptyPlan())
 	if len(p.Targets) != 1 {
 		t.Fatalf("want one target: %+v", p.Targets)
 	}
@@ -241,7 +241,7 @@ func TestPlanAfterWatchingWaitDays(t *testing.T) {
 		watch("alice", 1, 2, awNow.Add(-7*24*time.Hour)), // exactly ripe
 		watch("alice", 1, 3, awNow.Add(-3*24*time.Hour)),
 	}
-	p := planAfterWatching(show.item, r, watches, awNow, emptyPlan())
+	p := planAfterWatching(show.item, r, watches, nil, awNow, emptyPlan())
 	if got := targetLabels(p); !slices.Equal(got, []string{"S01E01", "S01E02"}) {
 		t.Fatalf("a watch younger than the wait is not targeted: %q", got)
 	}
@@ -286,7 +286,7 @@ func TestPlanAfterWatchingWatchers(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := planAfterWatching(newAWShow().season(1, 4).item, tc.rule, tc.watches, awNow, emptyPlan())
+			p := planAfterWatching(newAWShow().season(1, 4).item, tc.rule, tc.watches, nil, awNow, emptyPlan())
 			if got := targetLabels(p); !slices.Equal(got, tc.want) {
 				t.Fatalf("targets = %q, want %q", got, tc.want)
 			}
@@ -343,7 +343,7 @@ func TestPlanAfterWatchingSeasons(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, awNow, emptyPlan())
+			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, nil, awNow, emptyPlan())
 			if !slices.Equal(p.Seasons, tc.wantSeasons) || p.Range != tc.wantRange || p.Summary != tc.wantSummary {
 				t.Fatalf("seasons=%v range=%q summary=%q; want %v %q %q", p.Seasons, p.Range, p.Summary, tc.wantSeasons, tc.wantRange, tc.wantSummary)
 			}
@@ -368,7 +368,7 @@ func TestPlanAfterWatchingSeasonWaitsForItsLastWatch(t *testing.T) {
 		watch("alice", 1, 2, awNow.Add(-2*24*time.Hour)), // season 1 finished two days ago
 		watch("alice", 2, 1, awNow.Add(-10*24*time.Hour)),
 	}
-	p := planAfterWatching(show.item, r, watches, awNow, emptyPlan())
+	p := planAfterWatching(show.item, r, watches, nil, awNow, emptyPlan())
 	if !slices.Equal(p.Seasons, []int{2}) {
 		t.Fatalf("a season finished within the wait stays: %v", p.Seasons)
 	}
@@ -515,7 +515,7 @@ func TestPlanAfterWatchingSeasonsKeepWhatIsStillHere(t *testing.T) {
 	for n := 1; n <= 3; n++ {
 		watches = append(watches, watchAll("alice", n, 1, 2)...)
 	}
-	p := planAfterWatching(show.item, rule("seasons", 1, "anyone"), watches, awNow, emptyPlan())
+	p := planAfterWatching(show.item, rule("seasons", 1, "anyone"), watches, nil, awNow, emptyPlan())
 	if !slices.Equal(p.Seasons, []int{1}) {
 		t.Fatalf("seasons = %v, want [1]", p.Seasons)
 	}
@@ -649,7 +649,7 @@ func TestAfterWatchingEveryoneIsKeyedByIdentity(t *testing.T) {
 		watch("paul", 1, 1, day),
 		watch("sam", 1, 1, day),
 	}
-	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, awNow, emptyPlan())
+	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, nil, awNow, emptyPlan())
 	if got := strings.Join(plan.Watchers, ","); got != "paul,sam" {
 		t.Fatalf("watchers = %q, want paul,sam (no phantom legacy people)", got)
 	}
@@ -679,11 +679,40 @@ func TestAfterWatchingLegacyRowsFollowARenamedIdentity(t *testing.T) {
 		watch("paul", 1, 1, day),
 		watch("", 1, 1, day),
 	}
-	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, awNow, emptyPlan())
+	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, nil, awNow, emptyPlan())
 	if got := strings.Join(plan.Watchers, ","); got != "paul,samuel" {
 		t.Fatalf("watchers = %q, want paul,samuel", got)
 	}
 	if len(plan.WaitingOn) != 0 {
 		t.Fatalf("waiting on %v", plan.WaitingOn)
+	}
+}
+
+// A legacy username-only row merges into the one identity that has used the
+// name on any show, even before that person's first identified watch of
+// this one; a name two identities used stays a person of its own.
+func TestAfterWatchingLegacyRowsMergeAcrossShows(t *testing.T) {
+	day := awBase.Add(24 * time.Hour)
+	watches := []sqlite.PlurxWatch{
+		idWatch("paul", "u-paul", 1, 2, day.Add(time.Hour)),
+		watch("sam", 1, 1, day),
+		watch("paul", 1, 1, day),
+	}
+	// Sam's identity is known from another show only, where Sam has since
+	// been renamed "samuel": the legacy "sam" here is that person.
+	iss := idWatch("sam", "u-sam", 1, 1, day).Issuer
+	elsewhere := []sqlite.PlurxWatch{
+		{Issuer: iss, UserID: "u-sam", Username: "sam", UpdatedAt: day},
+		{Issuer: iss, UserID: "u-sam", Username: "samuel", UpdatedAt: day.Add(time.Hour)},
+	}
+	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, elsewhere, awNow, emptyPlan())
+	if got := strings.Join(plan.Watchers, ","); got != "paul,samuel" {
+		t.Fatalf("watchers = %q, want paul,samuel (the legacy row merged)", got)
+	}
+	// Two identities have carried "sam": the legacy row is not merged.
+	twice := append(slices.Clone(elsewhere), sqlite.PlurxWatch{Issuer: iss, UserID: "u-other", Username: "sam", UpdatedAt: day})
+	plan = planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, twice, awNow, emptyPlan())
+	if got := strings.Join(plan.Watchers, ","); got != "paul,sam" {
+		t.Fatalf("watchers = %q: the ambiguous legacy sam stays its own person", got)
 	}
 }

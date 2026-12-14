@@ -1,6 +1,6 @@
 # ADR 0033 — Binge plans: acquire ahead of a named group, offload behind it
 
-**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0) · **Date:** 2026-12-13 ·
+**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0; acquisition built in 0.63.0) · **Date:** 2026-12-13 ·
 **Contract:** [binge](../PIPELINE_CONTRACT.md#48-binge--watch-signals-and-binge_status-proposed) (section 4.8)
 
 **Amends:** [ADR 0028](0028-offload.md) (a second automatic starter of
@@ -56,8 +56,12 @@ have watched it" needs three things:
   existing `PUT /api/v1/jobs/{id}/priority` (§9).
 
 A plan belongs to one Cinema connection. The connection is fixed by the API
-key the request came with: an event whose `issuer` does not match the key's
-connection is refused with `403`. One show has at most one open plan, where
+key the request came with: a plan event (§4.8's `binge_*`, `holder`,
+`binge_sync`, `binge_status`) whose `issuer` does not match the key's
+connection is refused with `403`. *Amended during build:* a watch event
+whose identity cannot be verified is not refused; it is kept by username,
+like a watch from an old Cinema, and counts for after-watching but never for
+a plan (members never match by name). One show has at most one open plan, where
 open means not `ended` or `declined`.
 
 ### 2. Members are explicit Cinema identities, each with a starting point
@@ -216,11 +220,14 @@ and that rule applies again.
   plan's files on disk plus the expected size of plan grabs in flight.
 - **At the budget,** nothing more is admitted, and the plan says `waiting:
   space`.
-  - *Amended, decided during build:* each active member's next episode is
-    still admitted at the budget (never at the store's floor). Otherwise a
-    budget filled by the trail-to-lead span would deadlock: the member
-    behind could never get the episode that moves the trail. The rest of
-    the window waits for space.
+  - *Amended, decided during build:* the next aired episode of each member
+    the trail is waiting for (those the episode after the trail still
+    waits for, the `waiting_for` set) is still admitted at the budget
+    (never at the store's floor). Otherwise a budget filled by the
+    trail-to-lead span would deadlock: the member behind could never get
+    the episode that moves the trail. No other member's next episode is
+    exempt, so the lead stalls at the budget (§3) rather than creeping past
+    it one episode at a time. The rest of the window waits for space.
 - **At the store's floor** (ADR 0032 §2), every plan on that store stops
   admitting new grabs. Imports already admitted are parked by ADR 0032 §3 as
   any import is.

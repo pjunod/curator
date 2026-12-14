@@ -92,7 +92,12 @@ func (s *Service) autoGrab(ctx context.Context, w domain.Wantable, r ports.Relea
 	}
 	season, episode := wantableGrabTarget(w)
 	household, _ := ctx.Value(householdAdmissionKey{}).(householdAdmission)
+	binge, err := s.bingeOrigin(ctx, w, household.ID != 0)
+	if err != nil {
+		return 0, err
+	}
 	return s.Grab(ctx, GrabRequest{HouseholdTargetID: household.ID, HouseholdGeneration: household.Generation,
+		BingePlanID: binge.PlanID, BingeTargetID: binge.TargetID,
 		MediaItemID: w.MediaItemID(), CopyID: domain.WantableCopy(w),
 		Season: season, Episode: episode,
 		Title: r.Title, DownloadURL: r.DownloadURL, Indexer: r.Indexer,
@@ -386,7 +391,13 @@ type searchTally struct {
 	TopRejection string
 	Skipped      string
 	DownloadID   int64
+	// OverBudget counts acceptable releases refused for size alone: larger
+	// than a binge plan's remaining budget, or of unknown size.
+	OverBudget int
 }
+
+// CodeOverBudget is a release a binge plan's remaining budget cannot hold.
+const CodeOverBudget = "over_budget"
 
 // rejections counts why seen releases were refused, by code, keeping the
 // first wording seen for each so the record reads as a sentence.
@@ -577,6 +588,28 @@ func (s *Service) searchAndGrabBestReserved(ctx context.Context, w domain.Wantab
 	if pack, ok := w.(domain.SeasonWantable); ok {
 		return searchTally{}, s.enqueueSeason(ctx, pack.Item, pack.Copy, pack.Season, "automatic", true)
 	}
+	return s.searchAndGrabDirect(ctx, w, enabled, allowed, noSizeCap, beforeGrab)
+}
+
+// noSizeCap: searchAndGrabDirect takes any release size.
+const noSizeCap int64 = -1
+
+// searchAndGrabRecorded searches and grabs w directly, a season pack
+// included, and writes the search record. The caller holds w's reservation.
+func (s *Service) searchAndGrabRecorded(ctx context.Context, w domain.Wantable, enabled []ports.IndexerConfig,
+	allowed candidatePredicate, maxBytes int64, beforeGrab func() error) (tally searchTally, err error) {
+	defer func() { s.recordSearch(ctx, w, searchTrigger(ctx), tally, err) }()
+	return s.searchAndGrabDirect(ctx, w, enabled, allowed, maxBytes, beforeGrab)
+}
+
+// searchAndGrabDirect searches every enabled indexer for w and grabs the best
+// accepted release. A season wantable is searched as a pack here rather than
+// handed to the season planner: only a caller that has already decided a pack
+// is what it wants (a binge plan's pack fallback, ADR 0033 §8) comes here
+// with one. maxBytes >= 0 refuses any release larger than it, or of unknown
+// size (counted in OverBudget).
+func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
+	enabled []ports.IndexerConfig, allowed candidatePredicate, maxBytes int64, beforeGrab func() error) (searchTally, error) {
 	var tally searchTally
 	profile, err := s.db.GetProfile(ctx, w.ProfileID())
 	if err != nil {
@@ -722,6 +755,11 @@ func (s *Service) searchAndGrabBestReserved(ctx context.Context, w domain.Wantab
 		if why, bad := sizeImplausible(p.Quality, r, runtime); bad {
 			s.log.Info("auto search: declined on size", "release", r.Title, "why", why.Reason)
 			refused.add(why.Code, why.Reason)
+			continue
+		}
+		if maxBytes >= 0 && (r.Size <= 0 || r.Size > maxBytes) {
+			refused.add(CodeOverBudget, "larger than the binge plan's remaining budget")
+			tally.OverBudget++
 			continue
 		}
 		c := &scored{r: r, p: p, q: p.Quality, hdr: hdr.Claimed(p.HDR), score: format.Score(r.Title, formats), evidence: matchEvidence(p, w, r, match)}

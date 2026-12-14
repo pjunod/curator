@@ -1,5 +1,5 @@
 import { AvailabilityBadge } from '../AvailabilityBadge'
-import { SERIES_MONITOR_MODES, type SeriesMonitorMode } from '../monitoring'
+import { ADDABLE_MONITOR_MODES, SERIES_MONITOR_MODES, type SeriesMonitorMode } from '../monitoring'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouter, useSearch } from '@tanstack/react-router'
@@ -269,7 +269,7 @@ export function AddMediaPage() {
           <label className="inline" title={SERIES_MONITOR_MODES.find((option) => option.value === monitor)?.description}>
             Episode monitoring:{' '}
             <select aria-label="Episode monitoring" value={monitor} onChange={(e) => setMonitor(e.target.value as SeriesMonitorMode)}>
-              {SERIES_MONITOR_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              {ADDABLE_MONITOR_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
         )}

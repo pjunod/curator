@@ -194,6 +194,31 @@ func (d *DB) ListPlurxWatched(ctx context.Context, itemID, limit int64) ([]Plurx
 	return out, nil
 }
 
+// PlurxIdentityNames is every name each Cinema identity has carried on any
+// show, with when that name was last written: one row per identity and
+// name (Season 0). After-watching uses it to merge a legacy username-only
+// row into the one identity that has used that name, even before that
+// person's first identified watch of the show being evaluated.
+func (d *DB) PlurxIdentityNames(ctx context.Context) ([]PlurxWatch, error) {
+	rows, err := d.R.QueryContext(ctx, `SELECT issuer, user_id, username, MAX(updated_at) FROM plurx_watched
+ WHERE issuer != '' AND user_id != '' AND username != '' GROUP BY issuer, user_id, username`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PlurxWatch
+	for rows.Next() {
+		var w PlurxWatch
+		var updated int64
+		if err := rows.Scan(&w.Issuer, &w.UserID, &w.Username, &updated); err != nil {
+			return nil, err
+		}
+		w.UpdatedAt = time.UnixMilli(updated)
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
 // ActivelyWatched returns item ids somebody has finished something from
 // since `since`, and when.
 //

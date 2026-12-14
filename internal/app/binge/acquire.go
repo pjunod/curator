@@ -1,0 +1,599 @@
+package binge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/pjunod/monarr/internal/app/acquisition"
+	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/logging"
+	"github.com/pjunod/monarr/internal/infra/sqlite"
+	"github.com/pjunod/monarr/internal/ports"
+)
+
+// Acquisition (ADR 0033 §6, §8). The reconcile pass turns the core's window
+// into binge_targets, in admission order and within the budget, and keeps
+// each target's state in step with the downloads and files of its episode.
+// The target worker searches each due target through the acquisition
+// service. Neither ever needs the owner: a failed grab is blocklisted and
+// retried with backoff.
+
+// Acquirer is the acquisition service as a plan uses it (satisfied by
+// *acquisition.Service).
+type Acquirer interface {
+	AcquireBingeTarget(ctx context.Context, t acquisition.BingeTarget) (acquisition.BingeOutcome, error)
+	CancelBingeDownloads(ctx context.Context, planID int64) error
+	StoreBelowFloor(ctx context.Context, rootID int64) bool
+	InvalidateWanted()
+}
+
+// SetAcquisition wires the acquisition service. Without it plans keep their
+// targets but nothing is searched or cancelled (tests).
+func (s *Service) SetAcquisition(a Acquirer) { s.acq = a }
+
+// SetAdmission wires the maintenance gate the target worker enters.
+func (s *Service) SetAdmission(a ports.WorkAdmission) { s.admission = a }
+
+// Waiting reasons acquisition decides (contract §4.8).
+const (
+	WaitingFloor          = "floor"
+	WaitingPackOverBudget = "pack_over_budget"
+)
+
+// Target worker pacing.
+const (
+	workerInterval = 30 * time.Second
+	workerBatch    = 10
+	// searchLease is how long a claimed target stays searching before a
+	// crash lets it be searched again.
+	searchLease = 5 * time.Minute
+	searchTime  = 3 * time.Minute
+	backoffBase = 5 * time.Minute
+	backoffMax  = 6 * time.Hour
+	// noIndexersWait is the retry when no indexer is enabled: not the
+	// target's failure, so it costs no attempt.
+	noIndexersWait = 15 * time.Minute
+)
+
+// backoff is the wait after a target's attempts-th fruitless pass or failed
+// grab: 5 minutes doubling to 6 hours.
+func backoff(attempts int) time.Duration {
+	d := backoffBase
+	for i := 1; i < attempts && d < backoffMax; i++ {
+		d *= 2
+	}
+	return min(d, backoffMax)
+}
+
+// facts is what acquisition reads about one plan's show.
+type facts struct {
+	eps       map[Ep]Episode
+	epIDs     map[Ep]int64
+	targets   map[Ep]sqlite.BingeTarget
+	planDLs   []sqlite.BingePlanDownload
+	others    []sqlite.Download // in-flight primary downloads of the show that are not this plan's
+	planFiles map[int64]bool    // episode ids whose files carry the plan's id
+	fileBytes int64
+}
+
+func (s *Service) facts(ctx context.Context, ev evaluation) (facts, error) {
+	f := facts{eps: map[Ep]Episode{}, epIDs: map[Ep]int64{}, targets: map[Ep]sqlite.BingeTarget{}}
+	for _, e := range ev.result.Episodes() {
+		f.eps[e.Ep] = e
+	}
+	for _, sn := range ev.item.Seasons {
+		for _, e := range sn.Episodes {
+			f.epIDs[Ep{Season: sn.Number, Episode: e.EpisodeNumber}] = e.ID
+		}
+	}
+	targets, err := s.db.BingeTargets(ctx, ev.plan.ID)
+	if err != nil {
+		return f, err
+	}
+	for _, t := range targets {
+		f.targets[Ep{Season: t.Season, Episode: t.Episode}] = t
+	}
+	if f.planDLs, err = s.db.BingePlanDownloads(ctx, ev.plan.ID); err != nil {
+		return f, err
+	}
+	mine := map[int64]bool{}
+	for _, d := range f.planDLs {
+		mine[d.ID] = true
+	}
+	active, err := s.db.ListDownloadReservations(ctx)
+	if err != nil {
+		return f, err
+	}
+	for _, d := range active {
+		if d.MediaItemID == ev.plan.MediaItemID && d.CopyID == 0 && !mine[d.ID] && d.State != "failed" && !d.Superseded {
+			f.others = append(f.others, d)
+		}
+	}
+	if f.planFiles, err = s.db.BingePlanEpisodeFiles(ctx, ev.plan.ID, ev.plan.MediaItemID); err != nil {
+		return f, err
+	}
+	f.fileBytes, err = s.db.BingePlanFileBytes(ctx, ev.plan.ID)
+	return f, err
+}
+
+// planCover is the plan's in-flight grab covering an episode (its own, or a
+// season pack), preferring the one the target already follows.
+func (f facts) planCover(e Ep, prefer int64) *sqlite.BingePlanDownload {
+	var found *sqlite.BingePlanDownload
+	for i := range f.planDLs {
+		d := &f.planDLs[i]
+		if !d.InFlight || d.Season != e.Season || (d.Episode != 0 && d.Episode != e.Episode) {
+			continue
+		}
+		if d.ID == prefer {
+			return d
+		}
+		if found == nil {
+			found = d
+		}
+	}
+	return found
+}
+
+// otherCover is another in-flight grab of the show covering the episode: an
+// owner's, or one from before the plan.
+func (f facts) otherCover(itemID int64, e Ep) *sqlite.Download {
+	id := f.epIDs[e]
+	episode := fmt.Sprintf("episode:%d:%d:%d", itemID, e.Season, e.Episode)
+	season := fmt.Sprintf("season:%d:%d", itemID, e.Season)
+	for i := range f.others {
+		d := &f.others[i]
+		if slices.Contains(d.WantableIDs, episode) || slices.Contains(d.WantableIDs, season) ||
+			(id != 0 && slices.Contains(d.ReservedEpisodes, id)) {
+			return d
+		}
+	}
+	return nil
+}
+
+// usage is §6's: the plan's files on disk plus the expected size of its
+// grabs in flight (retired targets' grabs included).
+func (f facts) usage(estimate int64) int64 {
+	used := f.fileBytes
+	for _, d := range f.planDLs {
+		if !d.InFlight {
+			continue
+		}
+		if d.Size > 0 {
+			used += d.Size
+		} else {
+			used += estimate
+		}
+	}
+	return used
+}
+
+// pending is the expected size of live targets no grab covers yet, except
+// those `skip` names: admitted, so already promised to the budget.
+func (f facts) pending(skip func(sqlite.BingeTarget) bool) int64 {
+	var n int64
+	for _, t := range f.targets {
+		if t.Live() && t.DownloadID == 0 && t.State != sqlite.BingeTargetDownloading &&
+			t.State != sqlite.BingeTargetImporting && (skip == nil || !skip(t)) {
+			n += t.ExpectedBytes
+		}
+	}
+	return n
+}
+
+// refresh brings one target in step with its episode's file and grabs.
+func (s *Service) refresh(t sqlite.BingeTarget, f facts, itemID int64, now time.Time) sqlite.BingeTarget {
+	e := Ep{Season: t.Season, Episode: t.Episode}
+	ep := f.eps[e]
+	if ep.Ready {
+		if t.State != sqlite.BingeTargetReady {
+			t.State, t.Attempts, t.Waiting, t.LastError, t.NextAt = sqlite.BingeTargetReady, 0, "", "", time.Time{}
+		}
+		t.Acquired = t.Acquired || f.planFiles[f.epIDs[e]]
+		return t
+	}
+	if !t.Live() {
+		// ready whose file has gone (offloaded or deleted), or retired: the
+		// admission pass brings it back if the window still wants it.
+		return t
+	}
+	if d := f.planCover(e, t.DownloadID); d != nil {
+		t.State, t.DownloadID, t.DownloadGeneration, t.Waiting = sqlite.BingeTargetDownloading, d.ID, d.Generation, ""
+		switch d.State {
+		case "downloaded", "awaiting_import", "importing":
+			t.State = sqlite.BingeTargetImporting
+		}
+		return t
+	}
+	if t.DownloadID != 0 {
+		// Its grab is no longer in flight and the episode is not on disk: the
+		// grab failed (blocklisted by the reducer when the release was at
+		// fault), was removed, or imported without this episode. Retry with
+		// backoff and the next candidate (§8).
+		why := "the grab ended without this episode"
+		for _, d := range f.planDLs {
+			if d.ID == t.DownloadID && d.Error != "" {
+				why = d.Error
+			}
+		}
+		t.Attempts++
+		t.State, t.NextAt, t.LastError = sqlite.BingeTargetRetrying, now.Add(backoff(t.Attempts)), why
+		t.DownloadID, t.DownloadGeneration = 0, ""
+		return t
+	}
+	if f.otherCover(itemID, e) != nil {
+		t.State = sqlite.BingeTargetDownloading
+		return t
+	}
+	if t.State == sqlite.BingeTargetDownloading || t.State == sqlite.BingeTargetImporting {
+		// Another grab covered it and is gone without the episode: search.
+		t.State, t.NextAt = sqlite.BingeTargetWanted, now
+	}
+	return t
+}
+
+// admission is what one admission pass decided.
+type admission struct {
+	waiting    string
+	waitingFor []string
+	usage      int64
+}
+
+// admit is one admission pass (§3, §6, §8), under the plan's lock:
+//
+//   - every target is brought in step with its episode;
+//   - targets the window no longer covers are retired, their grabs kept;
+//   - when admitting, the window is admitted in the core's order: each
+//     active member's next episode even at the budget (never at the store's
+//     floor), then the rest while usage plus the expected size of the next
+//     episode stays within the budget;
+//   - an offloaded episode is admitted only if this plan acquired it, or the
+//     owner's approval listed it.
+//
+// Not admitting (dormant, complete) retires every live target.
+func (s *Service) admit(ctx context.Context, ev evaluation, admitting bool) (admission, error) {
+	var out admission
+	plan := ev.plan
+	if plan.MediaItemID == 0 {
+		return out, nil
+	}
+	f, err := s.facts(ctx, ev)
+	if err != nil {
+		return out, err
+	}
+	now := ev.in.Now
+	changed := false
+	write := func(t sqlite.BingeTarget) error {
+		ok, err := s.db.UpdateBingeTarget(ctx, t)
+		if err != nil {
+			return err
+		}
+		if ok {
+			changed = true
+			t.Revision++
+		}
+		// A write that lost to the worker is refreshed on the next pass.
+		f.targets[Ep{Season: t.Season, Episode: t.Episode}] = t
+		return nil
+	}
+	window := map[Ep]bool{}
+	if admitting {
+		for _, e := range ev.result.Window {
+			window[e] = true
+		}
+	}
+	for e, t := range f.targets {
+		next := s.refresh(t, f, plan.MediaItemID, now)
+		if next.Live() && !window[e] {
+			// The window moved past it (§3): retired, not cancelled. A grab in
+			// flight keeps going and counts toward the budget.
+			next.State, next.Waiting = sqlite.BingeTargetRetired, ""
+		}
+		if next != t {
+			if err := write(next); err != nil {
+				return out, err
+			}
+		}
+	}
+	estimate := s.episodeEstimate(ctx, plan)
+	out.usage = f.usage(estimate)
+	if admitting {
+		if err := s.admitWindow(ctx, ev, f, estimate, &out, &changed); err != nil {
+			return out, err
+		}
+	}
+	if changed {
+		s.targetsChanged()
+	}
+	return out, nil
+}
+
+// admitWindow admits the window's missing episodes in order and decides the
+// waiting reason.
+func (s *Service) admitWindow(ctx context.Context, ev evaluation, f facts, estimate int64, out *admission, changed *bool) error {
+	plan := ev.plan
+	reacquire, err := s.db.BingeReacquire(ctx, plan.ID)
+	if err != nil {
+		return err
+	}
+	root := firstNonZero(plan.RootFolderID, ev.item.RootFolderID)
+	floor := s.acq != nil && root != 0 && s.acq.StoreBelowFloor(ctx, root)
+	must := map[Ep]bool{}
+	for _, e := range ev.result.MustAdmit() {
+		must[e] = true
+	}
+	running := out.usage + f.pending(nil)
+	blocked := ""
+	for _, e := range ev.result.Window {
+		ep := f.eps[e]
+		t, known := f.targets[e]
+		if ep.Ready || (known && t.Live()) {
+			continue
+		}
+		if ep.Offloaded && (!known || !t.Acquired) && !reacquire[[2]int{e.Season, e.Episode}] {
+			// Owner-offloaded and not listed in the approval (§6, §11).
+			continue
+		}
+		if floor {
+			blocked = WaitingFloor
+			break
+		}
+		if !must[e] && plan.BudgetBytes > 0 && running+estimate > plan.BudgetBytes {
+			blocked = WaitingSpace
+			break
+		}
+		added, err := s.db.AddBingeTarget(ctx, sqlite.BingeTarget{PlanID: plan.ID, MediaItemID: plan.MediaItemID,
+			Season: e.Season, Episode: e.Episode, NextAt: ev.in.Now, ExpectedBytes: estimate})
+		if err != nil {
+			return err
+		}
+		if added {
+			*changed = true
+			running += estimate
+		}
+	}
+	switch blocked {
+	case WaitingFloor:
+		out.waiting = WaitingFloor
+	case WaitingSpace:
+		out.waiting, out.waitingFor = ev.result.Waiting(Usage{Budget: plan.BudgetBytes, Used: running, Next: estimate})
+		if out.waiting == WaitingNone {
+			out.waiting = WaitingSpace
+		}
+	default:
+		for _, t := range f.targets {
+			if t.Live() && t.Waiting == WaitingPackOverBudget {
+				out.waiting = WaitingPackOverBudget
+			}
+		}
+	}
+	return nil
+}
+
+// targetsChanged tells acquisition that what binge-mode shows want changed,
+// and wakes the target worker for new targets.
+func (s *Service) targetsChanged() {
+	if s.acq != nil {
+		s.acq.InvalidateWanted()
+	}
+	s.Wake()
+}
+
+// planUsage is the bytes of the plan's files on disk plus its grabs in
+// flight (§6).
+func (s *Service) planUsage(ctx context.Context, ev evaluation) (int64, error) {
+	if ev.plan.MediaItemID == 0 {
+		return 0, nil
+	}
+	f, err := s.facts(ctx, ev)
+	if err != nil {
+		return 0, err
+	}
+	return f.usage(s.episodeEstimate(ctx, ev.plan)), nil
+}
+
+// onEnded is the acquisition half of a plan's end (§7): its grabs not yet
+// downloaded are cancelled, every target not on disk is retired and the plan
+// id is cleared from its files, which become ordinary library files. The
+// caller holds the plan's lock.
+func (s *Service) onEnded(ctx context.Context, plan domain.BingePlan) {
+	if s.acq != nil {
+		if err := s.acq.CancelBingeDownloads(ctx, plan.ID); err != nil {
+			s.log.Warn("binge: could not cancel every grab of an ended plan", "plan", plan.ID, "err", logging.SafeErr(err))
+		}
+	}
+	cleared, err := s.db.EndBingeAcquisition(ctx, plan.ID)
+	if err != nil {
+		s.log.Warn("binge: could not release an ended plan's targets and files", "plan", plan.ID, "err", logging.SafeErr(err))
+	}
+	if cleared > 0 {
+		s.log.Info("binge: ended plan's files are ordinary library files", "plan", plan.ID, "files", cleared)
+	}
+	if s.acq != nil {
+		s.acq.InvalidateWanted()
+	}
+}
+
+// listOwnerOffloaded records, for the owner's approval, the episodes the
+// owner offloaded that fall inside a member's window (§6, §11), counting
+// invited members as if they had accepted: approving re-acquires them.
+// Episodes the plan acquired itself need no listing. The caller holds the
+// plan's lock.
+func (s *Service) listOwnerOffloaded(ctx context.Context, plan domain.BingePlan) error {
+	if plan.MediaItemID == 0 {
+		return nil
+	}
+	ev, err := s.evaluate(ctx, plan)
+	if err != nil {
+		return err
+	}
+	in := ev.in
+	in.Members = slices.Clone(in.Members)
+	for i, m := range in.Members {
+		if m.State == MemberInvited || m.State == MemberActive {
+			in.Members[i].State = MemberActive
+		}
+	}
+	res := Compute(in)
+	targets, err := s.db.BingeTargets(ctx, plan.ID)
+	if err != nil {
+		return err
+	}
+	acquired := map[Ep]bool{}
+	for _, t := range targets {
+		acquired[Ep{Season: t.Season, Episode: t.Episode}] = t.Acquired
+	}
+	eps := map[Ep]Episode{}
+	for _, e := range res.Episodes() {
+		eps[e.Ep] = e
+	}
+	var list [][2]int
+	for _, e := range res.Window {
+		if eps[e].Offloaded && !acquired[e] {
+			list = append(list, [2]int{e.Season, e.Episode})
+		}
+	}
+	return s.db.AddBingeReacquire(ctx, plan.ID, list)
+}
+
+// Wake asks the target worker to look for due targets now.
+func (s *Service) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run is the target worker: every 30 s and on Wake it searches the due
+// targets of admitting plans.
+func (s *Service) Run(ctx context.Context) {
+	tick := time.NewTicker(workerInterval)
+	defer tick.Stop()
+	s.Wake()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-s.wake:
+		}
+		if err := s.ProcessTargets(ctx); err != nil && ctx.Err() == nil {
+			s.log.Warn("binge: target worker could not finish a pass", "err", logging.SafeErr(err))
+		}
+	}
+}
+
+// ProcessTargets searches up to a batch of due targets, soonest first. One
+// target's failure never stops the others.
+func (s *Service) ProcessTargets(ctx context.Context) error {
+	if s.acq == nil {
+		return nil
+	}
+	due, err := s.db.DueBingeTargets(ctx, s.now(), workerBatch)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, t := range due {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		work, release, err := ports.TryWork(ctx, s.admission, "binge target")
+		if err != nil {
+			return err
+		}
+		err = s.processTarget(work, t)
+		release()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("target %d: %w", t.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// processTarget claims one due target, searches it and records the result.
+// A grab moves the target to downloading in the grab's own transaction, so
+// the result written here applies only when nothing was grabbed.
+func (s *Service) processTarget(ctx context.Context, t sqlite.BingeTarget) error {
+	claimed, ok, err := s.db.ClaimBingeTarget(ctx, t, s.now().Add(searchLease))
+	if err != nil || !ok {
+		return err
+	}
+	plan, err := s.db.GetBingePlan(ctx, claimed.PlanID)
+	if err != nil {
+		return err
+	}
+	req := acquisition.BingeTarget{ID: claimed.ID, PlanID: claimed.PlanID, MediaItemID: claimed.MediaItemID,
+		Season: claimed.Season, Episode: claimed.Episode, AllowPack: claimed.EpisodeSearched}
+	if req.AllowPack {
+		if req.PackBudget, err = s.packRoom(ctx, plan, claimed); err != nil {
+			return err
+		}
+	}
+	job, cancel := context.WithTimeout(ctx, searchTime)
+	out, acqErr := s.acq.AcquireBingeTarget(job, req)
+	cancel()
+	now := s.now()
+	next := claimed
+	next.State = sqlite.BingeTargetWanted
+	if t.State == sqlite.BingeTargetRetrying {
+		next.State = sqlite.BingeTargetRetrying
+	}
+	switch {
+	case out.DownloadID != 0 || out.Covered:
+		// Grabbed (the grab already moved the target, so this write loses),
+		// or covered by work already on disk or in flight: the next
+		// reconcile follows it.
+		next.NextAt = now.Add(time.Minute)
+	case out.Busy:
+		next.NextAt = now.Add(backoffBase)
+		next.LastError = out.Reason
+	case errors.Is(acqErr, acquisition.ErrNoIndexers):
+		next.NextAt, next.LastError = now.Add(noIndexersWait), "no indexer is enabled"
+	case acqErr != nil:
+		next.Attempts++
+		next.NextAt, next.LastError = now.Add(backoff(next.Attempts)), acqErr.Error()
+	default:
+		next.Attempts++
+		next.NextAt, next.LastError = now.Add(backoff(next.Attempts)), out.Reason
+		if !next.EpisodeSearched && out.FullPass && !out.EpisodeFound {
+			// The first full pass found no episode release: a season pack may
+			// now be admitted if it fits (§8). Try it at once.
+			next.EpisodeSearched, next.NextAt = true, now
+		}
+		next.Waiting = ""
+		if out.PackOverBudget {
+			next.Waiting = WaitingPackOverBudget
+		}
+	}
+	if _, err := s.db.UpdateBingeTarget(ctx, next); err != nil {
+		return err
+	}
+	if acqErr != nil && !errors.Is(acqErr, acquisition.ErrNoIndexers) {
+		s.log.Info("binge: target search failed; retrying with backoff", "plan", claimed.PlanID,
+			"season", logging.SafeInt(int64(claimed.Season)), "episode", logging.SafeInt(int64(claimed.Episode)), "err", logging.SafeErr(acqErr))
+	}
+	return nil
+}
+
+// packRoom is what a season pack for the target may use: the budget less
+// the plan's usage and the expected size of its other live targets outside
+// that season (a pack covers its own season). Negative: no budget.
+func (s *Service) packRoom(ctx context.Context, plan domain.BingePlan, t sqlite.BingeTarget) (int64, error) {
+	if plan.BudgetBytes <= 0 {
+		return -1, nil
+	}
+	ev, err := s.evaluate(ctx, plan)
+	if err != nil {
+		return 0, err
+	}
+	f, err := s.facts(ctx, ev)
+	if err != nil {
+		return 0, err
+	}
+	used := f.usage(s.episodeEstimate(ctx, plan)) + f.pending(func(o sqlite.BingeTarget) bool { return o.Season == t.Season })
+	return max(plan.BudgetBytes-used, 0), nil
+}

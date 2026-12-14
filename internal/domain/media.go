@@ -282,11 +282,21 @@ func (s Season) FullyOffloaded() bool {
 // Offloaded reports whether a movie is offloaded.
 func (m MediaItem) Offloaded() bool { return m.OffloadedAt != 0 }
 
+// MonitorBinge is the monitor mode of a show a binge plan acquires (ADR
+// 0033 §8): it wants exactly the episodes its open plan is acquiring and
+// nothing else, through every wanted pass, RSS, upgrade and new season. The
+// season and episode checkboxes play no part; when the plan ends the show
+// stays in this mode and wants nothing more until the owner picks another.
+const MonitorBinge = "binge"
+
+// BingeMode reports whether the show is in the binge monitor mode.
+func (m MediaItem) BingeMode() bool { return m.Kind == KindSeries && m.Monitor == MonitorBinge }
+
 // PolicyWantsSeason reports whether the series' stored monitoring mode
 // selects season number: the rule a newly discovered season is ticked by.
 // Specials are never selected by policy.
 func (m MediaItem) PolicyWantsSeason(number int) bool {
-	if number == 0 || m.Monitor == "none" {
+	if number == 0 || m.Monitor == "none" || m.Monitor == MonitorBinge {
 		return false
 	}
 	switch m.Monitor {
@@ -389,6 +399,11 @@ type MediaFile struct {
 	// nothing that can be blocklisted.
 	SourceRelease string
 	SourceIndexer string
+
+	// BingePlanID is the binge plan whose grab placed this file (ADR 0033
+	// §8), 0 for any other file. Only files carrying it are offloaded by a
+	// plan.
+	BingePlanID int64
 }
 
 // SourceVerified reports whether this file's recorded SOURCE is trustworthy

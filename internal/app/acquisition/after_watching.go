@@ -117,23 +117,31 @@ func (s *Service) PlanAfterWatching(ctx context.Context, rule sqlite.AfterWatchi
 	if err != nil {
 		return plan, err
 	}
+	identities, err := s.db.PlurxIdentityNames(ctx)
+	if err != nil {
+		return plan, err
+	}
 	plan.KnownUsers = known
-	return planAfterWatching(item, rule, watches, now, plan), nil
+	return planAfterWatching(item, rule, watches, identities, now, plan), nil
 }
 
 type epKey struct{ season, episode int }
 
 // planAfterWatching is the pure core of PlanAfterWatching.
-func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, watches []sqlite.PlurxWatch, now time.Time, plan AfterWatchingPlan) AfterWatchingPlan {
+//
+// identities is every name each Cinema identity has carried on any show
+// (sqlite.PlurxIdentityNames).
+func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, watches, identities []sqlite.PlurxWatch, now time.Time, plan AfterWatchingPlan) AfterWatchingPlan {
 	// People are keyed by Cinema identity (ADR 0033 phase 1). A legacy,
 	// username-only row is the identified person who now goes by that name,
-	// when exactly one does, so upgrading Cinema does not leave a phantom
-	// watcher who never watches anything again. display is each person's
-	// current name; watches arrive newest first.
+	// when exactly one identity has ever used it on any show, so upgrading
+	// Cinema does not leave a phantom watcher who never watches anything
+	// again, even before that person's first identified watch of this show.
+	// display is each person's current name; watches arrive newest first.
 	display := map[string]string{}
 	nameAt := map[string]time.Time{}
 	names := map[string]map[string]bool{} // every name each identity has carried
-	for _, w := range watches {
+	for _, w := range append(slices.Clone(watches), identities...) {
 		if !w.Identified() {
 			continue
 		}

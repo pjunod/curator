@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,11 +104,13 @@ func (s *Service) approveOutside(ctx context.Context, id int64, in ApproveInput,
 }
 
 // approveLocked freezes the policy and makes the plan active (the reconcile
-// that follows settles caught_up, dormant or complete). The plan's show is
-// already in the library: addShow adds a missing one beforehand,
-// unmonitored with monitoring "none", so nothing but the plan will ever want
-// its episodes (the plan's own `binge` monitor mode and acquisition arrive
-// in phase 2b). The caller holds the plan's lock and has validated in.
+// that follows settles caught_up, dormant or complete, and admits the first
+// targets). The plan's show is already in the library: addShow adds a
+// missing one beforehand in the `binge` monitor mode, so nothing but the
+// plan will ever want its episodes; a show already there keeps its mode and
+// the plan admits only the window's missing episodes (§8). The approval
+// lists the owner-offloaded episodes inside a member's window, which it
+// re-acquires (§6). The caller holds the plan's lock and has validated in.
 func (s *Service) approveLocked(ctx context.Context, plan domain.BingePlan, in ApproveInput, approver string) (domain.BingePlan, error) {
 	item, err := s.db.GetMediaItemFull(ctx, plan.MediaItemID)
 	if err != nil {
@@ -143,11 +146,16 @@ func (s *Service) approveLocked(ctx context.Context, plan domain.BingePlan, in A
 			}
 		}
 	}
+	if err := s.listOwnerOffloaded(ctx, plan); err != nil {
+		return plan, err
+	}
 	s.log.Info("binge: plan approved", "plan", plan.ID, "item", plan.MediaItemID, "by", logging.Safe(approver), "budget", logging.SafeInt(plan.BudgetBytes))
 	return s.reconcileLocked(ctx, plan.ID)
 }
 
-// addShow finds or adds a plan's show and reports whether it added it. It
+// addShow finds or adds a plan's show and reports whether it added it. A
+// show it adds is monitored in the `binge` mode (ADR 0033 §8): it wants
+// exactly what its plan admits, and nothing at all until the plan does. It
 // is called holding no plan lock.
 func (s *Service) addShow(ctx context.Context, tmdbID int64, in ApproveInput) (domain.MediaItem, bool, error) {
 	if id, err := s.db.FindItemByIDs(ctx, domain.KindSeries, tmdbID, ""); err == nil {
@@ -158,7 +166,7 @@ func (s *Service) addShow(ctx context.Context, tmdbID int64, in ApproveInput) (d
 	}
 	item, err := s.lib.Add(ctx, library.AddRequest{
 		Kind: domain.KindSeries, TMDBID: tmdbID, RootFolderID: in.RootFolderID,
-		QualityProfileID: in.ProfileID, Monitored: false, Monitor: "none",
+		QualityProfileID: in.ProfileID, Monitored: true, Monitor: domain.MonitorBinge,
 	})
 	if err != nil {
 		return item, false, fmt.Errorf("%w: %v", ErrUnavailable, err)
@@ -327,7 +335,7 @@ func (s *Service) End(ctx context.Context, id int64) (PlanView, error) {
 	if !Open(plan.State) {
 		return PlanView{}, fmt.Errorf("%w: the plan is already over", ErrConflict)
 	}
-	if plan, err = s.end(ctx, plan, EndOwner); err != nil {
+	if plan, err = s.end(ctx, plan, EndOwner, ""); err != nil {
 		return PlanView{}, err
 	}
 	return s.view(ctx, plan)
@@ -363,6 +371,13 @@ func (s *Service) DecideMember(ctx context.Context, planID, memberID int64, appr
 		}
 		if err := s.db.SaveBingeMember(ctx, m); err != nil {
 			return PlanView{}, err
+		}
+		if approve && plan.State != StatePending {
+			// The owner's OK for a join is the OK for its backfill (§2), the
+			// owner-offloaded episodes in it included.
+			if err := s.listOwnerOffloaded(ctx, plan); err != nil {
+				return PlanView{}, err
+			}
 		}
 		if plan, err = s.reconcileLocked(ctx, planID); err != nil {
 			return PlanView{}, err
@@ -479,6 +494,10 @@ type PlanView struct {
 	Trail          *Ep          `json:"trail"`
 	Window         []Ep         `json:"window"`
 	BudgetEstimate int64        `json:"budgetEstimate"`
+	// UsageBytes is the plan's files on disk plus its grabs in flight (§6).
+	UsageBytes int64 `json:"usageBytes"`
+	// Reacquire is the owner-offloaded episodes the approval listed (§6).
+	Reacquire []Ep `json:"reacquire"`
 }
 
 func epPtr(e Ep) *Ep {
@@ -526,6 +545,18 @@ func (s *Service) view(ctx context.Context, plan domain.BingePlan) (PlanView, er
 	if v.Window == nil {
 		v.Window = []Ep{}
 	}
+	if v.UsageBytes, err = s.planUsage(ctx, ev); err != nil {
+		return PlanView{}, err
+	}
+	listed, err := s.db.BingeReacquire(ctx, plan.ID)
+	if err != nil {
+		return PlanView{}, err
+	}
+	v.Reacquire = []Ep{}
+	for e := range listed {
+		v.Reacquire = append(v.Reacquire, Ep{Season: e[0], Episode: e[1]})
+	}
+	slices.SortFunc(v.Reacquire, func(a, b Ep) int { return a.Compare(b) })
 	for _, m := range ev.members {
 		mv := MemberView{BingeMember: m}
 		if pos, ok := ev.result.Positions[m.UserID]; ok {

@@ -489,13 +489,24 @@ func TestSnapshotAgrees(t *testing.T) {
 	}
 }
 
-// Decided during build: each active member's next episode is admissible
-// even at the budget, so a full span can never deadlock.
+// Decided during build: only the next episode of the members the trail
+// waits for is admissible at the budget, so a full span can never deadlock
+// and the lead still stalls (§3).
 func TestMustAdmit(t *testing.T) {
 	eps := season(1, 12)
 	p := Compute(input(eps, member("a", watched(day, through(1, 7)...)), member("b", watched(day, through(1, 2)...))))
-	if got := p.MustAdmit(); !slices.Equal(got, []Ep{ep(1, 8), ep(1, 3)}) {
-		t.Fatalf("must admit = %v", got)
+	if got := p.MustAdmit(); !slices.Equal(got, []Ep{ep(1, 3)}) {
+		t.Fatalf("must admit = %v, want only the trailing member's next", got)
+	}
+	// Two members level at the trail are both waited for.
+	p = Compute(input(eps, member("a", watched(day, through(1, 2)...)), member("b", watched(day, through(1, 2)...))))
+	if got := p.MustAdmit(); !slices.Equal(got, []Ep{ep(1, 3)}) {
+		t.Fatalf("level members: %v", got)
+	}
+	// One member: their own next episode.
+	p = Compute(input(eps, member("a", watched(day, through(1, 4)...))))
+	if got := p.MustAdmit(); !slices.Equal(got, []Ep{ep(1, 5)}) {
+		t.Fatalf("one member: %v", got)
 	}
 }
 

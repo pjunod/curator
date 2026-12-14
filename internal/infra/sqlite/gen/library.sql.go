@@ -1187,7 +1187,7 @@ func (q *Queries) ListAllMediaCopies(ctx context.Context) ([]MediaCopy, error) {
 }
 
 const listAllMediaFiles = `-- name: ListAllMediaFiles :many
-SELECT id, media_item_id, path, size, added_at, quality, copy_id, media_info, quality_provenance, quality_confidence, probed_at, source_release, source_indexer, audio_languages, file_generation, source_generation, source_transfer, source_payload_generation, source_guid, source_indexer_id, source_file_generation, hdr_tier FROM media_files ORDER BY path
+SELECT id, media_item_id, path, size, added_at, quality, copy_id, media_info, quality_provenance, quality_confidence, probed_at, source_release, source_indexer, audio_languages, file_generation, source_generation, source_transfer, source_payload_generation, source_guid, source_indexer_id, source_file_generation, hdr_tier, binge_plan_id FROM media_files ORDER BY path
 `
 
 func (q *Queries) ListAllMediaFiles(ctx context.Context) ([]MediaFile, error) {
@@ -1222,6 +1222,7 @@ func (q *Queries) ListAllMediaFiles(ctx context.Context) ([]MediaFile, error) {
 			&i.SourceIndexerID,
 			&i.SourceFileGeneration,
 			&i.HdrTier,
+			&i.BingePlanID,
 		); err != nil {
 			return nil, err
 		}
@@ -1443,7 +1444,7 @@ func (q *Queries) ListMediaCopies(ctx context.Context, mediaItemID int64) ([]Med
 }
 
 const listMediaFilesForItem = `-- name: ListMediaFilesForItem :many
-SELECT id, media_item_id, path, size, added_at, quality, copy_id, media_info, quality_provenance, quality_confidence, probed_at, source_release, source_indexer, audio_languages, file_generation, source_generation, source_transfer, source_payload_generation, source_guid, source_indexer_id, source_file_generation, hdr_tier FROM media_files WHERE media_item_id = ? ORDER BY path
+SELECT id, media_item_id, path, size, added_at, quality, copy_id, media_info, quality_provenance, quality_confidence, probed_at, source_release, source_indexer, audio_languages, file_generation, source_generation, source_transfer, source_payload_generation, source_guid, source_indexer_id, source_file_generation, hdr_tier, binge_plan_id FROM media_files WHERE media_item_id = ? ORDER BY path
 `
 
 func (q *Queries) ListMediaFilesForItem(ctx context.Context, mediaItemID sql.NullInt64) ([]MediaFile, error) {
@@ -1478,6 +1479,7 @@ func (q *Queries) ListMediaFilesForItem(ctx context.Context, mediaItemID sql.Nul
 			&i.SourceIndexerID,
 			&i.SourceFileGeneration,
 			&i.HdrTier,
+			&i.BingePlanID,
 		); err != nil {
 			return nil, err
 		}

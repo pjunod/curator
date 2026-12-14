@@ -188,9 +188,16 @@ func TestBingePlanLifecycleOverTheWire(t *testing.T) {
 	if out["members"] == nil || out["state"] != binge.StateActive {
 		t.Fatalf("member's status: %v", out)
 	}
+	// Every regular episode has a state: E1 on disk, the window's missing
+	// episodes admitted (searching), the rest outside it; specials never
+	// appear.
 	eps, _ := out["episodes"].([]any)
-	if len(eps) != 1 || eps[0].(map[string]any)["state"] != "ready" {
-		t.Fatalf("episodes (only E1 is on disk; specials never appear): %v", eps)
+	states := []string{}
+	for _, e := range eps {
+		states = append(states, e.(map[string]any)["state"].(string))
+	}
+	if fmt.Sprint(states) != "[ready searching searching not_in_window not_in_window not_in_window]" {
+		t.Fatalf("episodes: %v", eps)
 	}
 	_, out = postWatched(t, srv, planEvent("binge_status", "stranger", "x", map[string]any{"kind": "show", "tmdb": 95396}))
 	if out["members"] != nil || out["episodes"] == nil {
@@ -335,8 +342,8 @@ func TestACinemaAdminMayEndAPlan(t *testing.T) {
 	if code != 200 || out["state"] != binge.StateEnded {
 		t.Fatalf("admin end: %d %v", code, out)
 	}
-	if plan, _ := db.GetBingePlan(t.Context(), id); plan.EndReason != binge.EndAdmin {
-		t.Fatalf("end reason = %q", plan.EndReason)
+	if plan, _ := db.GetBingePlan(t.Context(), id); plan.EndReason != binge.EndAdmin || plan.EndedBy != paulID {
+		t.Fatalf("end reason = %q by %q: the admin's identity is recorded", plan.EndReason, plan.EndedBy)
 	}
 }
 
