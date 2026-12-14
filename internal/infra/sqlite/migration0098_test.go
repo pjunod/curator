@@ -129,3 +129,71 @@ func TestPlurxWatchEventsKeepTheirOwnFacts(t *testing.T) {
 		t.Fatal("an unknown kind was stored")
 	}
 }
+
+// A retry for one episode is not lost because a later event for another
+// episode was applied first (the gate is per episode, not per show), and a
+// same-second unwatched then watched ends watched because seq says so.
+func TestPlurxWatchSeqIsPerEpisodeAndDecidesOrder(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	if _, err := db.W.ExecContext(ctx, `INSERT INTO media_items(id,kind,title,sort_title,added_at,updated_at) VALUES(7,'series','S','s',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
+	apply := func(kind string, ep, seq int64, at time.Time) bool {
+		t.Helper()
+		ok, err := db.ApplyPlurxWatchEvent(ctx, PlurxWatchEvent{
+			Kind: kind, MediaItemID: 7, Issuer: "iss", UserID: "u1", Username: "paul",
+			Season: 1, Episode: ep, At: at, Seq: seq, Source: "playback",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	counted := func() map[int64]bool {
+		t.Helper()
+		rows, err := db.ListPlurxWatched(ctx, 7, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[int64]bool{}
+		for _, r := range rows {
+			out[r.Episode] = true
+		}
+		return out
+	}
+	// E6 (seq 11) is delivered before the retry of E5 (seq 10).
+	if !apply(WatchWatched, 6, 11, t0) || !apply(WatchWatched, 5, 10, t0) {
+		t.Fatal("a retried earlier event for another episode was dropped")
+	}
+	if c := counted(); !c[5] || !c[6] {
+		t.Fatalf("counted = %v", c)
+	}
+	// Same second: unwatched (12) then watched (13) ends watched.
+	if !apply(WatchUnwatched, 5, 12, t0.Add(time.Hour)) || counted()[5] {
+		t.Fatal("unwatched did not apply")
+	}
+	if !apply(WatchWatched, 5, 13, t0.Add(time.Hour)) || !counted()[5] {
+		t.Fatal("a same-second watched after unwatched did not count")
+	}
+	// And watched then unwatched in the same second ends unwatched.
+	if !apply(WatchUnwatched, 5, 14, t0.Add(time.Hour)) || counted()[5] {
+		t.Fatal("a same-second unwatched after watched did not apply")
+	}
+	// started-only people are not in the Chosen people list.
+	if _, err := db.ApplyPlurxWatchEvent(ctx, PlurxWatchEvent{
+		Kind: WatchStarted, MediaItemID: 7, Issuer: "iss", UserID: "u2", Username: "mia", Season: 1, Episode: 1, At: t0, Seq: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	names, err := db.PlurxUsernames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if n == "mia" {
+			t.Fatalf("started-only mia listed: %v", names)
+		}
+	}
+}

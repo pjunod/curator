@@ -19,7 +19,9 @@
 -- `username` is the display name on every row.
 --
 -- Times are unix ms; 0 means "never". A watch counts while watched_at > 0
--- and unwatched_at < watched_at.
+-- and unwatched_at < watched_at. Applying watched clears unwatched_at and
+-- applying unwatched sets it to at least watched_at, so the newest event by
+-- seq wins even when both fall in the same second.
 CREATE TABLE plurx_watched_v2 (
     id              INTEGER PRIMARY KEY,
     media_item_id   INTEGER NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
@@ -35,6 +37,12 @@ CREATE TABLE plurx_watched_v2 (
     skipped_at      INTEGER NOT NULL DEFAULT 0,
     -- playback | mark | '' (unknown: legacy rows and old Cinemas)
     watch_source    TEXT    NOT NULL DEFAULT '',
+    -- The highest seq applied to this row (0 = unsequenced). An event at or
+    -- below it is a retry or arrived late, and is dropped: a late watched
+    -- cannot undo a newer unwatched of the same episode. The gate is per row,
+    -- not per show, so a retried event for one episode is never lost because
+    -- a later event for another episode got through first.
+    last_seq        INTEGER NOT NULL DEFAULT 0,
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL,
     UNIQUE (media_item_id, issuer, user_id, legacy_username, season, episode)
@@ -51,10 +59,9 @@ DROP TABLE plurx_watched;
 ALTER TABLE plurx_watched_v2 RENAME TO plurx_watched;
 CREATE INDEX idx_plurx_watched_item ON plurx_watched (media_item_id, watched_at DESC);
 
--- The last `seq` applied per person and show (contract §4.8). Cinema's seq
--- only increases per (user_id, show); an event at or below the stored value
--- is a duplicate or arrived out of order, and is dropped so a late delivery
--- cannot undo a newer `unwatched`.
+-- The highest seq seen per person and show (contract §4.8). It gates
+-- nothing for watch rows; plan snapshots (binge_sync) compare against it so a
+-- snapshot built before an event cannot undo it.
 CREATE TABLE plurx_watch_seq (
     issuer        TEXT    NOT NULL,
     user_id       TEXT    NOT NULL,

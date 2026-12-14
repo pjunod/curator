@@ -872,6 +872,7 @@ type PlurxWatched struct {
 	UnwatchedAt    int64
 	SkippedAt      int64
 	WatchSource    string
+	LastSeq        int64
 	CreatedAt      int64
 	UpdatedAt      int64
 }

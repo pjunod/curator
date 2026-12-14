@@ -1720,7 +1720,7 @@ func (q *Queries) ListMediaItemsByKind(ctx context.Context, kind string) ([]Medi
 }
 
 const listPlurxWatched = `-- name: ListPlurxWatched :many
-SELECT id, media_item_id, issuer, user_id, legacy_username, username, season, episode, started_at, watched_at, unwatched_at, skipped_at, watch_source, created_at, updated_at FROM plurx_watched
+SELECT id, media_item_id, issuer, user_id, legacy_username, username, season, episode, started_at, watched_at, unwatched_at, skipped_at, watch_source, last_seq, created_at, updated_at FROM plurx_watched
  WHERE media_item_id = ? AND watched_at > 0 AND unwatched_at < watched_at
  ORDER BY watched_at DESC
  LIMIT ?
@@ -1755,6 +1755,7 @@ func (q *Queries) ListPlurxWatched(ctx context.Context, arg ListPlurxWatchedPara
 			&i.UnwatchedAt,
 			&i.SkippedAt,
 			&i.WatchSource,
+			&i.LastSeq,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {

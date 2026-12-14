@@ -131,19 +131,41 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 	// watcher who never watches anything again. display is each person's
 	// current name; watches arrive newest first.
 	display := map[string]string{}
-	byName := map[string][]string{}
+	nameAt := map[string]time.Time{}
+	names := map[string]map[string]bool{} // every name each identity has carried
 	for _, w := range watches {
 		if !w.Identified() {
 			continue
 		}
 		key := "id:" + w.Issuer + "/" + w.UserID
-		if _, seen := display[key]; !seen {
+		if names[key] == nil {
+			names[key] = map[string]bool{}
+		}
+		if w.Username != "" {
+			names[key][w.Username] = true
+		}
+		if _, seen := display[key]; !seen || w.UpdatedAt.After(nameAt[key]) {
+			nameAt[key] = w.UpdatedAt
 			display[key] = w.Username
-			byName[w.Username] = append(byName[w.Username], key)
+			if w.Username == "" {
+				display[key] = w.UserID
+			}
 		}
 	}
+	byName := map[string][]string{}
+	for key, ns := range names {
+		for n := range ns {
+			byName[n] = append(byName[n], key)
+		}
+	}
+	for n := range byName {
+		sort.Strings(byName[n])
+	}
+	// nameKey is the person a username-only row belongs to: the one identity
+	// that has ever used that name, or else a person of that name alone. The
+	// anonymous "" is never merged into anyone.
 	nameKey := func(name string) string {
-		if keys := byName[name]; len(keys) == 1 {
+		if keys := byName[name]; name != "" && len(keys) == 1 {
 			return keys[0]
 		}
 		display["name:"+name] = name
@@ -187,7 +209,7 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 			required = append(required, nameKey(name))
 		}
 	}
-	names := func(keys []string) []string {
+	displayNames := func(keys []string) []string {
 		out := make([]string, 0, len(keys))
 		for _, k := range keys {
 			out = append(out, display[k])
@@ -196,7 +218,7 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 		return out
 	}
 	sort.Strings(required)
-	plan.Watchers = names(required)
+	plan.Watchers = displayNames(required)
 
 	// Files per episode, and each episode's newest file (a watch older than
 	// it does not count).
@@ -398,7 +420,7 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 	for u := range waitingOn {
 		waiting = append(waiting, u)
 	}
-	plan.WaitingOn = append(plan.WaitingOn, names(waiting)...)
+	plan.WaitingOn = append(plan.WaitingOn, displayNames(waiting)...)
 	var labels []string
 	counted := map[int64]bool{}
 	for _, t := range plan.Targets {

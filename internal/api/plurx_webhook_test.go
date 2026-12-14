@@ -216,7 +216,7 @@ func TestIdentityWatchEventsAreBoundToTheConnectedCinema(t *testing.T) {
 	if code, out := postWatched(t, srv, identityEvent("started", 2, 11)); code != 200 || out["applied"] != true {
 		t.Fatalf("started: %d %v", code, out)
 	}
-	if code, out := postWatched(t, srv, identityEvent("unwatched", 1, 11)); code != 200 || out["applied"] != false || out["matched"] != true {
+	if code, out := postWatched(t, srv, identityEvent("unwatched", 1, 10)); code != 200 || out["applied"] != false || out["matched"] != true {
 		t.Fatalf("stale seq: %d %v", code, out)
 	}
 	rows, err := db.ListPlurxWatched(ctx, item, 10)
@@ -227,10 +227,21 @@ func TestIdentityWatchEventsAreBoundToTheConnectedCinema(t *testing.T) {
 		t.Fatalf("watches = %+v", rows)
 	}
 
+	// Another issuer's watch is not refused (Cinema would drop it for good):
+	// it is kept by username and never names an identity.
 	other := identityEvent("watched", 3, 12)
 	other["issuer"] = "aaaa0000-0000-4000-8000-000000000001"
-	if code, out := postWatched(t, srv, other); code != http.StatusForbidden {
+	if code, out := postWatched(t, srv, other); code != 200 || out["applied"] != true {
 		t.Fatalf("foreign issuer: %d %v", code, out)
+	}
+	rows, err = db.ListPlurxWatched(ctx, item, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Episode == 3 && r.Identified() {
+			t.Fatalf("a foreign issuer's identity was recorded: %+v", r)
+		}
 	}
 }
 

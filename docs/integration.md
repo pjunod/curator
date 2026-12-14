@@ -876,10 +876,10 @@ and `seq` on every event, plus `started`, `unwatched` and `source`
 (`playback` or `mark`) on `watched` ([contract §4.8](PIPELINE_CONTRACT.md)).
 Curator then keys people by `(issuer, user_id)`, so a renamed Cinema user stays
 one person, and mark-unwatched stops a watch counting. The issuer must be the
-connected Cinema, otherwise the answer is `403`; with no Cinema connection the
-event is kept by username, as an old Cinema's is. A `seq` not newer than the
-last applied for that person and show is dropped and answered
-`{"matched":true,"applied":false}`.
+connected Cinema; a watch whose issuer cannot be verified (no Cinema
+connection, or a different issuer) is kept by username, as an old Cinema's is,
+and logged. A `seq` not newer than the last applied to that person and episode
+is dropped and answered `{"matched":true,"applied":false}`.
 
 ### `reacquire` and `reacquire_status` (0.49.0)
 

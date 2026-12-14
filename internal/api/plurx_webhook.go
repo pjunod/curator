@@ -134,15 +134,15 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "mediaItemId": itemID, "applied": applied})
 }
 
-// plurxIdentity checks an event's (issuer, user_id) against the connected
-// Cinema (contract §4.8). It returns the identity to record, or writes 403
-// and false when the event names a different Cinema.
+// plurxIdentity checks a watch event's (issuer, user_id) against the
+// connected Cinema (contract §4.8) and returns the identity to record, or
+// empty strings when it cannot be trusted.
 //
-// With no Cinema connection configured there is nothing to bind the issuer
-// to, so the identity cannot be trusted: the event is kept by username, as an
-// old Cinema's would be, and can never count for a plan. Refusing it instead
-// would make Cinema fail it for good and stop after-watching from seeing any
-// watches on a server that never linked accounts.
+// An identity that cannot be verified, because no Cinema connection is
+// configured or the issuer is a different one, is not refused: the event is
+// kept by username, as an old Cinema's would be, and can never count for a
+// plan. Refusing it would make Cinema fail it for good and lose the watch.
+// Plan events, which cannot be kept without an identity, are refused instead.
 func (s *Server) plurxIdentity(w http.ResponseWriter, r *http.Request, body apigen.PlurxWebhookJSONRequestBody) (string, string, bool) {
 	if body.Issuer == nil || *body.Issuer == "" || body.UserId == nil || *body.UserId == "" {
 		return "", "", true
@@ -156,8 +156,14 @@ func (s *Server) plurxIdentity(w http.ResponseWriter, r *http.Request, body apig
 		return "", "", false
 	}
 	if conn.Issuer != *body.Issuer {
-		writeError(w, http.StatusForbidden, "issuer is not the connected Cinema")
-		return "", "", false
+		// A watch from another issuer is still a watch: Cinema was reinstalled
+		// or restored with a new instance id, or Curator holds a stale
+		// connection. Refusing it would make Cinema drop it for good (a 4xx is
+		// final), so it is kept by username, which can never count for a plan,
+		// and the mismatch is logged for the owner to reconnect.
+		s.deps.Log.Warn("plurx webhook: issuer is not the connected Cinema; keeping the watch by username",
+			"issuer", *body.Issuer, "connected", conn.Issuer)
+		return "", "", true
 	}
 	return *body.Issuer, *body.UserId, true
 }

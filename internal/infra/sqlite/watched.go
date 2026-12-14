@@ -30,6 +30,9 @@ type PlurxWatch struct {
 	WatchedAt   time.Time `json:"watchedAt"`
 	// Source is how the watch happened: playback, mark, or "" when unknown.
 	Source string `json:"source,omitempty"`
+	// UpdatedAt is when the row last changed; the newest row carries the
+	// person's current display name.
+	UpdatedAt time.Time `json:"-"`
 }
 
 // Identified reports whether the watch names a Cinema identity rather than
@@ -64,8 +67,10 @@ var ErrUnknownWatchEvent = errors.New("sqlite: unknown watch event")
 
 // ApplyPlurxWatchEvent records one watch signal and reports whether it was
 // applied. An identified event whose Seq is not newer than the last one
-// applied for that person and item is dropped (false, nil): Cinema retries,
-// and a late delivery must not undo a newer unwatched.
+// applied to the same person and episode is dropped (false, nil): Cinema
+// retries, and a late delivery must not undo a newer unwatched. The gate is
+// per episode, so a retry for one episode is never lost behind a later event
+// for another.
 //
 // Each kind updates its own column, so a rewatch's started never erases a
 // watched, and watched_at is the most recent watch.
@@ -97,18 +102,26 @@ func (d *DB) ApplyPlurxWatchEvent(ctx context.Context, e PlurxWatchEvent) (bool,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if identified && e.Seq > 0 {
-		res, err := tx.ExecContext(ctx, `INSERT INTO plurx_watch_seq (issuer, user_id, media_item_id, seq)
-VALUES (?, ?, ?, ?)
-ON CONFLICT (issuer, user_id, media_item_id) DO UPDATE SET seq = excluded.seq
- WHERE excluded.seq > plurx_watch_seq.seq`, issuer, userID, e.MediaItemID, e.Seq)
-		if err != nil {
+	seq := int64(0)
+	if identified {
+		seq = e.Seq
+	}
+	if seq > 0 {
+		var last int64
+		err := tx.QueryRowContext(ctx, `SELECT last_seq FROM plurx_watched
+ WHERE media_item_id = ? AND issuer = ? AND user_id = ? AND legacy_username = '' AND season = ? AND episode = ?`,
+			e.MediaItemID, issuer, userID, e.Season, e.Episode).Scan(&last)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
-		if n, err := res.RowsAffected(); err != nil {
-			return false, err
-		} else if n == 0 {
+		if seq <= last {
 			return false, tx.Commit()
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO plurx_watch_seq (issuer, user_id, media_item_id, seq)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (issuer, user_id, media_item_id) DO UPDATE SET seq = MAX(seq, excluded.seq)`,
+			issuer, userID, e.MediaItemID, seq); err != nil {
+			return false, err
 		}
 	}
 
@@ -116,17 +129,33 @@ ON CONFLICT (issuer, user_id, media_item_id) DO UPDATE SET seq = excluded.seq
 	if e.Kind == WatchWatched {
 		source = e.Source
 	}
-	// col is one of four constants above, never input.
+	// Which event is newest is decided by seq (or arrival, unsequenced), not
+	// by comparing timestamps: watched clears unwatched_at, and unwatched
+	// lifts it to at least watched_at, so a same-second pair still ends in
+	// the state of the later event.
+	extra := ""
+	switch e.Kind {
+	case WatchWatched:
+		extra = ", unwatched_at = 0"
+	case WatchUnwatched:
+		extra = ", unwatched_at = MAX(excluded.unwatched_at, plurx_watched.watched_at)"
+	}
+	set := col + ` = excluded.` + col
+	if e.Kind == WatchUnwatched {
+		set = "watched_at = plurx_watched.watched_at" // unwatched_at is set below
+	}
+	// col and extra are chosen above from constants, never input.
 	q := `INSERT INTO plurx_watched
-    (media_item_id, issuer, user_id, legacy_username, username, season, episode, ` + col + `, watch_source, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (media_item_id, issuer, user_id, legacy_username, username, season, episode, ` + col + `, watch_source, last_seq, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (media_item_id, issuer, user_id, legacy_username, season, episode) DO UPDATE SET
     username = CASE WHEN excluded.username != '' THEN excluded.username ELSE plurx_watched.username END,
-    ` + col + ` = excluded.` + col + `,
+    ` + set + extra + `,
     watch_source = CASE WHEN ? THEN excluded.watch_source ELSE plurx_watched.watch_source END,
+    last_seq = MAX(plurx_watched.last_seq, excluded.last_seq),
     updated_at = excluded.updated_at`
 	if _, err := tx.ExecContext(ctx, q,
-		e.MediaItemID, issuer, userID, legacy, e.Username, e.Season, e.Episode, at, source, now, now,
+		e.MediaItemID, issuer, userID, legacy, e.Username, e.Season, e.Episode, at, source, seq, now, now,
 		e.Kind == WatchWatched); err != nil {
 		return false, err
 	}
@@ -159,6 +188,7 @@ func (d *DB) ListPlurxWatched(ctx context.Context, itemID, limit int64) ([]Plurx
 			MediaItemID: r.MediaItemID, Issuer: r.Issuer, UserID: r.UserID,
 			Username: r.Username, Season: r.Season, Episode: r.Episode,
 			WatchedAt: time.UnixMilli(r.WatchedAt), Source: r.WatchSource,
+			UpdatedAt: time.UnixMilli(r.UpdatedAt),
 		})
 	}
 	return out, nil

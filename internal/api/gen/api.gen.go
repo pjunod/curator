@@ -4448,14 +4448,14 @@ type PlurxWatchedEvent struct {
 	Event string  `json:"event"`
 	Imdb  *string `json:"imdb,omitempty"`
 
-	// Issuer Cinema's issuer UUID. Must match the connected Cinema, otherwise 403. With no Cinema connection configured the identity cannot be verified and the event is kept by username only.
+	// Issuer Cinema's issuer UUID. A watch event whose issuer is not the connected Cinema, or that arrives with no Cinema connection configured, cannot be verified and is kept by username only.
 	Issuer *string `json:"issuer,omitempty"`
 
 	// Kind watched: movie or episode. reacquire / reacquire_status: movie, show, season or episode (ids as for watched: movie tmdb/imdb; show, season and episode use the SHOW's tmdb plus season and episode).
 	Kind   PlurxWatchedEventKind `json:"kind"`
 	Season *int                  `json:"season,omitempty"`
 
-	// Seq Strictly increasing per (user_id, show). An event not newer than the last applied for that person and show is dropped with `applied: false`.
+	// Seq Strictly increasing per (user_id, show). A watch event not newer than the last applied to that person and episode is dropped with `applied: false`.
 	Seq *int64 `json:"seq,omitempty"`
 
 	// Source On `watched`, how it happened.

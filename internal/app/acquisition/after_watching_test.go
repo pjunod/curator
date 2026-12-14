@@ -660,3 +660,30 @@ func TestAfterWatchingEveryoneIsKeyedByIdentity(t *testing.T) {
 		t.Fatalf("waiting on %v", plan.WaitingOn)
 	}
 }
+
+// Legacy rows from before the upgrade, then a rename after it: the legacy
+// "sam" is still Sam, because Sam's identity carried that name on some row.
+func TestAfterWatchingLegacyRowsFollowARenamedIdentity(t *testing.T) {
+	day := awBase.Add(24 * time.Hour)
+	w := func(name, uid string, ep int, at time.Time) sqlite.PlurxWatch {
+		x := idWatch(name, uid, 1, ep, at)
+		x.UpdatedAt = at
+		return x
+	}
+	watches := []sqlite.PlurxWatch{
+		w("samuel", "u-sam", 3, day.Add(3*time.Hour)),
+		w("paul", "u-paul", 3, day.Add(3*time.Hour)),
+		w("sam", "u-sam", 2, day.Add(2*time.Hour)),
+		w("paul", "u-paul", 2, day.Add(2*time.Hour)),
+		watch("sam", 1, 1, day),
+		watch("paul", 1, 1, day),
+		watch("", 1, 1, day),
+	}
+	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, awNow, emptyPlan())
+	if got := strings.Join(plan.Watchers, ","); got != "paul,samuel" {
+		t.Fatalf("watchers = %q, want paul,samuel", got)
+	}
+	if len(plan.WaitingOn) != 0 {
+		t.Fatalf("waiting on %v", plan.WaitingOn)
+	}
+}
