@@ -21,8 +21,11 @@ type fakeAcquirer struct {
 	answer    func(acquisition.BingeTarget) (acquisition.BingeOutcome, error)
 	cancelled []int64
 	wanted    int
-	// prioritized records each ReconcileBingePriorities plan id (0: all).
+	// prioritized records each ReconcileBingePriorities plan id (0: all);
+	// hang, when set, blocks each call until it is closed (an unreachable
+	// Runner).
 	prioritized []int64
+	hang        chan struct{}
 	// Offloads: each started one is stored as a queued Offload under its
 	// request id, as StartOffload would.
 	db          *sqlite.DB
@@ -77,10 +80,17 @@ func (f *fakeAcquirer) CancelBingeDownloads(_ context.Context, planID int64) err
 	f.cancelled = append(f.cancelled, planID)
 	return nil
 }
-func (f *fakeAcquirer) ReconcileBingePriorities(_ context.Context, planID int64) error {
+func (f *fakeAcquirer) ReconcileBingePriorities(ctx context.Context, planID int64) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.prioritized = append(f.prioritized, planID)
+	hang := f.hang
+	f.mu.Unlock()
+	if hang != nil {
+		select {
+		case <-hang:
+		case <-ctx.Done():
+		}
+	}
 	return nil
 }
 func (f *fakeAcquirer) StoreBelowFloor(context.Context, int64) bool { return f.floor }

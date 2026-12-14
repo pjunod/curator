@@ -3,6 +3,8 @@ package acquisition
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -19,6 +21,10 @@ type priorityRunner struct {
 	jobs map[ports.Handle]int
 	gets int
 	sets []int
+	// refuse answers 404 to a change of a job still queued (Runner rolled
+	// it back); down fails every request (unreachable).
+	refuse bool
+	down   error
 }
 
 func newPriorityRunner() *priorityRunner {
@@ -39,18 +45,25 @@ func (p *priorityRunner) JobPriority(_ context.Context, h ports.Handle) (int, bo
 	p.pmu.Lock()
 	defer p.pmu.Unlock()
 	p.gets++
+	if p.down != nil {
+		return 0, false, p.down
+	}
 	v, ok := p.jobs[h]
 	return v, ok, nil
 }
 
-func (p *priorityRunner) SetJobPriority(_ context.Context, h ports.Handle, v int) error {
+func (p *priorityRunner) SetJobPriority(_ context.Context, h ports.Handle, v int) (bool, error) {
 	p.pmu.Lock()
 	defer p.pmu.Unlock()
 	p.sets = append(p.sets, v)
-	if _, ok := p.jobs[h]; ok {
-		p.jobs[h] = v
+	if p.down != nil {
+		return false, p.down
 	}
-	return nil
+	if _, ok := p.jobs[h]; !ok || p.refuse {
+		return false, nil
+	}
+	p.jobs[h] = v
+	return true, nil
 }
 
 func (p *priorityRunner) job(h ports.Handle) int {
@@ -311,5 +324,151 @@ func TestEndingAPlanReturnsItsGrabsToOrdinaryPriority(t *testing.T) {
 	}
 	if _, again := runner.counts(); again != sets {
 		t.Fatalf("the minute pass sends nothing more for an ended plan: %d then %d", sets, again)
+	}
+}
+
+// Review (MUST 2a): a change that reached Runner but whose record was lost
+// is adopted on the next pass, never mistaken for a person's.
+func TestALostRecordOfCuratorsOwnChangeIsAdopted(t *testing.T) {
+	runner := newPriorityRunner()
+	svc, db, item := setup(t, nil, &runner.fakeClient)
+	svc.newClient = func(ports.ClientConfig) ports.DownloadClient { return runner }
+	ctx := context.Background()
+	plan := bingeShow(t, db, item, 0)
+	e1 := addTarget(t, db, plan, item, 1)
+	d1 := queuedPlanGrab(t, db, runner, plan, item, e1, "301", 50)
+	if _, err := db.SetBingeTargetPriority(ctx, plan, 1, 1, sqlite.BingePriorityNext); err != nil {
+		t.Fatal(err)
+	}
+	// The PUT landed; Curator's record still says 50.
+	runner.pmu.Lock()
+	runner.jobs["301"] = 100
+	runner.pmu.Unlock()
+	if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	if got := runnerPriority(t, db, d1); !got.Valid || got.Int64 != 100 {
+		t.Fatalf("Curator's own value is adopted, not released: %+v", got)
+	}
+	if _, sets := runner.counts(); sets != 0 {
+		t.Fatalf("nothing more is sent: %d", sets)
+	}
+}
+
+// Review (MUST 2b): Runner answers 404 when it refuses a change as well as
+// when the job is gone. A refusal keeps the recorded priority and is retried;
+// a gone job is left to the reducer. Neither records the wanted priority.
+func TestARefusedChangeIsRetriedAndNotRecorded(t *testing.T) {
+	runner := newPriorityRunner()
+	svc, db, item := setup(t, nil, &runner.fakeClient)
+	svc.newClient = func(ports.ClientConfig) ports.DownloadClient { return runner }
+	ctx := context.Background()
+	plan := bingeShow(t, db, item, 0)
+	e1 := addTarget(t, db, plan, item, 1)
+	d1 := queuedPlanGrab(t, db, runner, plan, item, e1, "401", 50)
+	if _, err := db.SetBingeTargetPriority(ctx, plan, 1, 1, sqlite.BingePriorityNext); err != nil {
+		t.Fatal(err)
+	}
+	runner.refuse = true
+	if err := svc.ReconcileBingePriorities(ctx, plan); !errors.Is(err, errBingePriorityRefused) {
+		t.Fatalf("a refusal is reported for the next pass: %v", err)
+	}
+	if got := runnerPriority(t, db, d1); got.Int64 != 50 {
+		t.Fatalf("a refused change is not recorded: %+v", got)
+	}
+	runner.refuse = false
+	if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	if runner.job("401") != 100 || runnerPriority(t, db, d1).Int64 != 100 {
+		t.Fatalf("the next pass retries it: %d %+v", runner.job("401"), runnerPriority(t, db, d1))
+	}
+	// Gone from the queue: not an error, nothing recorded.
+	if _, err := db.SetBingeTargetPriority(ctx, plan, 1, 1, sqlite.BingePriorityWindow); err != nil {
+		t.Fatal(err)
+	}
+	runner.pmu.Lock()
+	delete(runner.jobs, "401")
+	runner.pmu.Unlock()
+	if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {
+		t.Fatalf("a job gone from the queue is not an error: %v", err)
+	}
+	if got := runnerPriority(t, db, d1); got.Int64 != 100 {
+		t.Fatalf("nothing recorded for a gone job: %+v", got)
+	}
+}
+
+// Review (S1): a season pack runs at the highest priority of the plan's
+// live targets in its season.
+func TestASeasonPackTakesItsSeasonsPriority(t *testing.T) {
+	runner := newPriorityRunner()
+	svc, db, item := setup(t, nil, &runner.fakeClient)
+	svc.newClient = func(ports.ClientConfig) ports.DownloadClient { return runner }
+	ctx := context.Background()
+	plan := bingeShow(t, db, item, 0)
+	e1 := addTarget(t, db, plan, item, 1)
+	addTarget(t, db, plan, item, 2)
+	pack, err := db.InsertBingeDownload(ctx, sqlite.Download{MediaItemID: item, Season: 1, ReleaseTitle: "Test.Show.S01", State: "downloading",
+		Protocol: "torrent", Transfer: "t-pack", WantableIDs: []string{"season"}, Intent: "automatic"}, plan, e1.ID, 1, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.W.ExecContext(ctx, `UPDATE downloads SET handle='501', client_id=1 WHERE id=?`, pack.ID); err != nil {
+		t.Fatal(err)
+	}
+	runner.pmu.Lock()
+	runner.jobs["501"] = 50
+	runner.pmu.Unlock()
+	// E2, which the pack covers but did not claim, becomes a member's next.
+	if _, err := db.SetBingeTargetPriority(ctx, plan, 1, 2, sqlite.BingePriorityNext); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	if runner.job("501") != 100 {
+		t.Fatalf("the pack runs at its season's highest priority: %d", runner.job("501"))
+	}
+}
+
+// Review (MUST 1, S4): an unreachable client is asked once per pass, not
+// once per job, and logged once.
+func TestAnUnreachableClientIsAskedOncePerPass(t *testing.T) {
+	runner := newPriorityRunner()
+	svc, db, item := setup(t, nil, &runner.fakeClient)
+	svc.newClient = func(ports.ClientConfig) ports.DownloadClient { return runner }
+	ctx := context.Background()
+	plan := bingeShow(t, db, item, 0)
+	for e := 1; e <= 2; e++ {
+		tg := addTarget(t, db, plan, item, e)
+		queuedPlanGrab(t, db, runner, plan, item, tg, fmt.Sprintf("60%d", e), 100)
+	}
+	runner.down = errors.New("connection refused")
+	if err := svc.ReconcileBingePriorities(ctx, plan); err == nil {
+		t.Fatal("the failure is reported")
+	}
+	if gets, sets := runner.counts(); gets != 1 || sets != 0 {
+		t.Fatalf("one request to an unreachable client per pass: %d reads, %d writes", gets, sets)
+	}
+}
+
+// Review (N1): a grab that left flight is no longer Curator's to order; the
+// minute pass forgets it.
+func TestFinishedGrabsAreForgotten(t *testing.T) {
+	runner := newPriorityRunner()
+	svc, db, item := setup(t, nil, &runner.fakeClient)
+	svc.newClient = func(ports.ClientConfig) ports.DownloadClient { return runner }
+	ctx := context.Background()
+	plan := bingeShow(t, db, item, 0)
+	e1 := addTarget(t, db, plan, item, 1)
+	d1 := queuedPlanGrab(t, db, runner, plan, item, e1, "701", 100)
+	if _, err := db.W.ExecContext(ctx, `UPDATE downloads SET state='failed' WHERE id=?`, d1); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReconcileBingePriorities(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := runnerPriority(t, db, d1); got.Valid {
+		t.Fatalf("a finished grab's priority is forgotten: %+v", got)
 	}
 }

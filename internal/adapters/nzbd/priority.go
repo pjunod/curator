@@ -55,31 +55,33 @@ func (c *Client) JobPriority(ctx context.Context, h ports.Handle) (int, bool, er
 	return *out.Priority, true, nil
 }
 
-// SetJobPriority changes a queued job's scheduler priority. A job that has
-// left the queue meanwhile is not an error: there is nothing left to order.
-func (c *Client) SetJobPriority(ctx context.Context, h ports.Handle, priority int) error {
+// SetJobPriority changes a queued job's scheduler priority. Runner answers
+// 404 both when the job has left the queue and when it refuses the change
+// (rolled back); either is applied false, not an error, and the caller reads
+// the job again to tell them apart.
+func (c *Client) SetJobPriority(ctx context.Context, h ports.Handle, priority int) (bool, error) {
 	id, err := jobID(h)
 	if err != nil {
-		return err
+		return false, err
 	}
 	body, err := json.Marshal(struct {
 		Priority int `json:"priority"`
 	}{priority})
 	if err != nil {
-		return err
+		return false, err
 	}
 	var out struct {
 		OK bool `json:"ok"`
 	}
 	err = c.doBody(ctx, http.MethodPut, fmt.Sprintf("/api/v1/jobs/%d/priority", id), bytes.NewReader(body), &out)
 	if notFound(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !out.OK {
-		return fmt.Errorf("nzbd: priority change for job %d was not acknowledged", id)
+		return false, fmt.Errorf("nzbd: priority change for job %d was not acknowledged", id)
 	}
-	return nil
+	return true, nil
 }

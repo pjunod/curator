@@ -16,7 +16,11 @@ ALTER TABLE binge_targets ADD COLUMN priority INTEGER NOT NULL DEFAULT 50;
 -- for good. NULL: not Curator's to change (a person changed it, or the grab
 -- predates this migration).
 ALTER TABLE binge_download_origins ADD COLUMN runner_priority INTEGER;
+-- The priority pass reads only grabs Curator still orders; a grab that leaves
+-- flight has its runner_priority cleared, so this index stays small.
+CREATE INDEX binge_download_origins_runner_priority ON binge_download_origins (download_id) WHERE runner_priority IS NOT NULL;
 
 -- +goose Down
+DROP INDEX binge_download_origins_runner_priority;
 ALTER TABLE binge_download_origins DROP COLUMN runner_priority;
 ALTER TABLE binge_targets DROP COLUMN priority;

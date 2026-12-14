@@ -540,15 +540,46 @@ func (s *Service) refreshPriorities(ctx context.Context, ev evaluation) error {
 	return nil
 }
 
-// prioritize moves the queued grabs of a plan (0: of every plan) to the
-// Runner priority the plan wants (§9). A failure is logged and retried on
-// the next pass; it never blocks the plan.
-func (s *Service) prioritize(ctx context.Context, planID int64) {
+// prioritize asks the priority worker for a pass (§9). It never talks to
+// Runner itself: callers hold a plan lock, and a slow or unreachable Runner
+// must never stall a plan's events or the minute pass.
+func (s *Service) prioritize() {
+	select {
+	case s.pwake <- struct{}{}:
+	default:
+	}
+}
+
+// priorityInterval is the priority worker's own tick, beside the minute
+// pass's wake-ups.
+const priorityInterval = time.Minute
+
+// runPriorities is the priority worker: on each wake-up and every minute it
+// brings every plan's queued grabs (ended plans' included) to the Runner
+// priority their plan wants, holding no plan lock, on the worker's own
+// context, never a request's. A failure is logged and retried on the next
+// pass; it never blocks a plan.
+func (s *Service) runPriorities(ctx context.Context) {
+	tick := time.NewTicker(priorityInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-s.pwake:
+		}
+		s.priorityPass(ctx)
+	}
+}
+
+// priorityPass is one pass of the priority worker.
+func (s *Service) priorityPass(ctx context.Context) {
 	if s.acq == nil {
 		return
 	}
-	if err := s.acq.ReconcileBingePriorities(ctx, planID); err != nil {
-		s.log.Warn("binge: could not bring every plan grab to its Runner priority", "plan", planID, "err", logging.SafeErr(err))
+	if err := s.acq.ReconcileBingePriorities(ctx, 0); err != nil && ctx.Err() == nil {
+		s.log.Warn("binge: could not bring every plan grab to its Runner priority", "err", logging.SafeErr(err))
 	}
 }
 
@@ -597,9 +628,10 @@ func (s *Service) onEnded(ctx context.Context, plan domain.BingePlan) {
 	}
 	// Its grabs still running (already downloaded, or still wanted by the
 	// show) go back to the show's ordinary priority: with every target
-	// retired, none is the plan's to order any more (§9). The minute pass
-	// retries a reset that fails here.
-	s.prioritize(ctx, plan.ID)
+	// retired, none is the plan's to order any more (§9). The priority
+	// worker does it, outside the plan's lock, and retries a reset that
+	// fails.
+	s.prioritize()
 	if cleared > 0 {
 		s.log.Info("binge: ended plan's files are ordinary library files", "plan", plan.ID, "files", cleared)
 	}
@@ -675,8 +707,9 @@ func (s *Service) Wake() {
 }
 
 // Run is the target worker: every 30 s and on Wake it searches the due
-// targets of admitting plans.
+// targets of admitting plans. It also starts the priority worker.
 func (s *Service) Run(ctx context.Context) {
+	go s.runPriorities(ctx)
 	tick := time.NewTicker(workerInterval)
 	defer tick.Stop()
 	s.Wake()

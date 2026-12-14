@@ -1,8 +1,10 @@
 package binge
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
@@ -15,12 +17,19 @@ func TestTargetsCarryTheRunnerPriorityTheWindowWants(t *testing.T) {
 	acq := withAcquirer(c)
 	item, _ := longShow(t, db)
 	plan := c.approveWith(t, item, 10, Person{Issuer: issuer, UserID: "alex", Name: "alex"})
-	if !slices.Contains(acq.prioritized, plan.ID) {
-		t.Fatalf("a join moves the plan's grabs at once: %v", acq.prioritized)
+	if !woken(c) {
+		t.Fatal("a join asks the priority worker for a pass at once")
+	}
+	if len(acq.prioritized) != 0 {
+		t.Fatalf("no Runner priority work runs under the plan's lock: %v", acq.prioritized)
 	}
 	c.reconcile(t, plan.ID)
-	if !slices.Contains(acq.prioritized, 0) {
-		t.Fatalf("the minute pass moves every plan's grabs: %v", acq.prioritized)
+	if !woken(c) {
+		t.Fatal("the minute pass asks the priority worker for a pass")
+	}
+	c.priorityPass(t.Context())
+	if !slices.Equal(acq.prioritized, []int64{0}) {
+		t.Fatalf("the worker's pass covers every plan: %v", acq.prioritized)
 	}
 	want := map[int]int{1: 100, 2: 50, 3: 50, 5: 100, 6: 50, 7: 50}
 	check := func(want map[int]int) {
@@ -56,11 +65,67 @@ func TestTargetsCarryTheRunnerPriorityTheWindowWants(t *testing.T) {
 	}
 
 	// Ending the plan resets its running grabs at once.
-	acq.prioritized = nil
+	woken(c)
 	if _, err := c.End(t.Context(), plan.ID); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(acq.prioritized, plan.ID) {
-		t.Fatalf("an ended plan's grabs go back to ordinary priority: %v", acq.prioritized)
+	if !woken(c) {
+		t.Fatal("ending a plan asks the priority worker to reset its grabs")
+	}
+}
+
+// woken reports, and consumes, a pending priority worker wake-up.
+func woken(c *clockSvc) bool {
+	select {
+	case <-c.pwake:
+		return true
+	default:
+		return false
+	}
+}
+
+// Review (MUST 1): a hanging Runner never delays a plan's events or the
+// minute pass: the priority worker talks to Runner with no plan lock held.
+func TestAHangingRunnerNeverDelaysThePlan(t *testing.T) {
+	c, db := newService(t)
+	acq := withAcquirer(c)
+	acq.hang = make(chan struct{})
+	defer close(acq.hang)
+	item, _ := longShow(t, db)
+	c.approveWith(t, item, 10)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go c.runPriorities(ctx)
+	c.prioritize()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		acq.mu.Lock()
+		n := len(acq.prioritized)
+		acq.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worker never started its pass")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// The worker is stuck in Runner; a watch event and the minute pass
+	// still finish at once.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		watch(t, c, item, "sam", 1, 1)
+		if err := c.TouchShow(t.Context(), item, Person{Issuer: issuer, UserID: "sam", Name: "sam"}); err != nil {
+			t.Error(err)
+		}
+		if err := c.Reconcile(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a hanging Runner stalled the plan's events")
 	}
 }

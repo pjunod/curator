@@ -400,6 +400,21 @@ and a person's pause must win.
 - A failure is logged and retried on the next pass, and it never blocks
   acquisition.
 
+**Decided during build:**
+
+- A plan never raises a job above 100. When the window moves past a grab, or
+  the plan ends, the grab returns to the show's own priority, the one an
+  ordinary grab of the show gets, even if that is 900.
+- Runner has no compare-and-set. Curator reads a job's priority and then
+  writes the new one, so a change a person makes between the read and the
+  write is overwritten. That window is one request long.
+- The calls run on a worker of their own, never under a plan's lock, with a
+  5-second limit per request. A Runner that stops answering is asked once per
+  pass, so it can't stall a plan's events or the minute pass.
+- Runner answers 404 both for a job that is gone and for a change it refused.
+  Curator reads the job again to tell them apart, and it records a new
+  priority only after Runner accepts it.
+
 This needs a new set-priority call in the nzbd adapter. Runner itself is
 unchanged.
 

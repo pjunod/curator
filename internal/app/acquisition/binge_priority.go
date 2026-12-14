@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
@@ -28,17 +29,45 @@ import (
 //   - a failure is logged and retried on the next pass; it never blocks
 //     acquisition.
 
+// bingePriorityCallTimeout bounds each Runner request of a priority pass, so
+// an unreachable Runner costs the worker seconds, never the 30 s client
+// timeout per job.
+const bingePriorityCallTimeout = 5 * time.Second
+
+// errBingePriorityRefused: Runner answered 404 to the change while the job is
+// still in its queue (it refused and rolled the change back). Curator keeps
+// the priority it last set and tries again on the next pass.
+var errBingePriorityRefused = errors.New("Runner refused the priority change")
+
+// clientFailure marks an error from the download client itself (transport,
+// timeout, a refusal it answered with an error): the pass stops talking to
+// that client until the next one.
+type clientFailure struct{ err error }
+
+func (c clientFailure) Error() string { return c.err.Error() }
+func (c clientFailure) Unwrap() error { return c.err }
+
 // ReconcileBingePriorities brings a plan's queued grabs (planID 0: every
-// plan's, ended ones included) to the priority the plan wants. It returns
-// the failures, already logged, joined.
+// plan's, ended ones included) to the priority the plan wants. It runs on
+// the binge priority worker, never under a plan lock. It returns the
+// failures, already logged once per client, joined.
 func (s *Service) ReconcileBingePriorities(ctx context.Context, planID int64) error {
 	s.bingePriorityMu.Lock()
 	defer s.bingePriorityMu.Unlock()
+	if planID == 0 {
+		// Grabs that left the queue are no longer Curator's to order: forget
+		// what was set on them, so the pass reads only live jobs.
+		if _, err := s.db.ForgetFinishedBingePriorities(ctx); err != nil {
+			return err
+		}
+	}
 	jobs, err := s.db.BingePriorityJobs(ctx, planID)
 	if err != nil {
 		return err
 	}
 	clients := map[int64]ports.JobPrioritizer{}
+	failed := map[int64]error{} // clients whose first request failed this pass
+	skipped := map[int64]int{}  // jobs not tried because their client failed
 	ordinary := map[int64]int{}
 	var errs []error
 	for _, j := range jobs {
@@ -59,6 +88,10 @@ func (s *Service) ReconcileBingePriorities(ctx context.Context, planID int64) er
 		if want == j.Last {
 			continue
 		}
+		if failed[j.ClientID] != nil {
+			skipped[j.ClientID]++
+			continue
+		}
 		client, cached := clients[j.ClientID]
 		if !cached {
 			client = s.jobPrioritizer(ctx, j.ClientID)
@@ -67,19 +100,35 @@ func (s *Service) ReconcileBingePriorities(ctx context.Context, planID int64) er
 		if client == nil {
 			continue
 		}
-		if err := s.setBingePriority(ctx, client, j, want); err != nil {
-			s.log.Warn("binge: could not change a plan grab's Runner priority; retrying on the next pass",
-				"plan", j.PlanID, "download", j.DownloadID, "priority", logging.SafeInt(int64(want)), "err", logging.SafeErr(err))
+		err := s.setBingePriority(ctx, client, j, want)
+		var cf clientFailure
+		switch {
+		case err == nil:
+		case errors.As(err, &cf):
+			failed[j.ClientID] = cf.err
+			errs = append(errs, fmt.Errorf("client %d: %w", j.ClientID, cf.err))
+		default: // refused (retried next pass) or a database error
 			errs = append(errs, fmt.Errorf("download %d: %w", j.DownloadID, err))
 		}
+	}
+	// One line per unreachable client per pass, however many jobs wait.
+	for id, err := range failed {
+		s.log.Warn("binge: a download client did not take Runner priority changes; retrying on the next pass",
+			"client", id, "jobs_waiting", logging.SafeInt(int64(skipped[id]+1)), "err", logging.SafeErr(err))
 	}
 	return errors.Join(errs...)
 }
 
 // setBingePriority changes one job from the priority Curator last set to
 // want, unless a person changed it by hand.
+//
+// Runner has no compare-and-set, so a person's change made between the read
+// and the write is overwritten (ADR 0033 §9 records this). A job id Runner
+// reused for another job after losing its queue reads as a hand-set
+// priority, so Curator releases it rather than reordering a stranger.
 func (s *Service) setBingePriority(ctx context.Context, client ports.JobPrioritizer, j sqlite.BingePriorityJob, want int) error {
-	current, found, err := client.JobPriority(ctx, ports.Handle(j.Handle))
+	h := ports.Handle(j.Handle)
+	current, found, err := s.readJobPriority(ctx, client, h)
 	if err != nil {
 		return err
 	}
@@ -87,7 +136,13 @@ func (s *Service) setBingePriority(ctx context.Context, client ports.JobPrioriti
 		// Gone from the queue: the reducer sees it finish or fail.
 		return nil
 	}
-	if current != j.Last {
+	switch {
+	case current == want:
+		// Curator's own write whose record was lost (the PUT landed, the
+		// database write did not): adopt it.
+		_, err := s.db.SetBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, &want)
+		return err
+	case current != j.Last:
 		// Set by hand: never overwritten, and never looked at again.
 		if _, err := s.db.SetBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, nil); err != nil {
 			return err
@@ -96,11 +151,33 @@ func (s *Service) setBingePriority(ctx context.Context, client ports.JobPrioriti
 			"plan", j.PlanID, "download", j.DownloadID, "priority", logging.SafeInt(int64(current)))
 		return nil
 	}
-	if err := client.SetJobPriority(ctx, ports.Handle(j.Handle), want); err != nil {
-		return err
+	call, cancel := context.WithTimeout(ctx, bingePriorityCallTimeout)
+	applied, err := client.SetJobPriority(call, h, want)
+	cancel()
+	if err != nil {
+		return clientFailure{err}
+	}
+	if !applied {
+		// 404: the job is gone, or Runner refused the change and rolled it
+		// back. Only a second read tells which; neither records want.
+		if _, found, err := s.readJobPriority(ctx, client, h); err != nil || !found {
+			return err
+		}
+		return errBingePriorityRefused
 	}
 	_, err = s.db.SetBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, &want)
 	return err
+}
+
+// readJobPriority reads a job's priority within the per-call timeout.
+func (s *Service) readJobPriority(ctx context.Context, client ports.JobPrioritizer, h ports.Handle) (int, bool, error) {
+	call, cancel := context.WithTimeout(ctx, bingePriorityCallTimeout)
+	defer cancel()
+	p, found, err := client.JobPriority(call, h)
+	if err != nil {
+		return 0, false, clientFailure{err}
+	}
+	return p, found, nil
 }
 
 // ordinaryPriority is the priority an ordinary grab of the show's primary

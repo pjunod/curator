@@ -39,7 +39,8 @@ type BingePriorityJob struct {
 	// Last is the priority Curator last set on the job.
 	Last int
 	// Wanted is the highest priority of the plan's live targets the grab
-	// covers; 0 when it covers none (the window moved past it, or the plan
+	// covers (its own, or for a season pack every live target of that
+	// season); 0 when it covers none (the window moved past it, or the plan
 	// stopped admitting or ended), so it goes back to the show's ordinary
 	// priority.
 	Wanted int
@@ -53,8 +54,8 @@ type BingePriorityJob struct {
 func (d *DB) BingePriorityJobs(ctx context.Context, planID int64) ([]BingePriorityJob, error) {
 	rows, err := d.R.QueryContext(ctx, `SELECT o.download_id, o.generation, o.plan_id, dl.media_item_id, COALESCE(dl.client_id, 0),
  COALESCE(dl.handle, ''), o.runner_priority,
- COALESCE((SELECT MAX(t.priority) FROM binge_targets t WHERE t.plan_id = o.plan_id AND t.download_id = o.download_id
-   AND t.download_generation = o.generation AND t.state NOT IN ('ready','retired')), 0)
+ COALESCE((SELECT MAX(t.priority) FROM binge_targets t WHERE t.plan_id = o.plan_id AND t.state NOT IN ('ready','retired')
+   AND ((t.download_id = o.download_id AND t.download_generation = o.generation) OR (o.episode = 0 AND t.season = o.season))), 0)
  FROM binge_download_origins o JOIN downloads dl ON dl.id = o.download_id AND dl.generation_key = o.generation
  WHERE (? = 0 OR o.plan_id = ?) AND o.runner_priority IS NOT NULL AND dl.superseded = 0
    AND dl.state IN ('grabbed','submitting','downloading','held') AND COALESCE(dl.handle, '') != ''
@@ -72,6 +73,20 @@ func (d *DB) BingePriorityJobs(ctx context.Context, planID int64) ([]BingePriori
 		out = append(out, j)
 	}
 	return out, rows.Err()
+}
+
+// ForgetFinishedBingePriorities clears the recorded priority of plan grabs
+// no longer in flight (finished, failed, removed or superseded): nothing is
+// left to order, and the priority pass then reads only live jobs through the
+// partial index on runner_priority. It returns how many it cleared.
+func (d *DB) ForgetFinishedBingePriorities(ctx context.Context) (int64, error) {
+	res, err := d.W.ExecContext(ctx, `UPDATE binge_download_origins SET runner_priority = NULL
+ WHERE runner_priority IS NOT NULL AND NOT EXISTS (SELECT 1 FROM downloads dl
+   WHERE dl.id = binge_download_origins.download_id AND dl.generation_key = binge_download_origins.generation AND `+bingeInFlight+`)`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // SetBingeRunnerPriority records the priority Curator set on a plan grab's

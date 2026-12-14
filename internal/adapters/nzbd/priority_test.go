@@ -67,18 +67,19 @@ func TestJobPriorityReadsAndSetsRunnerPriority(t *testing.T) {
 	if err != nil || !found || got != 50 {
 		t.Fatalf("read: %d %v %v", got, found, err)
 	}
-	if err := c.SetJobPriority(t.Context(), "7", 100); err != nil {
-		t.Fatal(err)
+	if applied, err := c.SetJobPriority(t.Context(), "7", 100); err != nil || !applied {
+		t.Fatalf("set: %v %v", applied, err)
 	}
 	if got, _, _ := c.JobPriority(t.Context(), "7"); got != 100 {
 		t.Fatalf("the job now runs at 100: %d", got)
 	}
-	// A job that left the queue: not found, and setting it is not an error.
+	// A job that left the queue (or a change Runner refused: also 404): not
+	// applied, and not an error.
 	if _, found, err := c.JobPriority(t.Context(), "8"); err != nil || found {
 		t.Fatalf("a job gone from the queue is not found: %v %v", found, err)
 	}
-	if err := c.SetJobPriority(t.Context(), "8", 100); err != nil {
-		t.Fatalf("a job gone from the queue is not an error: %v", err)
+	if applied, err := c.SetJobPriority(t.Context(), "8", 100); err != nil || applied {
+		t.Fatalf("a 404 is not applied and not an error: %v %v", applied, err)
 	}
 	if _, _, err := c.JobPriority(t.Context(), "nope"); err == nil {
 		t.Fatal("a bad handle is refused before any request")
