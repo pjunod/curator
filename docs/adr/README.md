@@ -42,3 +42,4 @@ Context for all of these lives in [../architecture.md](../architecture.md).
 - [0030: Household accounts and requests](0030-household-accounts-and-requests.md) — standalone accounts, optional identity links and scoped admission.
 - [0031: Dolby Vision and HDR measured, ranked and probed](0031-dolby-vision-measurement.md) — measured DV records, name claims, profile HDR order with device-derived ties, and Runner pre-flight probes.
 - [0032: Storage operations, per-device limits and after-watching retention](0032-storage-io-and-after-watching.md) — Activity · Storage and Disks, store floors and import limits, the after-watching rule and the advisory shared disk I/O view.
+- [0033: Binge plans](0033-binge-plans.md) (proposed) — acquire a few episodes ahead of a named group of Cinema users and offload behind the last episode they have all watched; one standing approval, a byte budget, and new Cinema watch signals.

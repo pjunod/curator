@@ -1,7 +1,9 @@
 # ADR 0032 — Storage operations, per-device limits and after-watching retention
 
 **Status:** accepted (curator 0.59.0) · **Date:** 2026-12-08 ·
-**Contract:** [shared disk I/O view](../PIPELINE_CONTRACT.md#8-shared-disk-io-view-advisory)
+**Contract:** [shared disk I/O view](../PIPELINE_CONTRACT.md#8-shared-disk-io-view-advisory) ·
+**Amended by:** [ADR 0033](0033-binge-plans.md) (proposed): §4 gains a member
+set keyed by Cinema user id, and skips a binge plan's files.
 
 **Read with:** [ADR 0028](0028-offload.md) (offload, which this starts
 automatically) · [ADR 0027](0027-rematch-file-moves.md) (moves, listed here) ·
