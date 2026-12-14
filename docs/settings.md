@@ -644,12 +644,27 @@ library, which you can reorder, trim, or extend:
 | DV P5 | Dolby Vision with no HDR10 base: wrong colours on anything without Dolby Vision. |
 | SDR | No HDR. |
 
-The order **breaks ties after resolution and source**; it never trades them
-away, so a 2160p SDR release still beats a 1080p Dolby Vision one under a
-2160p target. A file below the first tier keeps the item wanted while
+The order **breaks ties after resolution and source**; it never trades
+resolution away, so a 2160p SDR release still beats a 1080p Dolby Vision one
+under a 2160p target. A file below the first tier keeps the item wanted while
 upgrades are on, and a release that ranks higher on HDR at the same quality
 is an upgrade. A file whose HDR was never measured counts as fine, so
 nothing is replaced on a guess.
+
+**Leaving SDR is the one exception to source first.** A file measured as SDR
+is replaced by a release at the same resolution whose *measured* tier the
+order ranks above SDR, even from a lower source: a Remux 2160p in SDR gives
+way to a Dolby Vision 2160p encode or WEB-DL. The release's name alone only
+earns it a pre-flight probe; the measurement decides. Between HDR tiers the
+source still comes first, so an HDR10 Remux is not traded for a Dolby Vision
+encode. The reverse holds too: an SDR release never replaces an HDR file for
+a better source, so the two rules cannot swap a title back and forth. A refusal now names the comparison that decided it, for instance
+"WEB-DL 1080p (DV P8) is below the Remux 2160p (SDR) already here; better HDR
+never makes up for a lower resolution".
+
+**Derive from device** ties SDR with every tier the device can only show as
+SDR (HLG on a player without HLG, everything on an SDR screen), so Curator
+never pays for an HDR upgrade the screen cannot show.
 
 **Reject** lists tiers the profile never takes. A release is refused only
 when it was *measured* as one, or its name states it outright ("DV.P5"):
