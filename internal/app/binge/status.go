@@ -148,19 +148,23 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 	if !full {
 		return out, nil
 	}
-	holds, err := s.db.BingeHolds(ctx, plan.ID)
+	holds, err := s.holds(ctx, plan.ID)
 	if err != nil {
 		return nil, err
 	}
-	coreHolds := make([]Hold, 0, len(holds))
-	for _, h := range holds {
-		coreHolds = append(coreHolds, Hold{Ref: h.Ref, Ep: Ep{Season: h.Season, Episode: h.Episode}, Finished: h.Finished, LastAt: h.LastAt})
+	off, err := s.offloads(ctx, ev, holds)
+	if err != nil {
+		return nil, err
 	}
 	acq, err := s.acquisitionView(ctx, ev)
 	if err != nil {
 		return nil, err
 	}
-	out["episodes"] = episodeStates(ev.result, coreHolds, priv, acq)
+	sync := off.Sync
+	if !offloading(plan.State) {
+		sync = nil
+	}
+	out["episodes"] = episodeStates(ev.result, holds, sync, priv, acq)
 	return out, nil
 }
 
@@ -211,7 +215,9 @@ func (s *Service) acquisitionView(ctx context.Context, ev evaluation) (map[Ep]ep
 // episodeStates lists every regular episode's state (contract §4.8):
 //
 //   - downloading (with progress): a grab covering it is in flight;
-//   - offloaded, or ready / kept (with its reason) on disk;
+//   - offloaded, or ready / kept (with its reason) on disk; an episode the
+//     watch rules let go that no fresh binge_sync snapshot backs yet (sync)
+//     is kept with reason `sync`;
 //   - not_aired (with the air date);
 //   - searching: the plan admitted it and is looking for a release (a
 //     re-acquired offloaded episode included);
@@ -220,7 +226,7 @@ func (s *Service) acquisitionView(ctx context.Context, ev evaluation) (map[Ep]ep
 //   - not_in_window: aired, not on disk, and outside the window — ahead of
 //     the lead, or behind everyone's starting point — so the plan does not
 //     acquire it now.
-func episodeStates(p Plan, holds []Hold, priv bool, acq map[Ep]episodeAcq) []map[string]any {
+func episodeStates(p Plan, holds []Hold, sync map[Ep]bool, priv bool, acq map[Ep]episodeAcq) []map[string]any {
 	out := []map[string]any{}
 	for _, e := range p.Episodes() {
 		entry := map[string]any{"season": e.Season, "episode": e.Episode}
@@ -234,6 +240,8 @@ func episodeStates(p Plan, holds []Hold, priv bool, acq map[Ep]episodeAcq) []map
 				if priv && len(v.WaitingFor) > 0 {
 					entry["waiting_for"] = v.WaitingFor
 				}
+			} else if sync[e.Ep] {
+				entry["state"], entry["reason"] = "kept", KeepSync
 			}
 		case a.Downloading:
 			entry["state"], entry["progress"] = "downloading", a.Progress

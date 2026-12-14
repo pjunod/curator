@@ -863,10 +863,12 @@ Three properties are deliberate:
   retries failures, and there is nothing to retry about a film Monarr was never
   asked to manage.
 - **One acting event.** `watched` is recorded, shown, and read by the upgrade
-  ordering; it deletes nothing. The single event that makes Monarr act is
-  `reacquire` (below): an admin in plurx asked for an offloaded title back.
-  It only ever brings files back; no cleanup policy, no unmonitoring and no
-  auto-delete path exists, and Offload is started from Monarr's own UI.
+  ordering; no event deletes anything by itself. The single event that makes
+  Monarr act at once is `reacquire` (below): an admin in plurx asked for an
+  offloaded title back, and it only ever brings files back. Watch state does
+  feed two automatic offloaders, both running as ordinary Offloads visible in
+  Storage: a show's after-watching rule (ADR 0032, owner-enabled per show)
+  and binge plans behind their group (ADR 0033 §5, since 0.64.0).
 
 For an episode, `tmdb` is the **show's** id — an episode's own id does not
 identify the series it belongs to.
@@ -891,7 +893,11 @@ decides plans at `/api/v1/binge/plans`, and can start one there for
 Cinema people seen in identified watches (`/api/v1/binge/people`), who are
 invited and accept by sending `binge_join`. Since 0.63.0 an approved plan
 acquires the episodes in its window, within its budget, and `binge_status`
-reports every episode's state; plans do not offload anything yet.
+reports every episode's state. Since 0.64.0 it offloads its own files behind
+the group, only where a `binge_sync` snapshot under an hour old for every
+required member agrees with the applied events; until one does the episode
+is `kept` with reason `sync`, so nothing goes while Cinema is unreachable.
+While a plan is open the show's after-watching rule skips its files.
 
 ### `reacquire` and `reacquire_status` (0.49.0)
 
@@ -1143,8 +1149,11 @@ notifier not configured at all.
 - **Never invents provider ids for books.** Book imports reach Cinema with an
   exact path and `hint:"book"`; Cinema's Books library identifies them from
   disk rather than pretending TMDB knows publications.
-- **Never deletes anything on watch state.** No cleanup policy, no
-  unmonitoring, no auto-delete path exists — not disabled, not built.
+- **Never deletes on a watch event alone.** Watch state deletes only
+  through an ordinary Offload (history, fences, Cinema's `offload` delivery,
+  undone by Re-acquire), started by a person, a show's after-watching rule
+  (ADR 0032) or a binge plan behind its group (ADR 0033 §5); there is no
+  other deletion path.
 - **Never matches on titles across a seam.** Ids only, in both directions.
 - **Never masks a secret only in the UI.** API keys are redacted in logs and
   in every error string that could carry a URL with credentials in it.

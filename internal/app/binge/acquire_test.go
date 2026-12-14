@@ -21,6 +21,30 @@ type fakeAcquirer struct {
 	answer    func(acquisition.BingeTarget) (acquisition.BingeOutcome, error)
 	cancelled []int64
 	wanted    int
+	// Offloads: each started one is stored as a queued Offload under its
+	// request id, as StartOffload would.
+	db       *sqlite.DB
+	offloads []acquisition.BingeOffload
+}
+
+func (f *fakeAcquirer) OffloadBingeEpisodes(ctx context.Context, o acquisition.BingeOffload) (acquisition.BingeOffloadOutcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := acquisition.BingeOffloadRequestID(o)
+	if _, err := f.db.OffloadOperationByRequest(ctx, id); err == nil {
+		return acquisition.BingeOffloadOutcome{Exists: true}, nil
+	}
+	if _, err := f.db.W.ExecContext(ctx, `INSERT INTO offload_operations(operation_id,request_id,fingerprint,state,media_item_id,scope,created_at,updated_at)
+ VALUES(?,?,'fp','queued',?,'episode',0,0)`, id, id, o.ItemID); err != nil {
+		return acquisition.BingeOffloadOutcome{}, err
+	}
+	f.offloads = append(f.offloads, o)
+	return acquisition.BingeOffloadOutcome{Started: true}, nil
+}
+
+func (f *fakeAcquirer) StopQueuedBingeOffloads(ctx context.Context, planID int64) error {
+	_, err := f.db.CancelQueuedOffloads(ctx, acquisition.BingeOffloadRequestPrefix(planID))
+	return err
 }
 
 func (f *fakeAcquirer) AcquireBingeTarget(_ context.Context, t acquisition.BingeTarget) (acquisition.BingeOutcome, error) {
@@ -71,7 +95,7 @@ func longShow(t *testing.T, db *sqlite.DB) (int64, int64) {
 }
 
 func withAcquirer(c *clockSvc) *fakeAcquirer {
-	f := &fakeAcquirer{}
+	f := &fakeAcquirer{db: c.db}
 	c.SetAcquisition(f)
 	return f
 }

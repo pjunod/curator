@@ -28,10 +28,13 @@ type Acquirer interface {
 	CancelBingeDownloads(ctx context.Context, planID int64) error
 	StoreBelowFloor(ctx context.Context, rootID int64) bool
 	InvalidateWanted()
+	// Offloads behind the trail (offload.go).
+	OffloadBingeEpisodes(ctx context.Context, o acquisition.BingeOffload) (acquisition.BingeOffloadOutcome, error)
+	StopQueuedBingeOffloads(ctx context.Context, planID int64) error
 }
 
 // SetAcquisition wires the acquisition service. Without it plans keep their
-// targets but nothing is searched or cancelled (tests).
+// targets but nothing is searched, cancelled or offloaded (tests).
 func (s *Service) SetAcquisition(a Acquirer) { s.acq = a }
 
 // SetAdmission wires the maintenance gate the target worker enters.
@@ -539,13 +542,17 @@ func (s *Service) planUsage(ctx context.Context, ev evaluation) (int64, error) {
 }
 
 // onEnded is the acquisition half of a plan's end (§7): its grabs not yet
-// downloaded are cancelled, every target not on disk is retired and the plan
-// id is cleared from its files, which become ordinary library files. The
-// caller holds the plan's lock.
+// downloaded and its offloads not yet started are cancelled (one already
+// deleting finishes), every target not on disk is retired and the plan id
+// is cleared from its files, which become ordinary library files under the
+// show's own after-watching rule. The caller holds the plan's lock.
 func (s *Service) onEnded(ctx context.Context, plan domain.BingePlan) {
 	if s.acq != nil {
 		if err := s.acq.CancelBingeDownloads(ctx, plan.ID); err != nil {
 			s.log.Warn("binge: could not cancel every grab of an ended plan", "plan", plan.ID, "err", logging.SafeErr(err))
+		}
+		if err := s.acq.StopQueuedBingeOffloads(ctx, plan.ID); err != nil {
+			s.log.Warn("binge: could not stop an ended plan's queued offloads", "plan", plan.ID, "err", logging.SafeErr(err))
 		}
 	}
 	cleared, err := s.db.EndBingeAcquisition(ctx, plan.ID)

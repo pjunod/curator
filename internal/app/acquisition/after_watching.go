@@ -26,6 +26,9 @@ import (
 //     re-acquired one lets the rule take it again);
 //   - split a multi-episode file: it goes only when every episode on it
 //     qualifies;
+//   - touch a file an open binge plan acquired (it carries the plan's id):
+//     the plan decides those (ADR 0033 §5), and they come back under the
+//     rule when the plan ends;
 //   - run through a Cinema that would drop the title's watch history (no
 //     offload feature): the run stops for review instead;
 //   - compete with an import or a playback on the same device: the run waits.
@@ -307,7 +310,18 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 		}
 		return a.EpisodeNumber < b.EpisodeNumber
 	})
-	onDisk := func(e domain.Episode) bool { return !e.Offloaded() && len(files[e.ID]) > 0 }
+	// A file carrying a binge plan's id belongs to that open plan, which
+	// decides its offload (ADR 0033 §5): the rule skips it as if it were not
+	// here. When the plan ends the id is cleared and the rule applies again.
+	planHeld := func(e domain.Episode) bool {
+		for _, f := range files[e.ID] {
+			if f.BingePlanID != 0 {
+				return true
+			}
+		}
+		return false
+	}
+	onDisk := func(e domain.Episode) bool { return !e.Offloaded() && len(files[e.ID]) > 0 && !planHeld(e) }
 
 	if rule.Mode == "episodes" {
 		var watched []domain.Episode
@@ -388,6 +402,11 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 		}
 		sort.Ints(numbers)
 		for _, n := range numbers {
+			// A season Offload deletes every file of the season, so a season
+			// holding a plan's file is neither counted nor targeted.
+			if slices.ContainsFunc(seasonEps[n], planHeld) {
+				continue
+			}
 			var last time.Time
 			all, here := true, false
 			for _, e := range seasonEps[n] {

@@ -716,3 +716,46 @@ func TestAfterWatchingLegacyRowsMergeAcrossShows(t *testing.T) {
 		t.Fatalf("watchers = %q: the ambiguous legacy sam stays its own person", got)
 	}
 }
+
+// ADR 0033 §5: while a binge plan is open the rule skips the files it
+// acquired (they carry its id); the plan decides those. Ending the plan
+// clears the id and the rule applies again.
+func TestPlanAfterWatchingSkipsBingePlanFiles(t *testing.T) {
+	tagged := func(show *awShow, fileIDs ...int64) *awShow {
+		for i := range show.item.Files {
+			if slices.Contains(fileIDs, show.item.Files[i].ID) {
+				show.item.Files[i].BingePlanID = 7
+			}
+		}
+		return show
+	}
+	// Episodes: E2 is the plan's, so it is neither targeted nor one of the
+	// N kept; E4 is the one kept.
+	p := planAfterWatching(tagged(newAWShow().season(1, 4), awID(1, 2)).item, rule("episodes", 1, "anyone"),
+		watchAll("alice", 1, 1, 4), nil, awNow, emptyPlan())
+	if got := targetLabels(p); !slices.Equal(got, []string{"S01E01", "S01E03"}) {
+		t.Fatalf("targets = %v, want S01E01 and S01E03", got)
+	}
+	// A multi-episode file carrying the id holds both its episodes.
+	p = planAfterWatching(tagged(newAWShow().season(1, 4).share(900, awID(1, 1), awID(1, 2)), 900).item,
+		rule("episodes", 0, "anyone"), watchAll("alice", 1, 1, 4), nil, awNow, emptyPlan())
+	if got := targetLabels(p); !slices.Equal(got, []string{"S01E03", "S01E04"}) {
+		t.Fatalf("targets = %v, want S01E03 and S01E04", got)
+	}
+	// Seasons: a season Offload deletes every file of the season, so a
+	// season holding a plan file is skipped whole.
+	show := tagged(newAWShow().season(1, 2).season(2, 2).season(3, 2), awID(1, 2))
+	var watches []sqlite.PlurxWatch
+	for n := 1; n <= 3; n++ {
+		watches = append(watches, watchAll("alice", n, 1, 2)...)
+	}
+	p = planAfterWatching(show.item, rule("seasons", 0, "anyone"), watches, nil, awNow, emptyPlan())
+	if !slices.Equal(p.Seasons, []int{2, 3}) {
+		t.Fatalf("seasons = %v, want [2 3]", p.Seasons)
+	}
+	// Once the plan ends its files are ordinary library files again.
+	p = planAfterWatching(newAWShow().season(1, 2).season(2, 2).season(3, 2).item, rule("seasons", 0, "anyone"), watches, nil, awNow, emptyPlan())
+	if !slices.Equal(p.Seasons, []int{1, 2, 3}) {
+		t.Fatalf("seasons = %v, want [1 2 3]", p.Seasons)
+	}
+}

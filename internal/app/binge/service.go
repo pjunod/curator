@@ -546,6 +546,18 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 	if err := s.db.PruneBingeHolds(ctx, plan.ID, ev.in.Now.Add(-HoldFor)); err != nil {
 		return plan, err
 	}
+	holds, err := s.holds(ctx, plan.ID)
+	if err != nil {
+		return plan, err
+	}
+	off, err := s.offloads(ctx, ev, holds)
+	if err != nil {
+		return plan, err
+	}
+	settled, err := s.offloadsSettled(ctx, ev, off)
+	if err != nil {
+		return plan, err
+	}
 	active, paused, invited := 0, 0, 0
 	for _, m := range ev.members {
 		switch MemberState(m.State) {
@@ -564,7 +576,7 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 	t := Lifecycle{
 		State: plan.State, Active: active, Paused: paused, Invited: invited, Accepted: !next.AcceptedAt.IsZero(),
 		Complete: ev.result.Complete,
-		CaughtUp: ev.result.CaughtUp, DormantSince: plan.DormantSince, Settled: s.offloadsSettled(ev), Now: ev.in.Now,
+		CaughtUp: ev.result.CaughtUp, DormantSince: plan.DormantSince, Settled: settled, Now: ev.in.Now,
 	}.Advance()
 	if t.State == StateEnded {
 		return s.end(ctx, plan, t.EndReason, "")
@@ -590,11 +602,10 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 			next.Waiting, next.WaitingFor = adm.waiting, adm.waitingFor
 		}
 	}
-	switch next.State {
-	case StateActive, StateCaughtUp, StateComplete:
-		// Never while pending or dormant: an empty member set must not read
-		// as "everyone has watched" (§5).
-		s.offload(ctx, ev)
+	if offloading(next.State) {
+		if err := s.offload(ctx, ev, off); err != nil {
+			return plan, err
+		}
 	}
 	if samePlan(next, plan) {
 		return plan, nil
@@ -650,8 +661,8 @@ func (s *Service) advanceMembers(ctx context.Context, ev evaluation) (bool, erro
 	return changed, nil
 }
 
-// end ends a plan (§7): onEnded cancels its grabs not yet downloaded and
-// clears the plan id from its files (offloads, phase 2c, stop too). The
+// end ends a plan (§7): onEnded cancels its grabs not yet downloaded and its
+// offloads not yet started, and clears the plan id from its files. The
 // caller holds the plan's lock.
 func (s *Service) end(ctx context.Context, plan domain.BingePlan, reason, by string) (domain.BingePlan, error) {
 	plan.State, plan.EndReason, plan.EndedBy, plan.EndedAt = StateEnded, reason, by, s.now()
@@ -665,7 +676,7 @@ func (s *Service) end(ctx context.Context, plan domain.BingePlan, reason, by str
 }
 
 // Snapshots reads the plan's binge_sync entries in the core's form, for
-// Plan.SnapshotAgrees (phase 2c's offload requires it).
+// Plan.SnapshotAgrees (Offloads requires it).
 func (s *Service) Snapshots(ctx context.Context, planID int64) (map[string]Snapshot, error) {
 	entries, err := s.db.BingeSync(ctx, planID)
 	if err != nil {
@@ -681,15 +692,3 @@ func (s *Service) Snapshots(ctx context.Context, planID int64) (map[string]Snaps
 	}
 	return out, nil
 }
-
-// --- Offload hooks (phase 2c). Acquisition is acquire.go's. ---
-
-// offload is where phase 2c offloads plan files behind the trail: a file
-// this plan acquired, Plan.Keep(...).Offloadable, and
-// Plan.SnapshotAgrees(ep, Snapshots(...)), through StartOffload. Called
-// only for active, caught_up and complete plans. STUB (2c).
-func (s *Service) offload(context.Context, evaluation) {}
-
-// offloadsSettled reports whether no plan offload is still due, which lets a
-// complete plan end (§7). Phase 2a starts no offloads. STUB (2c).
-func (s *Service) offloadsSettled(evaluation) bool { return true }

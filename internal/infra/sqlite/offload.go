@@ -419,6 +419,28 @@ func (d *DB) RequestStopOffload(ctx context.Context, id string) (bool, error) {
 	return n == 1, nil
 }
 
+// CancelQueuedOffloads cancels the queued operations whose request id starts
+// with prefix, as RequestStopOffload cancels a queued one, and reports how
+// many it cancelled. A queued operation has deleted nothing and marked
+// nothing offloaded; one already working is left to finish.
+func (d *DB) CancelQueuedOffloads(ctx context.Context, prefix string) (int64, error) {
+	res, err := d.W.ExecContext(ctx, `UPDATE offload_operations SET state='cancelled',last_error='',updated_at=?
+		WHERE state='queued' AND substr(request_id,1,length(?))=?`, time.Now().UnixMilli(), prefix, prefix)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// OffloadsOpenByRequestPrefix reports whether any operation whose request id
+// starts with prefix is still open (queued, working or stopping).
+func (d *DB) OffloadsOpenByRequestPrefix(ctx context.Context, prefix string) (bool, error) {
+	var open bool
+	err := d.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM offload_operations
+		WHERE state IN ('queued','deleting','waiting','retrying','stopping') AND substr(request_id,1,length(?))=?)`, prefix, prefix).Scan(&open)
+	return open, err
+}
+
 // OffloadStop is what finishing a Stop writes, in one transaction.
 type OffloadStop struct {
 	Result json.RawMessage

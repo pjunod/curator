@@ -1,6 +1,6 @@
 # ADR 0033 — Binge plans: acquire ahead of a named group, offload behind it
 
-**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0; acquisition built in 0.63.0) · **Date:** 2026-12-13 ·
+**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0; acquisition built in 0.63.0; offload built in 0.64.0) · **Date:** 2026-12-13 ·
 **Contract:** [binge](../PIPELINE_CONTRACT.md#48-binge--watch-signals-and-binge_status-proposed) (section 4.8)
 
 **Amends:** [ADR 0028](0028-offload.md) (a second automatic starter of
@@ -206,6 +206,24 @@ is offloaded only when **all** of these hold:
 with the preview fingerprint, history, fences and Cinema sub-deliveries of
 ADR 0028. A multi-episode file goes only when every episode on it qualifies.
 
+*Decided during build (0.64.0):*
+
+- "The plan acquired it" means every file of the episode on disk, every
+  copy included, carries the plan's id. An episode-scope Offload deletes all
+  of them, so an owner's copy beside the plan's file keeps the episode.
+- An episode the watch rules let go but no fresh, agreeing snapshot backs is
+  `kept` with reason `sync` in `binge_status`: nothing is deleted while
+  Cinema is unreachable, and Cinema can say why.
+- Before an offload starts, its episodes' targets are marked acquired, so
+  admission later re-acquires them for a member's backfill as plan-offloaded
+  (§11), even if the reconcile pass never recorded it.
+- Each offload's request id carries the plan and the file ids. A request
+  that already has an Offload (finished, failed or stopped by a person) is
+  never started again; new files, after a re-acquire, are a new request.
+- The show's after-watching rule treats a file carrying a plan id as not
+  there. A season holding one is neither counted nor offloaded as a season,
+  since a season Offload deletes every file of the season.
+
 **Offloads never go faster to make room.** The budget and the disk floor
 pause acquisition (§6), not the other way round. A `dormant` plan offloads
 nothing, because an empty member set must not read as "everyone has watched".
@@ -266,6 +284,17 @@ and that rule applies again.
 - **What is on disk stays,** as ordinary library files: the plan id is
   cleared from them.
 - **`complete`** becomes `ended` on its own once its last offload has settled.
+  - *Decided during build (0.64.0):* settled means no offload the plan
+    started is still open, every plan file that could go now has its
+    Offload, and no plan file is waiting on something bounded that will let
+    it go: the mark-watched wait, a skip not yet due, a non-member's hold
+    (at most 21 days) or a snapshot. A file kept for `keep_after` or for a
+    member's rewatch in progress does not hold the plan open; when it ends,
+    such files fall to the show's own rule. A `complete` plan whose Cinema
+    stops sending snapshots stays `complete` until they resume or the plan
+    is ended.
+  - Ending cancels the plan's queued offloads (nothing deleted yet); one
+    already deleting finishes.
 
 ### 8. Acquisition: a standing intent with its own targets
 
