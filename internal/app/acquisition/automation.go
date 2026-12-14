@@ -97,7 +97,7 @@ func (s *Service) autoGrab(ctx context.Context, w domain.Wantable, r ports.Relea
 		return 0, err
 	}
 	return s.Grab(ctx, GrabRequest{HouseholdTargetID: household.ID, HouseholdGeneration: household.Generation,
-		BingePlanID: binge.PlanID, BingeTargetID: binge.TargetID,
+		BingePlanID: binge.PlanID, BingeTargetID: binge.TargetID, BingePriority: binge.Priority,
 		MediaItemID: w.MediaItemID(), CopyID: domain.WantableCopy(w),
 		Season: season, Episode: episode,
 		Title: r.Title, DownloadURL: r.DownloadURL, Indexer: r.Indexer,

@@ -26,6 +26,9 @@ import (
 type Acquirer interface {
 	AcquireBingeTarget(ctx context.Context, t acquisition.BingeTarget) (acquisition.BingeOutcome, error)
 	CancelBingeDownloads(ctx context.Context, planID int64) error
+	// ReconcileBingePriorities brings a plan's queued grabs (planID 0:
+	// every plan's) to the Runner priority the plan wants (§9).
+	ReconcileBingePriorities(ctx context.Context, planID int64) error
 	StoreBelowFloor(ctx context.Context, rootID int64) bool
 	InvalidateWanted()
 	// Offloads behind the trail (offload.go).
@@ -399,7 +402,8 @@ func (s *Service) admitWindow(ctx context.Context, ev evaluation, f facts, estim
 	}
 	add := func(e Ep) error {
 		target := sqlite.BingeTarget{PlanID: plan.ID, MediaItemID: plan.MediaItemID, Season: e.Season, Episode: e.Episode,
-			NextAt: ev.in.Now, ExpectedBytes: estimate, MaxBytes: episodeCap(plan.BudgetBytes, running, estimate)}
+			NextAt: ev.in.Now, ExpectedBytes: estimate, MaxBytes: episodeCap(plan.BudgetBytes, running, estimate),
+			Priority: ev.result.Priority(e)}
 		added, err := s.db.AddBingeTarget(ctx, target)
 		if err != nil {
 			return err
@@ -442,6 +446,9 @@ func (s *Service) admitWindow(ctx context.Context, ev evaluation, f facts, estim
 		}
 	}
 	if err := s.refreshCaps(ctx, plan, out.usage); err != nil {
+		return err
+	}
+	if err := s.refreshPriorities(ctx, ev); err != nil {
 		return err
 	}
 	switch blocked {
@@ -521,6 +528,30 @@ func (s *Service) refreshCaps(ctx context.Context, plan domain.BingePlan, usage 
 	return nil
 }
 
+// refreshPriorities brings each live target's Runner priority up to date
+// with the members' next episodes (§9). Only window episodes have live
+// targets while the plan admits.
+func (s *Service) refreshPriorities(ctx context.Context, ev evaluation) error {
+	for _, e := range ev.result.Window {
+		if _, err := s.db.SetBingeTargetPriority(ctx, ev.plan.ID, e.Season, e.Episode, ev.result.Priority(e)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prioritize moves the queued grabs of a plan (0: of every plan) to the
+// Runner priority the plan wants (§9). A failure is logged and retried on
+// the next pass; it never blocks the plan.
+func (s *Service) prioritize(ctx context.Context, planID int64) {
+	if s.acq == nil {
+		return
+	}
+	if err := s.acq.ReconcileBingePriorities(ctx, planID); err != nil {
+		s.log.Warn("binge: could not bring every plan grab to its Runner priority", "plan", planID, "err", logging.SafeErr(err))
+	}
+}
+
 // targetsChanged tells acquisition that what binge-mode shows want changed,
 // and wakes the target worker for new targets.
 func (s *Service) targetsChanged() {
@@ -546,9 +577,11 @@ func (s *Service) planUsage(ctx context.Context, ev evaluation) (int64, error) {
 // onEnded is the acquisition half of a plan's end (§7): its grabs not yet
 // downloaded and its offloads not yet started or waiting for review are
 // cancelled (one already deleting finishes, one a person also asked for is
-// left alone), every target not on disk is retired and the plan id
+// left alone), every target not on disk is retired, the plan id
 // is cleared from its files, which become ordinary library files under the
-// show's own after-watching rule. The caller holds the plan's lock.
+// show's own after-watching rule, and its grabs still running go back to
+// the show's ordinary Runner priority (§9). The caller holds the plan's
+// lock.
 func (s *Service) onEnded(ctx context.Context, plan domain.BingePlan) {
 	if s.acq != nil {
 		if err := s.acq.CancelBingeDownloads(ctx, plan.ID); err != nil {
@@ -562,6 +595,11 @@ func (s *Service) onEnded(ctx context.Context, plan domain.BingePlan) {
 	if err != nil {
 		s.log.Warn("binge: could not release an ended plan's targets and files", "plan", plan.ID, "err", logging.SafeErr(err))
 	}
+	// Its grabs still running (already downloaded, or still wanted by the
+	// show) go back to the show's ordinary priority: with every target
+	// retired, none is the plan's to order any more (§9). The minute pass
+	// retries a reset that fails here.
+	s.prioritize(ctx, plan.ID)
 	if cleared > 0 {
 		s.log.Info("binge: ended plan's files are ordinary library files", "plan", plan.ID, "files", cleared)
 	}
@@ -696,7 +734,8 @@ func (s *Service) processTarget(ctx context.Context, t sqlite.BingeTarget) error
 		return err
 	}
 	req := acquisition.BingeTarget{ID: claimed.ID, PlanID: claimed.PlanID, MediaItemID: claimed.MediaItemID,
-		Season: claimed.Season, Episode: claimed.Episode, AllowPack: claimed.EpisodeSearched, MaxBytes: claimed.MaxBytes}
+		Season: claimed.Season, Episode: claimed.Episode, AllowPack: claimed.EpisodeSearched, MaxBytes: claimed.MaxBytes,
+		Priority: claimed.Priority}
 	if req.AllowPack {
 		if req.PackBudget, err = s.packRoom(ctx, plan, claimed); err != nil {
 			return err

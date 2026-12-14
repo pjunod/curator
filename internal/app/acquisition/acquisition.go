@@ -164,6 +164,7 @@ type Service struct {
 	offloadWaits      offloadWaits                  // titles a queued Offload is waiting on, woken on release
 	stores            storeMap                      // the store and device map (storemap.go, ADR 0032)
 	bingeGate         atomic.Pointer[bingeGateBox]  // the plan service's last word on a plan offload (binge_offload.go)
+	bingePriorityMu   sync.Mutex                    // one Runner priority pass at a time (binge_priority.go)
 	db                *sqlite.DB
 	bus               *bus.Bus
 	log               *slog.Logger
@@ -910,8 +911,11 @@ type GrabRequest struct {
 	HouseholdGeneration    int64
 	// BingePlanID and BingeTargetID are a binge plan grab's origin (ADR 0033
 	// §8), recorded with the download; server-derived, never read from HTTP.
-	BingePlanID        int64
-	BingeTargetID      int64
+	BingePlanID   int64
+	BingeTargetID int64
+	// BingePriority is the Runner priority the plan wants for the grab
+	// (ADR 0033 §9: 100 or 50), used in place of the show's ordinary one.
+	BingePriority      int
 	ReservedEpisodeIDs []int64 // server-derived acquisition scope, never read from HTTP
 }
 
@@ -1441,6 +1445,12 @@ func (s *Service) grab(ctx context.Context, req GrabRequest, manual bool) (int64
 	if err != nil {
 		return 0, err
 	}
+	if req.BingePlanID != 0 {
+		// A plan grab runs at the plan's band, never the show's ordinary
+		// priority and never force (ADR 0033 §9); the reconcile pass moves it
+		// as the window moves.
+		priority = sqlite.BingePriority(req.BingePriority)
+	}
 	blocked, err := s.db.IsBlocklisted(ctx, req.Title, req.Indexer)
 	if err != nil {
 		return 0, err
@@ -1645,7 +1655,7 @@ func (s *Service) grab(ctx context.Context, req GrabRequest, manual bool) (int64
 			return inserted.ID, nil
 		}
 	} else if req.BingePlanID != 0 {
-		inserted, err = s.db.InsertBingeDownload(allocationCtx, download, req.BingePlanID, req.BingeTargetID, req.Season, req.Episode)
+		inserted, err = s.db.InsertBingeDownload(allocationCtx, download, req.BingePlanID, req.BingeTargetID, req.Season, req.Episode, priority)
 	} else if origin := replacementGrabOwner(ctx); origin > 0 {
 		captured, _ := ctx.Value(replacementGrabOwnerKey{}).(replacementGrabOrigin)
 		inserted, err = s.db.InsertReplacementDownload(allocationCtx, download, origin, captured.Generation)

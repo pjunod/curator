@@ -14,6 +14,8 @@ import (
 	"cmp"
 	"slices"
 	"time"
+
+	"github.com/pjunod/monarr/internal/domain/downloadpriority"
 )
 
 // Ep names a regular episode by season and number. Plans cover seasons above
@@ -783,6 +785,19 @@ func (p Plan) MustAdmit() []Ep {
 		}
 	}
 	return out
+}
+
+// Priority is the Runner priority the plan wants for an episode's grab
+// (§9): 100 when it is an active member's next episode, 50 for the rest of
+// the window and backfill. Never 900. Only window episodes are admitted, so
+// only they are asked about.
+func (p Plan) Priority(e Ep) int {
+	for _, c := range p.members {
+		if c.m.State == MemberActive && c.nextIdx < len(p.eps) && p.eps[c.nextIdx].Ep == e {
+			return downloadpriority.VeryHigh
+		}
+	}
+	return downloadpriority.High
 }
 
 // Usage is the budget arithmetic of §6.

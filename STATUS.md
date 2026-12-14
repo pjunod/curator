@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Binge plans tell Runner what to download first · 0.66.0
+
+A binge plan's downloads now carry a Runner priority: 100 for the episode a member watches next, 50 for the rest of the window, never force, so pausing Runner still pauses them. As people watch, Curator moves the plan's queued downloads to match (on each watch and once a minute) and puts them back to the show's ordinary priority when the window moves past them or the plan ends. It only changes a job while Runner still shows the priority Curator set, so a priority you change by hand in Runner stays yours. Download clients other than nzbd (native) keep the priority a download was added with ([ADR 0033](docs/adr/0033-binge-plans.md) §9).
+
 ## Binge screens · 0.65.0
 
 Curator now has screens for binge plans. **Binges** lists every plan, open or ended, with its state, what it is waiting for (naming the members a group waits on), its members (invited people shown apart until they accept in Cinema), its usage against its budget and why an ended plan ended. A pending plan's review shows who asked, where each member starts, the root folder, profile, pause days and budget the approval freezes, with the budget estimate, and the episodes you offloaded that approving brings back, before you approve or decline; joins are approved or declined there too. Plans waiting for you also appear in **Requests**, with a count on its link. **Start a binge…** names Cinema people Curator has seen watching, each with a first episode, and invites them. A series page's **Binge plan** panel shows each member's position, the trail and window, holders, and every episode's state, and changes the budget or ends the plan. The owner API gains `GET /api/v1/binge/defaults` for the estimate and re-acquires before commit, and `GET /api/v1/binge/plans/{id}` carries an open plan's episode states and holder count ([ADR 0033](docs/adr/0033-binge-plans.md)).

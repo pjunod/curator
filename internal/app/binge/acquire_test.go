@@ -21,6 +21,8 @@ type fakeAcquirer struct {
 	answer    func(acquisition.BingeTarget) (acquisition.BingeOutcome, error)
 	cancelled []int64
 	wanted    int
+	// prioritized records each ReconcileBingePriorities plan id (0: all).
+	prioritized []int64
 	// Offloads: each started one is stored as a queued Offload under its
 	// request id, as StartOffload would.
 	db          *sqlite.DB
@@ -73,6 +75,12 @@ func (f *fakeAcquirer) CancelBingeDownloads(_ context.Context, planID int64) err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cancelled = append(f.cancelled, planID)
+	return nil
+}
+func (f *fakeAcquirer) ReconcileBingePriorities(_ context.Context, planID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prioritized = append(f.prioritized, planID)
 	return nil
 }
 func (f *fakeAcquirer) StoreBelowFloor(context.Context, int64) bool { return f.floor }
@@ -183,7 +191,7 @@ func grab(t *testing.T, db *sqlite.DB, plan domain.BingePlan, target sqlite.Bing
 	}
 	dl, err := db.InsertBingeDownload(t.Context(), sqlite.Download{MediaItemID: plan.MediaItemID, WantableIDs: []string{want},
 		Season: target.Season, ReleaseTitle: fmt.Sprintf("Long.S01E%02d.1080p.WEB-DL-G", target.Episode), Size: size,
-		State: "downloading", Intent: "automatic"}, plan.ID, target.ID, target.Season, episode)
+		State: "downloading", Intent: "automatic"}, plan.ID, target.ID, target.Season, episode, target.Priority)
 	if err != nil {
 		t.Fatal(err)
 	}
