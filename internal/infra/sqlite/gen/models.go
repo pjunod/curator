@@ -211,6 +211,7 @@ type BingeTarget struct {
 	DownloadGeneration string
 	EpisodeSearched    int64
 	Waiting            string
+	MaxBytes           int64
 	Acquired           int64
 	LastError          string
 	ExpectedBytes      int64
