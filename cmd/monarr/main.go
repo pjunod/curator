@@ -475,6 +475,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	plans.SetCinemaFeatures(dispatcher)
 	plans.SetAdmission(admission)
 	loops.Go(func() { plans.Run(ctx) })
+	// Runner priority of plan grabs (ADR 0033 §9), off every plan lock;
+	// tracked so shutdown waits for a pass before the database closes.
+	loops.Go(func() { plans.RunPriorities(ctx) })
 	if err := sched.Register(scheduler.Task{
 		Name:     "binge.reconcile",
 		Interval: time.Minute,

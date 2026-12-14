@@ -554,12 +554,12 @@ func (s *Service) prioritize() {
 // pass's wake-ups.
 const priorityInterval = time.Minute
 
-// runPriorities is the priority worker: on each wake-up and every minute it
+// RunPriorities is the priority worker: on each wake-up and every minute it
 // brings every plan's queued grabs (ended plans' included) to the Runner
 // priority their plan wants, holding no plan lock, on the worker's own
 // context, never a request's. A failure is logged and retried on the next
 // pass; it never blocks a plan.
-func (s *Service) runPriorities(ctx context.Context) {
+func (s *Service) RunPriorities(ctx context.Context) {
 	tick := time.NewTicker(priorityInterval)
 	defer tick.Stop()
 	for {
@@ -707,9 +707,9 @@ func (s *Service) Wake() {
 }
 
 // Run is the target worker: every 30 s and on Wake it searches the due
-// targets of admitting plans. It also starts the priority worker.
+// targets of admitting plans. The priority worker is RunPriorities, started
+// beside it by the caller so shutdown waits for both.
 func (s *Service) Run(ctx context.Context) {
-	go s.runPriorities(ctx)
 	tick := time.NewTicker(workerInterval)
 	defer tick.Stop()
 	s.Wake()

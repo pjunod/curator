@@ -95,7 +95,7 @@ func TestAHangingRunnerNeverDelaysThePlan(t *testing.T) {
 	c.approveWith(t, item, 10)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go c.runPriorities(ctx)
+	go c.RunPriorities(ctx)
 	c.prioritize()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -127,5 +127,23 @@ func TestAHangingRunnerNeverDelaysThePlan(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("a hanging Runner stalled the plan's events")
+	}
+}
+
+// The priority worker returns when its context ends, so a tracked shutdown
+// (main.go's loops) waits for it and nothing writes after the database
+// closes.
+func TestThePriorityWorkerStopsWithItsContext(t *testing.T) {
+	c, _ := newService(t)
+	withAcquirer(c)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); c.RunPriorities(ctx) }()
+	c.prioritize()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the priority worker outlived its context")
 	}
 }
