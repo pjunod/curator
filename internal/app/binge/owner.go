@@ -143,7 +143,7 @@ func (s *Service) approveLocked(ctx context.Context, plan domain.BingePlan, in A
 			}
 		}
 	}
-	s.log.Info("binge: plan approved", "plan", plan.ID, "item", plan.MediaItemID, "by", logging.Safe(approver), "budget", plan.BudgetBytes)
+	s.log.Info("binge: plan approved", "plan", plan.ID, "item", plan.MediaItemID, "by", logging.Safe(approver), "budget", logging.SafeInt(plan.BudgetBytes))
 	return s.reconcileLocked(ctx, plan.ID)
 }
 

@@ -121,3 +121,9 @@ func TestSafeStripsLineBreaks(t *testing.T) {
 		t.Fatal("SafeErr(nil) is not empty")
 	}
 }
+
+func TestSafeIntRendersTheNumber(t *testing.T) {
+	if got := logging.SafeInt(-95396); got != "-95396" {
+		t.Fatalf("SafeInt = %q", got)
+	}
+}

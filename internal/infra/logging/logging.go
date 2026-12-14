@@ -4,6 +4,7 @@ package logging
 import (
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/pjunod/monarr/internal/infra/config"
@@ -33,6 +34,11 @@ func New(w io.Writer, cfg config.Config) *slog.Logger {
 func Safe(v string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(v, "\r", " "), "\n", " ")
 }
+
+// SafeInt renders a number that came from a request for a log entry. It
+// cannot carry a line break, but routing it through Safe keeps every
+// request-supplied log value on one audited path.
+func SafeInt(v int64) string { return Safe(strconv.FormatInt(v, 10)) }
 
 // SafeErr is Safe for an error's text; nil logs as "".
 func SafeErr(err error) string {

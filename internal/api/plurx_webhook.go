@@ -97,7 +97,7 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Not in the library. Say so plainly and do not make Cinema retry it.
 		s.deps.Log.Debug("plurx webhook: no such item",
-			"kind", kind, "tmdb", tmdb, "imdb", logging.Safe(imdb))
+			"kind", kind, "tmdb", logging.SafeInt(tmdb), "imdb", logging.Safe(imdb))
 		writeJSON(w, http.StatusOK, map[string]any{"matched": false})
 		return
 	}
@@ -226,7 +226,7 @@ func (s *Server) plurxReacquire(w http.ResponseWriter, r *http.Request, body api
 	}
 	itemID, err := s.deps.Store.FindItemByIDs(r.Context(), kind, tmdb, imdb)
 	if err != nil {
-		s.deps.Log.Debug("plurx webhook: no such item", "event", logging.Safe(body.Event), "kind", kind, "tmdb", tmdb, "imdb", logging.Safe(imdb))
+		s.deps.Log.Debug("plurx webhook: no such item", "event", logging.Safe(body.Event), "kind", kind, "tmdb", logging.SafeInt(tmdb), "imdb", logging.Safe(imdb))
 		notFound(0)
 		return
 	}
