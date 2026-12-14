@@ -44,3 +44,80 @@ func TestHDROnlyUpgradeWaitsForAMeasurement(t *testing.T) {
 		}
 	}
 }
+
+// A file measured SDR under a profile that asks for HDR is left for a measured
+// HDR release at the same resolution, whatever its source; the name alone only
+// earns a probe, a lower resolution never wins, and a refusal names the
+// comparison that decided it rather than blaming the HDR order for a
+// downgrade it never judged.
+func TestLeavingSDRAtTheSameResolution(t *testing.T) {
+	remux := quality.Quality{Source: quality.SourceRemux, Resolution: 2160}
+	encode := quality.Quality{Source: quality.SourceBluray, Resolution: 2160}
+	web := quality.Quality{Source: quality.SourceWEBDL, Resolution: 2160}
+	web1080 := quality.Quality{Source: quality.SourceWEBDL, Resolution: 1080}
+	profile := quality.Profile{Name: "Best", UpgradesAllowed: true,
+		Target:   quality.Quality{Source: quality.SourceRemux, Resolution: 2160},
+		HDROrder: []hdr.Tier{hdr.TierDVP7FEL, hdr.TierDVP7MEL, hdr.TierDVP8, hdr.TierHDR10Plus, hdr.TierHDR10}}
+	episode := domain.EpisodeWantable{Item: 1, Profile: 1, Mon: true, Files: true, Have: &remux, Verified: true,
+		HDR: hdr.TierSDR, Season: 1, Episode: 1}
+	season := domain.SeasonWantable{Item: 1, Profile: 1, Mon: true, Season: 1, Episodes: []domain.EpisodeWantable{episode}}
+	named := hdr.Evidence{Tier: hdr.TierDVP8, Confidence: hdr.ConfidenceMedium}
+	stated := hdr.Evidence{Tier: hdr.TierDVP8, Confidence: hdr.ConfidenceHigh}
+
+	for _, tc := range []struct {
+		name       string
+		r          decision.Release
+		accepted   bool
+		measurable bool
+		reason     string
+	}{
+		{"named DV P8 encode waits for a probe", decision.Release{Quality: encode, HDR: named}, false, true,
+			"Bluray 2160p (DV P8) may improve on SDR; only a measurement can say"},
+		{"a name stating P8 still waits for a probe", decision.Release{Quality: web, HDR: stated}, false, true, ""},
+		{"measured DV P8 encode leaves SDR", decision.Release{Quality: encode, HDR: hdr.Measure(hdr.TierDVP8)}, true, false, ""},
+		{"measured HDR10 WEB-DL leaves SDR", decision.Release{Quality: web, HDR: hdr.Measure(hdr.TierHDR10)}, true, false, ""},
+		{"measured SDR encode does not", decision.Release{Quality: encode, HDR: hdr.Measure(hdr.TierSDR)}, false, false,
+			"Bluray 2160p (SDR) is below the Remux 2160p (SDR) already here"},
+		{"a lower resolution never wins", decision.Release{Quality: web1080, HDR: hdr.Measure(hdr.TierDVP8)}, false, false,
+			"WEB-DL 1080p (DV P8) is below the Remux 2160p (SDR) already here; better HDR never makes up for a lower resolution"},
+	} {
+		d := decision.Decide(tc.r, season, profile)
+		reason := ""
+		if len(d.Rejections) > 0 {
+			reason = d.Rejections[0].Reason
+		}
+		if d.Accepted != tc.accepted || d.Measurable != tc.measurable || (tc.reason != "" && reason != tc.reason) {
+			t.Errorf("%s: accepted=%v measurable=%v reason=%q, want %v/%v/%q",
+				tc.name, d.Accepted, d.Measurable, reason, tc.accepted, tc.measurable, tc.reason)
+		}
+	}
+}
+
+// Between HDR tiers source still decides first, and the refusal says so.
+func TestHDRTiersStillYieldToSource(t *testing.T) {
+	remux := quality.Quality{Source: quality.SourceRemux, Resolution: 2160}
+	encode := quality.Quality{Source: quality.SourceBluray, Resolution: 2160}
+	profile := quality.Profile{Name: "Best", UpgradesAllowed: true,
+		Target:   quality.Quality{Source: quality.SourceRemux, Resolution: 2160},
+		HDROrder: []hdr.Tier{hdr.TierDVP7FEL, hdr.TierDVP7MEL, hdr.TierDVP8, hdr.TierHDR10Plus, hdr.TierHDR10}}
+	onDisk := domain.MovieWantable{Item: 1, Profile: 1, Mon: true, Files: true, Have: &remux, Verified: true, HDR: hdr.TierHDR10}
+	d := decision.Decide(decision.Release{Quality: encode, HDR: hdr.Measure(hdr.TierDVP8)}, onDisk, profile)
+	want := "Bluray 2160p (DV P8) is below the Remux 2160p (HDR10) already here; between HDR formats the source decides first"
+	if d.Accepted || len(d.Rejections) == 0 || d.Rejections[0].Reason != want {
+		t.Fatalf("got %+v, want refusal %q", d, want)
+	}
+}
+
+// An equal-quality DV release over an SDR file is probed even while the
+// quality target is unmet; it used to be refused unprobed.
+func TestHDRProbeDoesNotWaitForTheQualityTarget(t *testing.T) {
+	encode := quality.Quality{Source: quality.SourceBluray, Resolution: 2160}
+	profile := quality.Profile{Name: "Best", UpgradesAllowed: true,
+		Target:   quality.Quality{Source: quality.SourceRemux, Resolution: 2160},
+		HDROrder: []hdr.Tier{hdr.TierDVP7FEL, hdr.TierDVP7MEL, hdr.TierDVP8, hdr.TierHDR10Plus, hdr.TierHDR10}}
+	onDisk := domain.MovieWantable{Item: 1, Profile: 1, Mon: true, Files: true, Have: &encode, Verified: true, HDR: hdr.TierSDR}
+	d := decision.Decide(decision.Release{Quality: encode, HDR: hdr.Evidence{Tier: hdr.TierDVP8, Confidence: hdr.ConfidenceMedium}}, onDisk, profile)
+	if !d.Measurable {
+		t.Fatalf("got %+v, want a Measurable refusal", d)
+	}
+}

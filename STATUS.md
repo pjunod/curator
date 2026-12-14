@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Dolby Vision over an SDR file · 0.61.0
+
+A file measured SDR is now replaced by a measured HDR or Dolby Vision release at the same resolution, even from a lower source; a search used to answer "DV P8 does not improve on SDR". Refusals name the comparison that decided them ("below the Remux 2160p already here"), equal-quality HDR releases are probed even before the quality target is met, and **Derive from device** ties SDR with tiers the screen can only show as SDR ([ADR 0031](docs/adr/0031-dolby-vision-measurement.md) §4 amendment).
+
 ## A waiting season search lets others go first · 0.59.4
 
 A season search that has to wait more than a few minutes, for instance because every indexer asked Curator to slow down, no longer holds up every other season search.

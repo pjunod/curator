@@ -133,6 +133,22 @@ refused with `hdr_rejected`. A measured tier always outranks a claimed tier
 of the same rank, and an unknown tier (probe failed, name silent) never
 ranks above a measured one.
 
+**Amendment (2026-12-13): leaving SDR outranks source.** When the on-disk
+file is measured SDR and the profile has an HDR order, a release at the same
+resolution whose *measured* tier the order ranks above SDR is an upgrade
+regardless of source, provided the profile accepts it (target cap, floor,
+language, refusals). A name claim, however outright, only makes such a
+release `Measurable` for the pre-flight probe; the probe decides. Between
+HDR tiers source still precedes the HDR tier, and resolution is never
+traded. Going from no HDR to HDR changes the picture; Remux against an
+encode is a bitrate difference. The rule fires once: afterwards the file is
+HDR. Prompted by a Game of Thrones season search that refused every
+Dolby Vision release over an SDR file with "DV P8 does not improve on SDR",
+which also exposed two defects fixed with it: refusals blamed the HDR order
+for resolution or source downgrades it never judged, and an equal-quality
+HDR release was never probed while the quality target was unmet. §5's
+derivation likewise ties SDR with every tier a device shows only as SDR.
+
 The `met` rule follows ADR 0013 §5: an on-disk file whose HDR tier is
 unknown counts as met on that axis. A file is an upgrade target on the HDR
 axis only when its measured tier is below the profile's top tier and

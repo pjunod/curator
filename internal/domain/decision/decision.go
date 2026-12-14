@@ -159,26 +159,57 @@ func Decide(r Release, w domain.Wantable, profile quality.Profile) Decision {
 		return rejected(CodeUpgradesOff, "already have %s and upgrades are disabled", current.Display())
 	}
 	if !profile.Upgrade(q, r.Languages, r.HDR, current, verified, audio, currentHDR) {
-		if profile.Met(current, verified) && languageMet {
-			// Only the HDR axis is open. A name that cannot be sure, but
-			// could be a tier that would upgrade, waits for a measurement.
-			if !r.HDR.Sure() {
-				for _, t := range r.HDR.Tier.Possible() {
-					if profile.Upgrade(q, r.Languages, hdr.Measure(t), current, verified, audio, currentHDR) {
-						d := rejected(CodeHDRUnmeasured, "%s (%s) may improve on %s; only a measurement can say",
-							q.Display(), r.HDR.Tier.Label(), currentHDR.Label())
-						d.Measurable = true
-						return d
-					}
+		// A release whose HDR is not measured, but could measure as a tier
+		// that would upgrade, waits for a measurement. That holds whether or
+		// not the quality target is met, and for a name stating its tier
+		// outright too: leaving SDR for HDR at a lower source takes a
+		// measurement, never a name.
+		if !r.HDR.Measured {
+			for _, t := range r.HDR.Tier.Possible() {
+				if profile.Upgrade(q, r.Languages, hdr.Measure(t), current, verified, audio, currentHDR) {
+					d := rejected(CodeHDRUnmeasured, "%s (%s) may improve on %s; only a measurement can say",
+						q.Display(), r.HDR.Tier.Label(), currentHDR.Label())
+					d.Measurable = true
+					return d
 				}
 			}
-			// Say which presentation would help.
-			return rejected(CodeNotAnUpgrade, "%s (%s) does not improve on %s",
-				q.Display(), r.HDR.Tier.Label(), currentHDR.Label())
 		}
-		return rejected(CodeNotAnUpgrade, "%s does not improve on %s", q.Display(), current.Display())
+		return rejected(CodeNotAnUpgrade, "%s", notAnUpgrade(q, r.HDR.Tier, current, currentHDR, profile))
 	}
 	return Decision{Accepted: true, IsUpgrade: true}
+}
+
+// notAnUpgrade says why a release does not improve on what is on disk, naming
+// the comparison that actually decided it. Resolution and source come before
+// the HDR order (ADR 0031 §4; leaving SDR is the one exception, and never
+// across resolutions), so a release below the file's quality is refused for
+// that — reading "DV P8 does not improve on SDR" there blames the HDR order
+// for a downgrade it never got to judge.
+func notAnUpgrade(q quality.Quality, release hdr.Tier, current quality.Quality, currentHDR hdr.Tier,
+	profile quality.Profile) string {
+	name := q.Display()
+	if release != hdr.TierUnknown {
+		name += " (" + release.Label() + ")"
+	}
+	have := current.Display()
+	if currentHDR != hdr.TierUnknown {
+		have += " (" + currentHDR.Label() + ")"
+	}
+	hdrBetter := profile.HDRImproves(release, currentHDR)
+	switch {
+	case quality.ResolutionBelow(q, current) && hdrBetter:
+		return fmt.Sprintf("%s is below the %s already here; better HDR never makes up for a lower resolution",
+			name, have)
+	case quality.Rank(q) < quality.Rank(current) && hdrBetter:
+		return fmt.Sprintf("%s is below the %s already here; between HDR formats the source decides first",
+			name, have)
+	case quality.Rank(q) < quality.Rank(current):
+		return fmt.Sprintf("%s is below the %s already here", name, have)
+	case len(profile.HDROrder) > 0 && release != hdr.TierUnknown && currentHDR != hdr.TierUnknown && !hdrBetter:
+		return fmt.Sprintf("%s does not improve on %s: profile %q ranks %s no higher than %s",
+			name, have, profile.Name, release.Label(), currentHDR.Label())
+	}
+	return fmt.Sprintf("%s does not improve on %s", name, have)
 }
 
 // sameFamily reports whether two qualities are even comparable: video with

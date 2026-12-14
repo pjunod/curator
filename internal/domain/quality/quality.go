@@ -199,6 +199,11 @@ func Rank(q Quality) int {
 // Better reports whether a ranks strictly above b.
 func Better(a, b Quality) bool { return Rank(a) > Rank(b) }
 
+// ResolutionBelow reports whether a's resolution ranks below b's.
+func ResolutionBelow(a, b Quality) bool {
+	return resolutionRank[a.Resolution] < resolutionRank[b.Resolution]
+}
+
 // Profile is what the user wants on disk, in one shape (ADR 0014).
 //
 // The old model was Radarr's: an ordered allowed LIST plus a CUTOFF, two knobs
@@ -358,6 +363,17 @@ func (p Profile) tierRank(t hdr.Tier) int {
 func (p Profile) heldRank(t hdr.Tier) int {
 	_, best := p.hdrRankRange(t)
 	return best
+}
+
+// HDRImproves reports whether a release's tier, read at its worst, ranks above
+// a file's tier read at its best: the HDR comparison Upgrade makes, without
+// the quality and evidence rules around it. Unknown on either side, or no
+// order, never improves.
+func (p Profile) HDRImproves(release, held hdr.Tier) bool {
+	if len(p.HDROrder) == 0 || release == hdr.TierUnknown || held == hdr.TierUnknown {
+		return false
+	}
+	return p.HDRRank(release) < p.heldRank(held)
 }
 
 // tiedWith returns the tiers ranked as one with t, t included.
@@ -529,9 +545,27 @@ func (p Profile) Upgrade(release Quality, releaseLangs []string, releaseHDR hdr.
 	if Rank(release) > Rank(current) && !p.Met(current, sourceVerified) {
 		return true
 	}
+	if p.leavesSDR(release, releaseHDR, current, currentHDR) {
+		return true
+	}
 	return !p.HDRMet(currentHDR) && Rank(release) >= Rank(current) &&
 		releaseHDR.Tier != hdr.TierUnknown && releaseHDR.Sure() &&
 		p.HDRRank(releaseHDR.Tier) < p.heldRank(currentHDR)
+}
+
+// leavesSDR is the one place the HDR order outranks source (ADR 0031 §4,
+// amended): a file measured SDR, under a profile that asks for HDR, is
+// replaced by a release at the same resolution whose measured tier the order
+// ranks above SDR, whatever its source. Going from no HDR to HDR changes the
+// picture itself; Remux against an encode is a bitrate difference. Both sides
+// must be measured — the release by the pre-flight probe, never its name — so
+// a guess never trades a source away (ADR 0013 §5). Resolution is never
+// traded, and between HDR tiers source still decides first. It fires once:
+// afterwards the file is HDR.
+func (p Profile) leavesSDR(release Quality, releaseHDR hdr.Evidence, current Quality, currentHDR hdr.Tier) bool {
+	return currentHDR == hdr.TierSDR && releaseHDR.Measured && releaseHDR.Tier != hdr.TierSDR &&
+		resolutionRank[release.Resolution] == resolutionRank[current.Resolution] &&
+		p.HDRImproves(releaseHDR.Tier, currentHDR)
 }
 
 // Sentence renders the profile as the thing it now is — one true sentence,

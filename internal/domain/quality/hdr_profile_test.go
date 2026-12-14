@@ -170,3 +170,52 @@ func TestHDRTiesRankAsOne(t *testing.T) {
 		t.Errorf("Sentence =\n %q\nwant\n %q", got, want)
 	}
 }
+
+// Every pair of the default order, both sides measured at equal quality: a
+// tier upgrades exactly the tiers listed after it, and never its equal or
+// better. This is the "which presentation is better" table end to end.
+func TestDefaultOrderUpgradesPairwise(t *testing.T) {
+	p := quality.Profile{Name: "Default", Target: q(quality.SourceRemux, 2160), UpgradesAllowed: true, HDROrder: hdr.Tiers}
+	have := q(quality.SourceRemux, 2160)
+	for i, release := range hdr.Tiers {
+		for j, held := range hdr.Tiers {
+			got := p.Upgrade(have, nil, hdr.Measure(release), have, true, quality.Audio{}, held)
+			if want := i < j; got != want {
+				t.Errorf("%s over %s: upgrade=%v, want %v", release.Label(), held.Label(), got, want)
+			}
+		}
+	}
+}
+
+// Leaving SDR outranks source at the same resolution, with a measurement on
+// both sides; it never crosses resolutions, never acts on a name, and never
+// applies between tiers the device shows identically.
+func TestLeavingSDRGuards(t *testing.T) {
+	p := uhdReference()
+	remux, encode, web1080 := q(quality.SourceRemux, 2160), q(quality.SourceBluray, 2160), q(quality.SourceWEBDL, 1080)
+	stated := hdr.Evidence{Tier: hdr.TierDVP8, Confidence: hdr.ConfidenceHigh}
+	tied := uhdReference()
+	tied.HDROrder = append(tied.HDROrder, hdr.TierSDR)
+	tied.HDRTies = [][]hdr.Tier{{hdr.TierDVP8, hdr.TierHDR10Plus, hdr.TierHDR10, hdr.TierSDR}}
+	for _, tc := range []struct {
+		name    string
+		p       quality.Profile
+		release quality.Quality
+		ev      hdr.Evidence
+		held    hdr.Tier
+		want    bool
+	}{
+		{"measured P8 encode over SDR remux", p, encode, hdr.Measure(hdr.TierDVP8), hdr.TierSDR, true},
+		{"stated P8 is not enough", p, encode, stated, hdr.TierSDR, false},
+		{"over HDR10 source still wins", p, encode, hdr.Measure(hdr.TierDVP8), hdr.TierHDR10, false},
+		{"lower resolution never", p, web1080, hdr.Measure(hdr.TierDVP8), hdr.TierSDR, false},
+		{"unknown on disk is not SDR", p, encode, hdr.Measure(hdr.TierDVP8), hdr.TierUnknown, false},
+		{"P5 refused", p, encode, hdr.Measure(hdr.TierDVP5), hdr.TierSDR, false},
+		{"no HDR order, no opinion", quality.Profile{Target: remux, UpgradesAllowed: true}, encode, hdr.Measure(hdr.TierDVP8), hdr.TierSDR, false},
+		{"tied with SDR on the device", tied, encode, hdr.Measure(hdr.TierDVP8), hdr.TierSDR, false},
+	} {
+		if got := tc.p.Upgrade(tc.release, nil, tc.ev, remux, true, quality.Audio{}, tc.held); got != tc.want {
+			t.Errorf("%s: upgrade=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
