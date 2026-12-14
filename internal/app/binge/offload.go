@@ -23,14 +23,19 @@ func offloading(state string) bool {
 	return state == StateActive || state == StateCaughtUp || state == StateComplete
 }
 
-// holds reads the plan's non-member holds in the core's form.
+// holds reads the plan's non-member holds that still hold (§5): finished
+// and expired ones are dropped even before the pass prunes them.
 func (s *Service) holds(ctx context.Context, planID int64) ([]Hold, error) {
 	rows, err := s.db.BingeHolds(ctx, planID)
 	if err != nil {
 		return nil, err
 	}
+	now := s.now()
 	out := make([]Hold, 0, len(rows))
 	for _, h := range rows {
+		if h.Finished || !now.Before(h.LastAt.Add(HoldFor)) {
+			continue
+		}
 		out = append(out, Hold{Ref: h.Ref, Ep: Ep{Season: h.Season, Episode: h.Episode}, Finished: h.Finished, LastAt: h.LastAt})
 	}
 	return out, nil
@@ -59,17 +64,28 @@ func planFiles(ev evaluation) []PlanFile {
 	return out
 }
 
-// offloads reads the rest of what §5 needs — snapshots and files — and
-// answers Plan.Offloads.
-func (s *Service) offloads(ctx context.Context, ev evaluation, holds []Hold) (Offloads, error) {
+// offloadState reads what §5 needs — holds, snapshots and files — and
+// answers Plan.Offloads, with whether offloads can run at all.
+func (s *Service) offloadState(ctx context.Context, ev evaluation) (Offloads, error) {
+	off := Offloads{Sync: map[Ep]bool{}}
 	if ev.plan.MediaItemID == 0 {
-		return Offloads{Sync: map[Ep]bool{}}, nil
+		return off, nil
+	}
+	holds, err := s.holds(ctx, ev.plan.ID)
+	if err != nil {
+		return off, err
 	}
 	snaps, err := s.Snapshots(ctx, ev.plan.ID)
 	if err != nil {
-		return Offloads{}, err
+		return off, err
 	}
-	return ev.result.Offloads(planFiles(ev), holds, snaps), nil
+	off = ev.result.Offloads(planFiles(ev), holds, snaps)
+	if s.acq != nil {
+		if why, unavailable := s.acq.BingeOffloadUnavailable(ctx); unavailable {
+			off.Unavailable = why
+		}
+	}
+	return off, nil
 }
 
 // bingeOffload is one group as the acquisition service takes it.
@@ -103,38 +119,85 @@ func groupLabel(g OffloadGroup) string {
 }
 
 // offloadsSettled reports whether no plan offload is still due, which lets a
-// complete plan end (§7): nothing is pending (Offloads.Pending), no offload
-// the plan started is still open, and every group that could go now already
-// has its Offload — finished, failed, or stopped by a person, which the plan
-// does not start again.
+// complete plan end (§7):
+//
+//   - when offloads cannot run at all (a Cinema that would drop the watch
+//     history), they are settled: the plan ends and its files fall to the
+//     show's own rules (decided during build);
+//   - otherwise nothing may be pending (Offloads.Pending), no offload the
+//     plan asked for may be open (a person's that joined it included), and
+//     every group that could go now has an Offload that finished or that a
+//     person stopped. A failed one, one waiting for review, or one the plan
+//     cancelled is tried again, so it is not settled.
 func (s *Service) offloadsSettled(ctx context.Context, ev evaluation, off Offloads) (bool, error) {
+	if off.Unavailable != "" {
+		return true, nil
+	}
 	if off.Pending {
 		return false, nil
 	}
-	open, err := s.db.OffloadsOpenByRequestPrefix(ctx, acquisition.BingeOffloadRequestPrefix(ev.plan.ID))
+	open, err := s.db.OffloadsOpenRequestedAs(ctx, acquisition.BingeOffloadRequestPrefix(ev.plan.ID))
 	if err != nil || open {
 		return false, err
 	}
 	for _, g := range off.Groups {
-		_, err := s.db.OffloadOperationByRequest(ctx, acquisition.BingeOffloadRequestID(bingeOffload(ev, g)))
+		last, err := s.db.LatestOffloadRequestedAs(ctx, acquisition.BingeOffloadRequestID(bingeOffload(ev, g)))
 		if errors.Is(err, sqlite.ErrNotFound) {
 			return false, nil
 		}
-		if err != nil {
+		if err != nil || !acquisition.BingeOffloadSettled(last) {
 			return false, err
 		}
 	}
 	return true, nil
 }
 
+// cancelStaleOffloads cancels the plan's queued offloads (that no person
+// also asked for) whose group no longer goes now: a hold, a rewatch, an
+// unwatched, a member back from a pause, a stale snapshot, a plan no longer
+// active. Activation asks the plan again too; this keeps Storage honest
+// between passes.
+func (s *Service) cancelStaleOffloads(ctx context.Context, ev evaluation, off Offloads) {
+	if s.acq == nil {
+		return
+	}
+	queued, err := s.acq.QueuedBingeOffloads(ctx, ev.plan.ID)
+	if err != nil {
+		s.log.Warn("binge: could not read the plan's queued offloads", "plan", ev.plan.ID, "err", logging.SafeErr(err))
+		return
+	}
+	if len(queued) == 0 {
+		return
+	}
+	due := map[string]bool{}
+	if off.Unavailable == "" {
+		for _, g := range off.Groups {
+			due[acquisition.BingeOffloadRequestID(bingeOffload(ev, g))] = true
+		}
+	}
+	for _, op := range queued {
+		if due[acquisition.BingeOffloadRequestBase(op.RequestID)] {
+			continue
+		}
+		if _, err := s.acq.CancelBingeOffloads(ctx, op.RequestID, "its group no longer lets this episode go", false); err != nil {
+			s.log.Warn("binge: could not cancel a stale plan offload", "plan", ev.plan.ID, "err", logging.SafeErr(err))
+		}
+	}
+}
+
 // offload starts the plan's offloads behind the trail. Before each, its
 // episodes are recorded as acquired by the plan, so admission later brings
 // them back for a member's backfill as plan-offloaded (§11). One group's
-// failure is logged and never stops the others; the next pass tries again.
-// Idempotent: a group whose Offload exists is not started again.
-func (s *Service) offload(ctx context.Context, ev evaluation, off Offloads) error {
+// failure is logged and never stops the others or the pass; the next pass
+// tries again. Idempotent: a group whose Offload is open, finished or
+// stopped by a person is not started again.
+func (s *Service) offload(ctx context.Context, ev evaluation, off Offloads) {
 	if s.acq == nil || len(off.Groups) == 0 {
-		return nil
+		return
+	}
+	if off.Unavailable != "" {
+		s.log.Debug("binge: plan offloads unavailable", "plan", ev.plan.ID, "why", logging.Safe(off.Unavailable))
+		return
 	}
 	for _, g := range off.Groups {
 		o := bingeOffload(ev, g)
@@ -146,7 +209,9 @@ func (s *Service) offload(ctx context.Context, ev evaluation, off Offloads) erro
 			eps = append(eps, [2]int{e.Season, e.Episode})
 		}
 		if err := s.db.MarkBingeAcquired(ctx, ev.plan.ID, ev.plan.MediaItemID, eps); err != nil {
-			return err
+			s.log.Warn("binge: could not record a plan offload's episodes; not offloaded now", "plan", ev.plan.ID,
+				"episodes", groupLabel(g), "err", logging.SafeErr(err))
+			continue
 		}
 		res, err := s.acq.OffloadBingeEpisodes(ctx, o)
 		switch {
@@ -158,5 +223,39 @@ func (s *Service) offload(ctx context.Context, ev evaluation, off Offloads) erro
 			s.log.Debug("binge: plan offload waits", "plan", ev.plan.ID, "episodes", groupLabel(g), "why", logging.Safe(res.Waiting))
 		}
 	}
-	return nil
+}
+
+// BingeOffloadDue is the plan's last word before one of its queued offloads
+// deletes anything (acquisition.BingeOffloadGate): under the plan's lock,
+// whether the plan is still offloading and that exact group still goes now.
+// A plan busy in a pass answers acquisition.ErrBingePlanBusy, never waits:
+// the asker holds the title.
+func (s *Service) BingeOffloadDue(ctx context.Context, planID int64, requestID string) (bool, error) {
+	unlock, ok := s.tryLock(planID)
+	if !ok {
+		return false, acquisition.ErrBingePlanBusy
+	}
+	defer unlock()
+	plan, err := s.db.GetBingePlan(ctx, planID)
+	if errors.Is(err, sqlite.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || !offloading(plan.State) {
+		return false, err
+	}
+	ev, err := s.evaluate(ctx, plan)
+	if err != nil {
+		return false, err
+	}
+	off, err := s.offloadState(ctx, ev)
+	if err != nil || off.Unavailable != "" {
+		return false, err
+	}
+	base := acquisition.BingeOffloadRequestBase(requestID)
+	for _, g := range off.Groups {
+		if acquisition.BingeOffloadRequestID(bingeOffload(ev, g)) == base {
+			return true, nil
+		}
+	}
+	return false, nil
 }

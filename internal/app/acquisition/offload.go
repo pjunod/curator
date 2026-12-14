@@ -753,6 +753,11 @@ func (s *Service) activateQueuedOffload(ctx context.Context, op sqlite.OffloadOp
 			return false, s.db.ReviewQueuedOffload(ctx, op.ID, "A reviewed file could not be identified. Preview the scope again.")
 		}
 	}
+	// A binge plan's Offload goes only if the plan still lets it go now
+	// (ADR 0033 §5): its watch state may have changed while it waited.
+	if ok, err := s.bingeActivation(ctx, op); err != nil || !ok {
+		return false, err
+	}
 	rec, err := s.offloadActivation(ctx, op, plan)
 	if err != nil {
 		return false, err

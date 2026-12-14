@@ -74,6 +74,30 @@ func New(db *sqlite.DB, lib *library.Service, log *slog.Logger) *Service {
 
 // lock takes the plan's lock and returns its release.
 func (s *Service) lock(planID int64) func() {
+	l, drop := s.lockRef(planID)
+	l.Lock()
+	return func() {
+		l.Unlock()
+		drop()
+	}
+}
+
+// tryLock takes the plan's lock only if it is free at once.
+func (s *Service) tryLock(planID int64) (func(), bool) {
+	l, drop := s.lockRef(planID)
+	if !l.TryLock() {
+		drop()
+		return nil, false
+	}
+	return func() {
+		l.Unlock()
+		drop()
+	}, true
+}
+
+// lockRef counts a caller on the plan's lock entry and returns it with the
+// release of that count.
+func (s *Service) lockRef(planID int64) (*planLock, func()) {
 	s.mu.Lock()
 	l, ok := s.locks[planID]
 	if !ok {
@@ -82,9 +106,7 @@ func (s *Service) lock(planID int64) func() {
 	}
 	l.refs++
 	s.mu.Unlock()
-	l.Lock()
-	return func() {
-		l.Unlock()
+	return l, func() {
 		s.mu.Lock()
 		if l.refs--; l.refs == 0 {
 			delete(s.locks, planID)
@@ -372,7 +394,12 @@ func (s *Service) Hold(ctx context.Context, issuer string, itemID int64, h domai
 	}
 	defer s.lock(plan.ID)()
 	h.PlanID = plan.ID
-	return plan, true, s.db.SaveBingeHold(ctx, h)
+	if err := s.db.SaveBingeHold(ctx, h); err != nil {
+		return plan, true, err
+	}
+	// A new hold must stop a queued offload of its episode (§5).
+	plan, err = s.reconcileLocked(ctx, plan.ID)
+	return plan, true, err
 }
 
 // Sync stores a binge_sync snapshot (§10) for the plan's current members
@@ -546,11 +573,7 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 	if err := s.db.PruneBingeHolds(ctx, plan.ID, ev.in.Now.Add(-HoldFor)); err != nil {
 		return plan, err
 	}
-	holds, err := s.holds(ctx, plan.ID)
-	if err != nil {
-		return plan, err
-	}
-	off, err := s.offloads(ctx, ev, holds)
+	off, err := s.offloadState(ctx, ev)
 	if err != nil {
 		return plan, err
 	}
@@ -602,11 +625,11 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 			next.Waiting, next.WaitingFor = adm.waiting, adm.waitingFor
 		}
 	}
-	if offloading(next.State) {
-		if err := s.offload(ctx, ev, off); err != nil {
-			return plan, err
-		}
+	if !offloading(next.State) {
+		off = Offloads{}
 	}
+	s.cancelStaleOffloads(ctx, ev, off)
+	s.offload(ctx, ev, off)
 	if samePlan(next, plan) {
 		return plan, nil
 	}

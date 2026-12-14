@@ -456,6 +456,9 @@ const (
 	// KeepSync: the watch rules let it go, but no fresh binge_sync
 	// snapshot of every required member backs it yet (§5, §10).
 	KeepSync = "sync"
+	// KeepUnavailable: an offload would make Cinema drop the title's watch
+	// history (a Cinema without the offload feature).
+	KeepUnavailable = "offload_unavailable"
 )
 
 // Verdict is the watch rules' answer for one ready episode (ADR 0033 §5).
@@ -609,6 +612,19 @@ type Offloads struct {
 	// passes — a wait, a skip not yet due, a non-member's hold or a snapshot
 	// — so a complete plan does not end yet (§7).
 	Pending bool
+	// Unavailable says why no plan offload can run at all (a Cinema that
+	// would drop the watch history); "" when they can. The service fills it.
+	Unavailable string
+}
+
+// Goes reports whether e is in one of the groups that go now.
+func (o Offloads) Goes(e Ep) bool {
+	for _, g := range o.Groups {
+		if slices.Contains(g.Episodes, e) {
+			return true
+		}
+	}
+	return false
 }
 
 // Offloads decides which of the plan's files go behind the trail (§5). An

@@ -3597,7 +3597,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/OffloadOperation" }
         "400":
-          description: Invalid request (no requestId or fingerprint, no such scope).
+          description: Invalid request (no requestId or fingerprint, no such scope, or a requestId starting with `binge:`, which binge plan offloads reserve).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

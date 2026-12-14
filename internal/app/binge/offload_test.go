@@ -1,6 +1,7 @@
 package binge
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -273,16 +274,18 @@ func TestOnlyOpenActivePlansOffload(t *testing.T) {
 	if len(acq.offloads) != 2 {
 		t.Fatalf("approved and active: E1 and E2 go: %+v", acq.offloads)
 	}
-	// Forget them, so a dormant plan's pass would start them again.
-	if _, err := db.W.ExecContext(t.Context(), `DELETE FROM offload_operations`); err != nil {
-		t.Fatal(err)
-	}
 	acq.offloads = nil
 	if _, err := db.W.ExecContext(t.Context(), `UPDATE binge_members SET state='paused', paused_at=? WHERE plan_id=?`, c.at.UnixMilli(), pending.ID); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := c.reconcile(t, pending.ID); p.State != StateDormant || len(acq.offloads) != 0 {
 		t.Fatalf("dormant: %s %+v", p.State, acq.offloads)
+	}
+	// The queued ones are cancelled by the plan: a dormant plan offloads
+	// nothing, queued or not.
+	queued, err := db.QueuedOffloadsOnlyRequestedAs(t.Context(), acquisition.BingeOffloadRequestPrefix(pending.ID), acquisition.BingeRequestPrefix)
+	if err != nil || len(queued) != 0 {
+		t.Fatalf("queued after dormancy: %+v %v", queued, err)
 	}
 }
 
@@ -347,5 +350,133 @@ func TestCompleteEndsOnceOffloadsSettle(t *testing.T) {
 	}
 	if p, _ := c.reconcile(t, plan.ID); p.State != StateEnded || p.EndReason != EndComplete {
 		t.Fatalf("settled: %s %s", p.State, p.EndReason)
+	}
+}
+
+// sectionPlan is sam's approved plan on the long show with E1-E3 on disk
+// carrying its id, E1-E3 watched and a fresh snapshot: E1 and E2 go.
+func sectionPlan(t *testing.T) (*clockSvc, *sqlite.DB, *fakeAcquirer, int64, domain.BingePlan) {
+	t.Helper()
+	c, db := newService(t)
+	acq := withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 10)
+	for e := 1; e <= 3; e++ {
+		planFile(t, db, item, plan.ID, e)
+	}
+	for e := int64(1); e <= 3; e++ {
+		watch(t, c, item, "sam", e, e)
+	}
+	c.snapshot(t, plan.ID, "sam", 3, 3)
+	return c, db, acq, item, plan
+}
+
+// §5: a hold that arrives after an offload was queued cancels it (the hold
+// event reconciles the plan), and the plan's last word before deleting
+// (BingeOffloadDue) says no; once the hold finishes the episode goes under a
+// new request.
+func TestAHoldCancelsAQueuedOffload(t *testing.T) {
+	c, db, acq, item, plan := sectionPlan(t)
+	c.reconcile(t, plan.ID)
+	if len(acq.offloads) != 2 {
+		t.Fatalf("E1 and E2 queued: %+v", acq.offloads)
+	}
+	e1, e2 := acquisition.BingeOffloadRequestID(acq.offloads[0]), acquisition.BingeOffloadRequestID(acq.offloads[1])
+	if _, _, err := c.Hold(t.Context(), issuer, item, domain.BingeHold{Ref: "h", Season: 1, Episode: 1, LastAt: c.at}); err != nil {
+		t.Fatal(err)
+	}
+	if op, err := db.OffloadOperationByRequest(t.Context(), e1); err != nil || !acquisition.BingeCancelledByPlan(op) {
+		t.Fatalf("E1's queued offload is cancelled by the plan: %+v %v", op, err)
+	}
+	if op, _ := db.OffloadOperationByRequest(t.Context(), e2); op.State != "queued" {
+		t.Fatalf("E2's stays queued: %+v", op)
+	}
+	if due, err := c.BingeOffloadDue(t.Context(), plan.ID, e1); err != nil || due {
+		t.Fatalf("E1 is held: %v %v", due, err)
+	}
+	if due, err := c.BingeOffloadDue(t.Context(), plan.ID, e2+":a1"); err != nil || !due {
+		t.Fatalf("E2 (any attempt) still goes: %v %v", due, err)
+	}
+	if s, r := episodeState(t, c, item, 1); s != "kept" || r != KeepHeld {
+		t.Fatalf("E1: %s %v", s, r)
+	}
+	if _, _, err := c.Hold(t.Context(), issuer, item, domain.BingeHold{Ref: "h", Season: 1, Episode: 1, Finished: true, LastAt: c.at.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(acq.offloads) != 3 || acquisition.BingeOffloadRequestID(acq.offloads[2]) != e1 {
+		t.Fatalf("the finished hold lets E1 go again: %+v", acq.offloads)
+	}
+}
+
+// §5: the plan's last word refuses while it is busy in a pass (the asker
+// holds the title, so it never waits), and for a plan no longer offloading.
+func TestBingeOffloadDueRefusesBusyAndEndedPlans(t *testing.T) {
+	c, _, acq, _, plan := sectionPlan(t)
+	c.reconcile(t, plan.ID)
+	id := acquisition.BingeOffloadRequestID(acq.offloads[0])
+	unlock := c.lock(plan.ID)
+	if _, err := c.BingeOffloadDue(t.Context(), plan.ID, id); !errors.Is(err, acquisition.ErrBingePlanBusy) {
+		t.Fatalf("busy: %v", err)
+	}
+	unlock()
+	if _, err := c.End(t.Context(), plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := c.BingeOffloadDue(t.Context(), plan.ID, id); err != nil || due {
+		t.Fatalf("ended: %v %v", due, err)
+	}
+}
+
+// A failure recording the episodes as the plan's is logged, and the pass
+// still saves the plan; nothing is offloaded for that group.
+func TestRecordingFailureDoesNotStopThePass(t *testing.T) {
+	c, db := newService(t)
+	acq := withAcquirer(c)
+	item := show(t, db, true)
+	plan := c.approved(t, item)
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE media_files SET binge_plan_id=? WHERE media_item_id=?`, plan.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.W.ExecContext(t.Context(), `CREATE TRIGGER no_mark BEFORE INSERT ON binge_targets WHEN NEW.acquired = 1
+ BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	for e := int64(1); e <= 3; e++ {
+		watch(t, c, item, "sam", e, e)
+	}
+	c.snapshot(t, plan.ID, "sam", 3, 3)
+	if p, _ := c.reconcile(t, plan.ID); p.State != StateComplete || len(acq.offloads) != 0 {
+		t.Fatalf("saved as complete, nothing offloaded: %s %+v", p.State, acq.offloads)
+	}
+}
+
+// §7: a failed plan offload is retried, so a complete plan does not end on
+// it; when Cinema would drop the watch history, offloads are unavailable
+// and a complete plan counts as settled and ends (decided during build).
+func TestCompleteWaitsForFailedOffloadsButNotUnavailableOnes(t *testing.T) {
+	c, db := newService(t)
+	acq := withAcquirer(c)
+	item := show(t, db, true)
+	plan := c.approved(t, item)
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE media_files SET binge_plan_id=? WHERE media_item_id=?`, plan.ID, item); err != nil {
+		t.Fatal(err)
+	}
+	for e := int64(1); e <= 3; e++ {
+		watch(t, c, item, "sam", e, e)
+	}
+	c.snapshot(t, plan.ID, "sam", 3, 3)
+	c.reconcile(t, plan.ID)
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE offload_operations SET state='failed'`); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := c.reconcile(t, plan.ID); p.State != StateComplete || len(acq.offloads) != 4 {
+		t.Fatalf("failed offloads are retried, the plan stays complete: %s %d", p.State, len(acq.offloads))
+	}
+	acq.unavailable = "cinema does not advertise offload"
+	if s, r := episodeState(t, c, item, 1); s != "kept" || r != KeepUnavailable {
+		t.Fatalf("E1: %s %v", s, r)
+	}
+	if p, _ := c.reconcile(t, plan.ID); p.State != StateEnded || p.EndReason != EndComplete {
+		t.Fatalf("unavailable offloads are settled: %s %s", p.State, p.EndReason)
 	}
 }

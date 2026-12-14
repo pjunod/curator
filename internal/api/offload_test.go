@@ -55,6 +55,9 @@ func TestOffloadHTTP(t *testing.T) {
 	}
 	e.post(t, base+"/offload", `{"scope":"item","requestId":"r0","fingerprint":"nope"}`).expect(t, http.StatusConflict)
 	e.post(t, base+"/offload", `{"scope":"item"}`).expect(t, http.StatusBadRequest)
+	// Plan offloads' request ids are reserved (ADR 0033 §5).
+	e.post(t, base+"/offload", fmt.Sprintf(`{"scope":"item","requestId":"binge:1:x","fingerprint":%q}`, preview.Fingerprint)).
+		expect(t, http.StatusBadRequest)
 	e.get(t, base+"/offload").expect(t, http.StatusNoContent)
 
 	var op apigen.OffloadOperation

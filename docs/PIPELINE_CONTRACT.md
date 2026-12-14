@@ -1012,6 +1012,10 @@ plan for that show:
       entry under an hour old for every required member that agrees, so
       it is not offloaded (cinema unreachable, or a snapshot not yet
       sent). Added in curator 0.64.0.
+    - `offload_unavailable`: the watch rules let it go, but an offload
+      would make cinema drop the title's watch history (cinema does not
+      advertise the offload feature), so no plan offloads. A `complete`
+      plan then ends. Added in curator 0.64.0.
   - `ready`
   - `downloading`, with `progress`
   - `searching`

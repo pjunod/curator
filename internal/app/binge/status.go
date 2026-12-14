@@ -152,7 +152,7 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 	if err != nil {
 		return nil, err
 	}
-	off, err := s.offloads(ctx, ev, holds)
+	off, err := s.offloadState(ctx, ev)
 	if err != nil {
 		return nil, err
 	}
@@ -160,11 +160,10 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 	if err != nil {
 		return nil, err
 	}
-	sync := off.Sync
 	if !offloading(plan.State) {
-		sync = nil
+		off = Offloads{}
 	}
-	out["episodes"] = episodeStates(ev.result, holds, sync, priv, acq)
+	out["episodes"] = episodeStates(ev.result, holds, off, priv, acq)
 	return out, nil
 }
 
@@ -216,8 +215,9 @@ func (s *Service) acquisitionView(ctx context.Context, ev evaluation) (map[Ep]ep
 //
 //   - downloading (with progress): a grab covering it is in flight;
 //   - offloaded, or ready / kept (with its reason) on disk; an episode the
-//     watch rules let go that no fresh binge_sync snapshot backs yet (sync)
-//     is kept with reason `sync`;
+//     watch rules let go is kept with reason `offload_unavailable` (Cinema
+//     would drop the watch history) or `sync` (no fresh binge_sync snapshot
+//     backs it yet);
 //   - not_aired (with the air date);
 //   - searching: the plan admitted it and is looking for a release (a
 //     re-acquired offloaded episode included);
@@ -226,7 +226,7 @@ func (s *Service) acquisitionView(ctx context.Context, ev evaluation) (map[Ep]ep
 //   - not_in_window: aired, not on disk, and outside the window — ahead of
 //     the lead, or behind everyone's starting point — so the plan does not
 //     acquire it now.
-func episodeStates(p Plan, holds []Hold, sync map[Ep]bool, priv bool, acq map[Ep]episodeAcq) []map[string]any {
+func episodeStates(p Plan, holds []Hold, off Offloads, priv bool, acq map[Ep]episodeAcq) []map[string]any {
 	out := []map[string]any{}
 	for _, e := range p.Episodes() {
 		entry := map[string]any{"season": e.Season, "episode": e.Episode}
@@ -240,8 +240,8 @@ func episodeStates(p Plan, holds []Hold, sync map[Ep]bool, priv bool, acq map[Ep
 				if priv && len(v.WaitingFor) > 0 {
 					entry["waiting_for"] = v.WaitingFor
 				}
-			} else if sync[e.Ep] {
-				entry["state"], entry["reason"] = "kept", KeepSync
+			} else if reason := offloadReason(off, e.Ep); reason != "" {
+				entry["state"], entry["reason"] = "kept", reason
 			}
 		case a.Downloading:
 			entry["state"], entry["progress"] = "downloading", a.Progress
@@ -262,4 +262,16 @@ func episodeStates(p Plan, holds []Hold, sync map[Ep]bool, priv bool, acq map[Ep
 		out = append(out, entry)
 	}
 	return out
+}
+
+// offloadReason is why an episode the watch rules let go is still on disk:
+// "" when it goes (or is going) now.
+func offloadReason(off Offloads, e Ep) string {
+	switch {
+	case off.Unavailable != "" && (off.Sync[e] || off.Goes(e)):
+		return KeepUnavailable
+	case off.Sync[e]:
+		return KeepSync
+	}
+	return ""
 }

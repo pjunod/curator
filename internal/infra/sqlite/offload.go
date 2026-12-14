@@ -419,26 +419,86 @@ func (d *DB) RequestStopOffload(ctx context.Context, id string) (bool, error) {
 	return n == 1, nil
 }
 
-// CancelQueuedOffloads cancels the queued operations whose request id starts
-// with prefix, as RequestStopOffload cancels a queued one, and reports how
-// many it cancelled. A queued operation has deleted nothing and marked
-// nothing offloaded; one already working is left to finish.
-func (d *DB) CancelQueuedOffloads(ctx context.Context, prefix string) (int64, error) {
-	res, err := d.W.ExecContext(ctx, `UPDATE offload_operations SET state='cancelled',last_error='',updated_at=?
-		WHERE state='queued' AND substr(request_id,1,length(?))=?`, time.Now().UnixMilli(), prefix, prefix)
+// Automatic offloaders (binge plans, ADR 0033 §5) name their requests with
+// a reserved prefix. An operation can carry several request ids: its own and
+// the aliases of equivalent requests that joined it (createOffloadOperation).
+
+// offloadRequestedAs: some request of the operation, its own id or an alias,
+// starts with the first argument (passed twice).
+const offloadRequestedAs = `(substr(request_id,1,length(?))=? OR operation_id IN
+ (SELECT operation_id FROM offload_request_aliases WHERE substr(request_id,1,length(?))=?))`
+
+// offloadOnlyRequestedAs: the operation's own id starts with the first
+// argument and no request outside the second argument (the reserved prefix)
+// joined it, so no person also asked for it (arguments: prefix, prefix,
+// owner, owner).
+const offloadOnlyRequestedAs = `substr(request_id,1,length(?))=? AND NOT EXISTS (SELECT 1 FROM offload_request_aliases a
+ WHERE a.operation_id=offload_operations.operation_id AND substr(a.request_id,1,length(?))<>?)`
+
+// OffloadsOpenRequestedAs reports whether any operation requested under an
+// id starting with prefix (its own or an alias) is still open.
+func (d *DB) OffloadsOpenRequestedAs(ctx context.Context, prefix string) (bool, error) {
+	var open bool
+	err := d.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM offload_operations
+		WHERE state IN ('queued','deleting','waiting','retrying','stopping') AND `+offloadRequestedAs+`)`,
+		prefix, prefix, prefix, prefix).Scan(&open)
+	return open, err
+}
+
+// LatestOffloadRequestedAs is the newest operation requested under an id
+// starting with prefix, its own or an alias.
+func (d *DB) LatestOffloadRequestedAs(ctx context.Context, prefix string) (OffloadOperation, error) {
+	op, err := scanOffload(d.R.QueryRowContext(ctx, offloadSelect+` WHERE `+offloadRequestedAs+` ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+		prefix, prefix, prefix, prefix))
+	return op, wrapNotFound(err)
+}
+
+// QueuedOffloadsOnlyRequestedAs lists the queued operations whose own id
+// starts with prefix and that no request outside owner joined.
+func (d *DB) QueuedOffloadsOnlyRequestedAs(ctx context.Context, prefix, owner string) ([]OffloadOperation, error) {
+	rows, err := d.R.QueryContext(ctx, offloadSelect+` WHERE state='queued' AND `+offloadOnlyRequestedAs+` ORDER BY rowid`,
+		prefix, prefix, owner, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []OffloadOperation
+	for rows.Next() {
+		op, err := scanOffload(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, op)
+	}
+	return out, rows.Err()
+}
+
+// OffloadOnlyRequestedAs reports whether the operation's own id starts with
+// prefix and no request outside owner joined it.
+func (d *DB) OffloadOnlyRequestedAs(ctx context.Context, id, prefix, owner string) (bool, error) {
+	var only bool
+	err := d.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM offload_operations WHERE operation_id=? AND `+offloadOnlyRequestedAs+`)`,
+		id, prefix, prefix, owner, owner).Scan(&only)
+	return only, err
+}
+
+// CancelOffloadsOnlyRequestedAs cancels, with reason, the operations whose
+// own id starts with prefix, that no request outside owner joined, and that
+// are queued (or, with review, waiting for review), and reports how many.
+// Neither has deleted anything or marked anything offloaded, as
+// RequestStopOffload's cancel of a queued operation; one already working is
+// left to finish, and one a person also asked for is left alone.
+func (d *DB) CancelOffloadsOnlyRequestedAs(ctx context.Context, prefix, owner, reason string, review bool) (int64, error) {
+	states := `('queued')`
+	if review {
+		states = `('queued','needs_review')`
+	}
+	res, err := d.W.ExecContext(ctx, `UPDATE offload_operations SET state='cancelled',last_error=?,updated_at=?
+		WHERE state IN `+states+` AND `+offloadOnlyRequestedAs, reason, time.Now().UnixMilli(), prefix, prefix, owner, owner)
 	if err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()
-}
-
-// OffloadsOpenByRequestPrefix reports whether any operation whose request id
-// starts with prefix is still open (queued, working or stopping).
-func (d *DB) OffloadsOpenByRequestPrefix(ctx context.Context, prefix string) (bool, error) {
-	var open bool
-	err := d.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM offload_operations
-		WHERE state IN ('queued','deleting','waiting','retrying','stopping') AND substr(request_id,1,length(?))=?)`, prefix, prefix).Scan(&open)
-	return open, err
 }
 
 // OffloadStop is what finishing a Stop writes, in one transaction.

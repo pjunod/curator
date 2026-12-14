@@ -643,11 +643,12 @@ func (s *Service) runAfterWatchingRule(ctx context.Context, rule sqlite.AfterWat
 	var ready []prepared
 	for _, t := range plan.Targets {
 		req := OffloadRequest{ItemID: rule.ItemID, Scope: t.Scope, Season: t.Season, EpisodeID: t.EpisodeID}
-		p, e := s.PreviewOffload(ctx, req)
+		op, e := s.planOffload(ctx, req)
 		if e != nil {
 			s.log.Info("after watching: target skipped", "item", rule.ItemID, "target", t.Label, "err", e)
 			continue
 		}
+		p := op.preview
 		if p.CinemaWarning {
 			return park("needs_review", "Cinema does not keep watch history for offloaded titles; offload these yourself if that is fine: "+p.Cinema)
 		}
@@ -660,6 +661,11 @@ func (s *Service) runAfterWatchingRule(ctx context.Context, rule sqlite.AfterWat
 		// The preview widens a multi-episode file; the plan already only
 		// chose whole files, so any widening means the files changed.
 		if len(p.Widened) > 0 && !subset(p.Widened, t.Episodes) {
+			continue
+		}
+		// The Offload deletes only the files the rule chose, never a file a
+		// binge plan acquired since (ADR 0033 §5).
+		if !afterWatchingOwnsOffload(op, t) {
 			continue
 		}
 		req.RequestID, req.PlanFingerprint = afterWatchingRequestID(rule.ItemID, t), p.Fingerprint
@@ -687,6 +693,23 @@ func (s *Service) runAfterWatchingRule(ctx context.Context, rule sqlite.AfterWat
 		return s.db.DismissAfterWatchingRun(ctx, id)
 	}
 	return nil
+}
+
+// afterWatchingOwnsOffload reports whether every media file the Offload
+// would delete is one the rule chose and none carries a binge plan's id.
+func afterWatchingOwnsOffload(plan *offloadPlan, t AfterWatchingTarget) bool {
+	planned := map[int64]bool{}
+	for _, f := range plan.item.Files {
+		if f.BingePlanID != 0 {
+			planned[f.ID] = true
+		}
+	}
+	for _, f := range plan.files {
+		if f.Kind == "media" && (!slices.Contains(t.fileIDs, f.FileID) || planned[f.FileID]) {
+			return false
+		}
+	}
+	return true
 }
 
 func subset(a, b []string) bool {

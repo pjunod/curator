@@ -759,3 +759,31 @@ func TestPlanAfterWatchingSkipsBingePlanFiles(t *testing.T) {
 		t.Fatalf("seasons = %v, want [1 2 3]", p.Seasons)
 	}
 }
+
+// The rule's Offload deletes only the files it chose, never one a binge plan
+// acquired after it looked (ADR 0033 §5).
+func TestAfterWatchingOwnsOffload(t *testing.T) {
+	target := AfterWatchingTarget{fileIDs: []int64{1, 2}}
+	plan := func(planned int64, files ...int64) *offloadPlan {
+		p := &offloadPlan{}
+		for _, id := range files {
+			f := domain.MediaFile{ID: id}
+			if id == planned {
+				f.BingePlanID = 9
+			}
+			p.item.Files = append(p.item.Files, f)
+			p.files = append(p.files, sqlite.OffloadFile{Kind: "media", FileID: id})
+		}
+		p.files = append(p.files, sqlite.OffloadFile{Kind: "sidecar"})
+		return p
+	}
+	if !afterWatchingOwnsOffload(plan(0, 1, 2), target) {
+		t.Fatal("the chosen files")
+	}
+	if afterWatchingOwnsOffload(plan(0, 1, 3), target) {
+		t.Fatal("a file the rule did not choose")
+	}
+	if afterWatchingOwnsOffload(plan(2, 1, 2), target) {
+		t.Fatal("a file carrying a plan's id")
+	}
+}

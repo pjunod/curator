@@ -467,6 +467,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	// the target worker searches them through acquisition, every 30 s and
 	// whenever new targets are admitted.
 	plans.SetAcquisition(acq)
+	// A queued plan offload asks its plan again before deleting anything
+	// (ADR 0033 §5).
+	acq.SetBingeOffloadGate(plans)
 	plans.SetAdmission(admission)
 	loops.Go(func() { plans.Run(ctx) })
 	if err := sched.Register(scheduler.Task{

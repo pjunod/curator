@@ -1306,8 +1306,21 @@ goes only when all of these hold:
   `sync`, so nothing is deleted while Cinema is unreachable;
 - every other episode on its file qualifies too.
 
+Each offload is of one episode (or the episodes sharing its file) and
+removes, with the video, the subtitles and other sidecar files named after
+it, as any episode Offload does.
+
+A plan's offload can wait in the queue. Right before it deletes anything,
+Curator checks the plan again: if someone started rewatching the episode,
+marked it unwatched, or someone outside the plan started watching it, the
+offload is cancelled with nothing deleted. One that fails is tried again
+later; one you stop is left stopped.
+
 A pending or dormant plan offloads nothing. A complete plan ends once its
-last offload has finished.
+last offload has finished. If Cinema cannot keep watch history for
+offloaded titles, plans offload nothing (episodes show as kept,
+`offload_unavailable`), and a complete plan ends, leaving its files to the
+show's own after-watching rule.
 
 Refresh preserves existing checkboxes. New episodes inherit the season's
 selection, constrained by the Future episodes date when applicable. Episodes

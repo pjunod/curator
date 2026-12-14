@@ -163,6 +163,7 @@ type Service struct {
 	offloadDeferred   map[string]struct{}           // unfinished attempts until the next worker tick (guarded by rematchMu)
 	offloadWaits      offloadWaits                  // titles a queued Offload is waiting on, woken on release
 	stores            storeMap                      // the store and device map (storemap.go, ADR 0032)
+	bingeGate         atomic.Pointer[bingeGateBox]  // the plan service's last word on a plan offload (binge_offload.go)
 	db                *sqlite.DB
 	bus               *bus.Bus
 	log               *slog.Logger
