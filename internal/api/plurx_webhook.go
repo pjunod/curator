@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	apigen "github.com/pjunod/monarr/internal/api/gen"
@@ -128,8 +129,9 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 		s.acqErr(w, err)
 		return
 	}
-	s.deps.Log.Info("plurx: "+kindOfEvent,
-		"item", itemID, "kind", body.Kind, "user", ev.Username, "identified", userID != "",
+	s.deps.Log.Info("plurx: watch event",
+		"event", logSafe(kindOfEvent), "item", itemID, "kind", logSafe(string(body.Kind)),
+		"user", logSafe(ev.Username), "identified", userID != "",
 		"season", ev.Season, "episode", ev.Episode, "seq", ev.Seq, "applied", applied)
 	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "mediaItemId": itemID, "applied": applied})
 }
@@ -162,7 +164,7 @@ func (s *Server) plurxIdentity(w http.ResponseWriter, r *http.Request, body apig
 		// final), so it is kept by username, which can never count for a plan,
 		// and the mismatch is logged for the owner to reconnect.
 		s.deps.Log.Warn("plurx webhook: issuer is not the connected Cinema; keeping the watch by username",
-			"issuer", *body.Issuer, "connected", conn.Issuer)
+			"issuer", logSafe(*body.Issuer), "connected", logSafe(conn.Issuer))
 		return "", "", true
 	}
 	return *body.Issuer, *body.UserId, true
@@ -271,4 +273,10 @@ func (s *Server) plurxReacquire(w http.ResponseWriter, r *http.Request, body api
 		out["message"] = res.Message
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// logSafe strips line breaks from a value Cinema sent before it is logged,
+// so a crafted username or issuer cannot forge extra log lines.
+func logSafe(v string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(v)
 }
