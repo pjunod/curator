@@ -832,8 +832,12 @@ is in flight, `on_disk` once every episode (or the movie) has a file,
 ### 4.8 Binge — watch signals and `binge_status` (proposed)
 
 Needed by curator [ADR 0033](adr/0033-binge-plans.md). Phase 1 (identity on
-every event, `started`, `unwatched`, `source`) is built in curator 0.60.2;
-the rest is being built.
+every event, `started`, `unwatched`, `source`) is built in curator 0.60.2.
+Curator 0.61.0 answers every plan event below, `binge_sync` and
+`binge_status`; episode states `downloading`, `searching` and
+`waiting_space`, and `waiting: floor | pack_over_budget`, arrive with plan
+acquisition. Until then an aired episode that is neither on disk nor
+offloaded is left out of `episodes`.
 
 #### Delivery
 
@@ -890,8 +894,10 @@ as *asked*, and learns the result through `binge_status`.
 - **`unwatched`** is sent on mark-unwatched. Curator stops counting that
   user's watch of the episode.
 - **`skipped`** is sent when a member chooses *Skip this episode*. The episode
-  stops waiting for them at once. Without it, it stops waiting 7 days after
-  their next watch past it.
+  stops waiting for them at once. Without it, an episode behind their most
+  recent watch stops waiting 7 days after their earliest watch of a later
+  episode; their next episode and everything after it never stop waiting by
+  time.
 - **`watched`** gains `source`: `playback` or `mark`. A mark-watched waits
   1 hour before it can cause an offload, so a mistaken *mark season watched*
   can be undone. A playback watch has no wait.
@@ -901,7 +907,8 @@ as *asked*, and learns the result through `binge_status`.
   - `holder_ref` is an HMAC, under a key only cinema holds, of the plan id and
     the user. It is stable per person and plan, and names no one.
   - Curator holds the episode while any `holder_ref` on it is unfinished and
-    has progressed in the last 21 days.
+    has progressed in the last 21 days. A delivery older than the last one
+    applied for that hold (by `at`) never changes `finished`.
 
 **Which events cinema sends:**
 
@@ -934,12 +941,18 @@ as *asked*, and learns the result through `binge_status`.
   - With an `invitation` id: accepts the invitation, if the approval allows
     one more.
   - From a paused member: they become active again, and `from` may move.
+  - From a person the owner invited when starting the plan in curator: they
+    accept and become active at once, with no owner decision and no
+    invitation used.
   - From anyone else: a join request, `pending_approval` until the owner says
     yes.
 - **`binge_leave`** takes effect at once and is always allowed. Cinema also
   sends it when a cinema user is deleted.
 - **`binge_end`** comes from the requester, or from a cinema admin, who sends
-  their own identity. Anyone else gets `403`.
+  their own identity with `"admin": true`. Anyone else gets `403`.
+- **`admin`** (optional, on plan events and `binge_status`): cinema asserts
+  the sender is a cinema admin. Curator trusts it as far as the identity
+  itself (cinema holds the API key), and only with a verified identity.
 - **Idempotent.** Repeating an event changes nothing.
 
 #### `binge_sync`, a snapshot
@@ -955,8 +968,10 @@ as *asked*, and learns the result through `binge_status`.
 - Each member entry carries that user's `seq` for the show when the
   snapshot was built. Curator ignores an entry older than the last `seq` it
   applied, so a snapshot built before an `unwatched` cannot undo it.
-- Curator offloads an episode only when a snapshot under 1 hour old and its
-  applied event state both say every required member watched it.
+- Curator offloads an episode only when, for every required member, their
+  own snapshot entry was received under 1 hour ago, and it and the applied
+  event state both say they watched it. Entries for people who are not
+  current members are not kept.
 
 #### `binge_status`, a read
 
@@ -1003,18 +1018,25 @@ plan for that show:
   - `floor`
   - `approval`
   - `pack_over_budget`
-  - `group`, with `waiting_for` naming the member furthest behind
+  - `group`, with `waiting_for` naming the members the episode after the
+    trail still waits for
+  - `invited`: an owner-started plan with no active member yet, whose
+    invited members have not accepted (state `dormant`)
 - **Bytes are never included.**
 - **`members` and `waiting_for`** are included only when the asker is a
-  member, the requester or a cinema admin. Anyone else sees the state and the
-  episodes.
+  member, the requester or a cinema admin (`"admin": true` on the read).
+  Anyone else sees the state and the episodes.
 
 **Other forms of the read:**
 
 - Without a plan, it answers `{"matched": true, "state": "none", "defaults":
   {"lookahead":3,"keep_after":1,"pause_days":21}}` for the start dialog.
-- Without `tmdb`, it answers `{"plans": [...], "plan_shows": [...]}`:
-  - `plans` holds the asker's open plans in the short form (no `episodes`).
+- Without `tmdb`, it answers `{"matched": true, "state": "ok", "plans": [...],
+  "plan_shows": [...]}`:
+  - `plans` holds the asker's open plans in the short form (no `episodes`),
+    including plans the owner started in Curator and invited them to, marked
+    `"invited": true`. Their `binge_join` for such a plan (no `invitation`
+    needed) accepts at once, without the owner.
   - `plan_shows` holds the ids of every open plan's show. Cinema needs them
     to apply the consent rule and to know when to send `holder`.
 

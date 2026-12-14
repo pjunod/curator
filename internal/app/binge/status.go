@@ -1,0 +1,193 @@
+package binge
+
+import (
+	"context"
+	"errors"
+
+	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/sqlite"
+)
+
+// binge_status (contract §4.8): a direct read Cinema polls. It changes
+// nothing, never includes bytes, and names members only to a member, the
+// requester or a Cinema admin.
+
+// Defaults is what the start dialog shows for a show without a plan.
+func Defaults() map[string]any {
+	p := DefaultPolicy()
+	return map[string]any{"lookahead": p.Lookahead, "keep_after": p.KeepAfter, "pause_days": p.PauseDays}
+}
+
+// ShowStatus answers binge_status for one show: the plan's full form, or
+// state "none" with the defaults when it has no open plan.
+func (s *Service) ShowStatus(ctx context.Context, itemID, tmdbID int64, asker Person) (map[string]any, error) {
+	plan, err := s.db.OpenBingePlanForShow(ctx, itemID, tmdbID)
+	if errors.Is(err, sqlite.ErrNotFound) {
+		return map[string]any{"matched": true, "state": "none", "defaults": Defaults()}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if plan.Issuer != asker.Issuer {
+		return nil, ErrForbidden
+	}
+	return s.status(ctx, plan, asker, true)
+}
+
+// PersonStatus answers binge_status without show ids: the asker's open
+// plans in the short form (including plans they are invited to, marked
+// `invited: true`), and plan_shows — every open plan's show, which
+// Cinema needs to apply the consent rule and to know when to send holder.
+func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]any, error) {
+	open, err := s.db.OpenBingePlans(ctx)
+	if err != nil {
+		return nil, err
+	}
+	shows := []map[string]any{}
+	for _, p := range open {
+		if p.Issuer != asker.Issuer {
+			continue
+		}
+		show := map[string]any{"plan_id": p.ID, "tmdb": p.TmdbID}
+		if p.MediaItemID > 0 {
+			if ids, err := s.db.GetMediaItemFull(ctx, p.MediaItemID); err == nil && ids.IDs.IMDB != "" {
+				show["imdb"] = ids.IDs.IMDB
+			}
+		}
+		shows = append(shows, show)
+	}
+	plans := []map[string]any{}
+	if asker.UserID != "" {
+		mine, err := s.db.BingePlansForPerson(ctx, asker.Issuer, asker.UserID)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range mine {
+			short, err := s.status(ctx, p, asker, false)
+			if err != nil {
+				return nil, err
+			}
+			plans = append(plans, short)
+		}
+	}
+	// `state: ok` marks a Curator with binge plans, as every other binge
+	// reply's state does (contract §4.8).
+	return map[string]any{"matched": true, "state": "ok", "plans": plans, "plan_shows": shows}, nil
+}
+
+func (s *Service) privileged(plan domain.BingePlan, members []domain.BingeMember, asker Person) bool {
+	if asker.UserID == "" {
+		return false
+	}
+	if asker.Admin || requesterPresent(plan, members, asker.UserID) {
+		return true
+	}
+	for _, m := range members {
+		if m.UserID == asker.UserID && m.Issuer == asker.Issuer &&
+			(m.State == string(MemberActive) || m.State == string(MemberPaused)) {
+			return true
+		}
+	}
+	return false
+}
+
+func epJSON(e Ep) any {
+	if e.IsZero() {
+		return nil
+	}
+	return map[string]int{"season": e.Season, "episode": e.Episode}
+}
+
+// status builds the plan's form; full adds the episodes.
+func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Person, full bool) (map[string]any, error) {
+	ev, err := s.evaluate(ctx, plan)
+	if err != nil {
+		return nil, err
+	}
+	priv := s.privileged(plan, ev.members, asker)
+	out := map[string]any{
+		"matched": true, "plan_id": plan.ID, "tmdb": plan.TmdbID, "state": plan.State,
+		"waiting": nil, "requested_by": map[string]string{"user_id": plan.RequesterUserID, "user": plan.RequesterName},
+		"approver": plan.ApprovedBy, "lookahead": plan.Lookahead, "keep_after": plan.KeepAfter,
+		"pause_days": plan.PauseDays, "lead": epJSON(ev.result.Lead), "trail": epJSON(ev.result.Trail),
+	}
+	if plan.Waiting != "" {
+		out["waiting"] = plan.Waiting
+		if plan.Waiting == WaitingGroup && priv {
+			out["waiting_for"] = plan.WaitingFor
+		}
+	}
+	if plan.State == StateDeclined {
+		out["declined_reason"] = plan.DeclinedReason
+	}
+	// invited: the owner named the asker when starting the plan and their
+	// binge_join would accept (§2).
+	for _, m := range ev.members {
+		if asker.UserID != "" && m.Issuer == asker.Issuer && m.UserID == asker.UserID && m.State == string(MemberInvited) {
+			out["invited"] = true
+		}
+	}
+	if priv {
+		members := []map[string]any{}
+		for _, m := range ev.members {
+			if m.State == string(MemberLeft) || m.State == string(MemberDeclined) {
+				continue
+			}
+			entry := map[string]any{"user_id": m.UserID, "user": m.Name, "state": m.State, "next": nil, "pauses_at": nil,
+				"from": map[string]int{"season": m.FromSeason, "episode": m.FromEpisode}}
+			if pos, ok := ev.result.Positions[m.UserID]; ok {
+				entry["next"] = epJSON(pos.Next)
+			}
+			if at, ok := pausesAt(m, plan); ok {
+				entry["pauses_at"] = at.Unix()
+			}
+			members = append(members, entry)
+		}
+		out["members"] = members
+	}
+	if !full {
+		return out, nil
+	}
+	holds, err := s.db.BingeHolds(ctx, plan.ID)
+	if err != nil {
+		return nil, err
+	}
+	coreHolds := make([]Hold, 0, len(holds))
+	for _, h := range holds {
+		coreHolds = append(coreHolds, Hold{Ref: h.Ref, Ep: Ep{Season: h.Season, Episode: h.Episode}, Finished: h.Finished, LastAt: h.LastAt})
+	}
+	out["episodes"] = episodeStates(ev.result, coreHolds, priv)
+	return out, nil
+}
+
+// episodeStates lists what phase 2a can say about each episode: offloaded,
+// kept (with its reason), ready and not_aired. downloading, searching and
+// waiting_space need acquisition (phase 2b); an aired episode that is
+// neither on disk nor offloaded is left out until then.
+func episodeStates(p Plan, holds []Hold, priv bool) []map[string]any {
+	out := []map[string]any{}
+	for _, e := range p.Episodes() {
+		entry := map[string]any{"season": e.Season, "episode": e.Episode}
+		switch {
+		case e.Offloaded:
+			entry["state"] = "offloaded"
+		case e.Ready:
+			entry["state"] = "ready"
+			if v := p.Keep(e.Ep, holds); v.Reason != "" {
+				entry["state"], entry["reason"] = "kept", v.Reason
+				if priv && len(v.WaitingFor) > 0 {
+					entry["waiting_for"] = v.WaitingFor
+				}
+			}
+		case !e.Aired:
+			entry["state"] = "not_aired"
+			if e.AirDate != "" {
+				entry["air_date"] = e.AirDate
+			}
+		default:
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}

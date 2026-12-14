@@ -46,6 +46,7 @@ import (
 	"github.com/pjunod/monarr/internal/adapters/tvmaze"
 	"github.com/pjunod/monarr/internal/api"
 	"github.com/pjunod/monarr/internal/app/acquisition"
+	"github.com/pjunod/monarr/internal/app/binge"
 	"github.com/pjunod/monarr/internal/app/discover"
 	"github.com/pjunod/monarr/internal/app/diskio"
 	"github.com/pjunod/monarr/internal/app/health"
@@ -458,6 +459,17 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	}); err != nil {
 		return err
 	}
+	// Binge plans (ADR 0033): every minute, recompute pause clocks,
+	// dormancy, caught_up and complete, and end plans that ran out of
+	// members or stayed dormant 90 days.
+	plans := binge.New(db, lib, log)
+	if err := sched.Register(scheduler.Task{
+		Name:     "binge.reconcile",
+		Interval: time.Minute,
+		Fn:       plans.Reconcile,
+	}); err != nil {
+		return err
+	}
 	if err := sched.Register(scheduler.Task{
 		Name:     api.ScanTaskName,
 		Interval: 12 * time.Hour,
@@ -694,6 +706,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 		Library:             lib,
 		Acquisition:         acq,
 		Household:           house,
+		Binge:               plans,
 		Pipeline:            pipe,
 		Discover:            browse,
 		LibraryDiscovery:    discover.NewLibrary(db, meta),

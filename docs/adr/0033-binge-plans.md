@@ -1,6 +1,6 @@
 # ADR 0033 — Binge plans: acquire ahead of a named group, offload behind it
 
-**Status:** accepted (phase 1 built in 0.60.2) · **Date:** 2026-12-13 ·
+**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0) · **Date:** 2026-12-13 ·
 **Contract:** [binge](../PIPELINE_CONTRACT.md#48-binge--watch-signals-and-binge_status-proposed) (section 4.8)
 
 **Amends:** [ADR 0028](0028-offload.md) (a second automatic starter of
@@ -81,6 +81,21 @@ open means not `ended` or `declined`.
   `binge_leave` when a user leaves, and when a Cinema user is deleted.
 - **Ending.** A plan ends when no active or paused member remains. It is
   `dormant` while members remain but none is active.
+- *Amended during build: owner-started plans invite.* An owner who starts a
+  plan in Curator (§11) names Cinema people Curator has seen in identified
+  watch events. Naming is not consent, so each named person is `invited`:
+  - An invited member counts for nothing (trail, window, pause clock, holds)
+    until they accept.
+  - Their own `binge_join` for that plan makes them active at once. It needs
+    no owner OK and uses no invitation slot.
+  - `binge_status` without show ids lists the plans the asker is invited
+    to, marked `invited: true`, so Cinema can offer them.
+  - Until a member is active, the plan is `dormant` with waiting `invited`.
+    The 30- and 90-day dormancy clocks start only once someone has accepted
+    at least once (`accepted_at`), so an unanswered invitation never ends the
+    plan.
+  - A plan with invited members remaining is not ended for having no
+    members.
 - **No Curator account is needed:** a member is a Cinema person. A Curator
   account linked to that identity (ADR 0030) sees the plan in its requests
   view, and linking grants nothing more.
@@ -103,6 +118,12 @@ plan.
   latest watch, stops waiting for that member after `skip_days` (default 7),
   or at once if Cinema sends `skipped` for it. Without this, one skipped
   episode would hold the trail, and so the budget, for good.
+  - *Decided during build:* `skip_days` applies only to an episode behind
+    their most recent watch and never to their next episode or later. It
+    counts from their earliest watch of a later episode, the first sign they
+    had moved past it. A member who sampled E6 early and then went back to E2
+    still holds E3 to E5. A member who missed E4 on the way to E15 stops
+    holding it `skip_days` after watching E5, not after E15.
 - **Lead:** the furthest *next* of any active member.
 - **Trail:** the last episode of the unbroken run, from the earliest active
   member's `from`, that every active member required for it has watched. A
@@ -119,8 +140,8 @@ plan.
 - **When the members spread too far apart.** What fills the budget then is the
   span kept on disk from the trail to the lead, not the window. When that span
   is what puts the plan at its budget, the plan says `waiting: group`, naming
-  the member furthest behind, rather than `waiting: space`. The lead stalls
-  until that member catches up, pauses or leaves. This is intended: the group
+  the members the episode after the trail still waits for, rather than
+  `waiting: space`. The lead stalls until they catch up, pause or leave. This is intended: the group
   watches together within the budget it was given.
 - **Caught up.** The window is cut at the last aired episode. When that cut is
   what limits it, the plan is `caught_up` and admits each new episode as it
@@ -195,6 +216,11 @@ and that rule applies again.
   plan's files on disk plus the expected size of plan grabs in flight.
 - **At the budget,** nothing more is admitted, and the plan says `waiting:
   space`.
+  - *Amended, decided during build:* each active member's next episode is
+    still admitted at the budget (never at the store's floor). Otherwise a
+    budget filled by the trail-to-lead span would deadlock: the member
+    behind could never get the episode that moves the trail. The rest of
+    the window waits for space.
 - **At the store's floor** (ADR 0032 §2), every plan on that store stops
   admitting new grabs. Imports already admitted are parked by ADR 0032 §3 as
   any import is.

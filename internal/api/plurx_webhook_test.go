@@ -268,13 +268,3 @@ func TestAnUnverifiableIdentityIsKeptByUsername(t *testing.T) {
 		t.Fatalf("watches = %+v", rows)
 	}
 }
-
-// Events this build does not store stay 200 matched:false with no `state`,
-// which is how Cinema detects a Curator without binge plans.
-func TestBingeEventsAreAcceptedAndDroppedByThisBuild(t *testing.T) {
-	srv, _ := watchServer(t)
-	code, out := postWatched(t, srv, map[string]any{"event": "binge_status", "kind": "show", "tmdb": 1})
-	if code != 200 || out["matched"] != false || out["state"] != nil {
-		t.Fatalf("%d %v", code, out)
-	}
-}
