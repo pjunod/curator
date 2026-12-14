@@ -13,6 +13,7 @@ import (
 
 	apigen "github.com/pjunod/monarr/internal/api/gen"
 	"github.com/pjunod/monarr/internal/app/acquisition"
+	"github.com/pjunod/monarr/internal/app/binge"
 	"github.com/pjunod/monarr/internal/app/discover"
 	"github.com/pjunod/monarr/internal/app/health"
 	"github.com/pjunod/monarr/internal/app/household"
@@ -65,6 +66,8 @@ type Deps struct {
 	Library     *library.Service
 	Acquisition *acquisition.Service
 	Household   *household.Service
+	// Binge keeps binge plans (ADR 0033); nil builds one over Store.
+	Binge *binge.Service
 	// Pipeline serves the seam timings and the overdue count; nil serves an
 	// empty summary rather than failing.
 	Pipeline *pipeline.Timings
@@ -102,6 +105,8 @@ type Server struct {
 	loginFailures householdLoginFailures
 	cinemaStarts  householdLoginFailures
 	deps          Deps
+	bingeOnce     sync.Once
+	binge         *binge.Service
 
 	streamsCtx         context.Context
 	cancelStreams      context.CancelFunc

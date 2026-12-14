@@ -871,6 +871,27 @@ Three properties are deliberate:
 For an episode, `tmdb` is the **show's** id — an episode's own id does not
 identify the series it belongs to.
 
+**Who watched (0.60.2).** A newer Cinema also sends `issuer`, `user_id`, `at`
+and `seq` on every event, plus `started`, `unwatched` and `source`
+(`playback` or `mark`) on `watched` ([contract §4.8](PIPELINE_CONTRACT.md)).
+Curator then keys people by `(issuer, user_id)`, so a renamed Cinema user stays
+one person, and mark-unwatched stops a watch counting. The issuer must be the
+connected Cinema; a watch whose issuer cannot be verified (no Cinema
+connection, or a different issuer) is kept by username, as an old Cinema's is,
+and logged. A `seq` not newer than the last applied to that person and episode
+is dropped and answered `{"matched":true,"applied":false}`.
+
+**Binge plans (0.61.0).** `binge_start`, `binge_join`, `binge_leave`,
+`binge_end`, `holder`, `binge_sync` and the `binge_status` read
+([contract §4.8](PIPELINE_CONTRACT.md), [ADR 0033](adr/0033-binge-plans.md))
+are answered with the plan's `state`. Unlike a watch, a plan event whose
+identity cannot be verified against the connected Cinema is refused with
+`403`: members are Cinema identities and never match by name. The owner
+decides plans at `/api/v1/binge/plans`, and can start one there for
+Cinema people seen in identified watches (`/api/v1/binge/people`), who are
+invited and accept by sending `binge_join`. Plans do not download or offload
+anything yet.
+
 ### `reacquire` and `reacquire_status` (0.49.0)
 
 ```json

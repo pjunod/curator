@@ -104,6 +104,83 @@ type AppMetum struct {
 	UpdatedAt int64
 }
 
+type BingeHold struct {
+	PlanID    int64
+	HolderRef string
+	Season    int64
+	Episode   int64
+	Finished  int64
+	LastAt    int64
+}
+
+type BingeMember struct {
+	ID             int64
+	PlanID         int64
+	Issuer         string
+	UserID         string
+	DisplayName    string
+	FromSeason     int64
+	FromEpisode    int64
+	State          string
+	JoinedBy       string
+	Invitation     string
+	LastActivityAt int64
+	ClockMs        int64
+	ClockTickedAt  int64
+	JoinedAt       int64
+	PausedAt       int64
+	LeftAt         int64
+	UpdatedAt      int64
+}
+
+type BingePlan struct {
+	ID                   int64
+	MediaItemID          sql.NullInt64
+	TmdbID               int64
+	State                string
+	Waiting              string
+	WaitingFor           string
+	Issuer               string
+	ConnectionGeneration int64
+	RequesterUserID      string
+	RequesterName        string
+	Invitations          int64
+	InvitationsUsed      int64
+	RootFolderID         int64
+	ProfileID            int64
+	Lookahead            int64
+	KeepAfter            int64
+	WaitPlaybackSecs     int64
+	WaitMarkSecs         int64
+	PauseDays            int64
+	SkipDays             int64
+	BudgetBytes          int64
+	ApprovedBy           string
+	ApprovedAt           int64
+	DormantSince         int64
+	AcceptedAt           int64
+	DormantPrompt        int64
+	AddedShow            int64
+	EndedAt              int64
+	EndReason            string
+	DeclinedReason       string
+	CreatedAt            int64
+	UpdatedAt            int64
+}
+
+type BingeSync struct {
+	PlanID      int64
+	UserID      string
+	Seq         int64
+	FromSeason  int64
+	FromEpisode int64
+	Watched     string
+	Skipped     string
+	InProgress  string
+	SnapshotAt  int64
+	ReceivedAt  int64
+}
+
 type Blocklist struct {
 	ID           int64
 	MediaItemID  int64
@@ -851,14 +928,30 @@ type PipelineTiming struct {
 	Note       string
 }
 
-type PlurxWatched struct {
-	ID          int64
+type PlurxWatchSeq struct {
+	Issuer      string
+	UserID      string
 	MediaItemID int64
-	Username    string
-	Season      int64
-	Episode     int64
-	WatchedAt   int64
-	CreatedAt   int64
+	Seq         int64
+}
+
+type PlurxWatched struct {
+	ID             int64
+	MediaItemID    int64
+	Issuer         string
+	UserID         string
+	LegacyUsername string
+	Username       string
+	Season         int64
+	Episode        int64
+	StartedAt      int64
+	WatchedAt      int64
+	UnwatchedAt    int64
+	SkippedAt      int64
+	WatchSource    string
+	LastSeq        int64
+	CreatedAt      int64
+	UpdatedAt      int64
 }
 
 type Publication struct {

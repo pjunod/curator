@@ -136,6 +136,8 @@ var requiredColumns = []struct{ table, column string }{
 	{"media_files", "hdr_tier"}, {"media_items", "disc_el"},
 	{"root_folders", "device_id"}, {"root_folders", "free_floor_bytes"}, {"root_folders", "import_concurrency"},
 	{"after_watching_rules", "acknowledged_at"}, {"after_watching_runs", "state"}, {"offload_operations", "after_watching_run_id"},
+	{"plurx_watched", "user_id"}, {"plurx_watched", "unwatched_at"}, {"plurx_watch_seq", "seq"},
+	{"binge_plans", "budget_bytes"}, {"binge_plans", "dormant_since"}, {"binge_plans", "accepted_at"}, {"binge_members", "clock_ms"}, {"binge_holds", "holder_ref"}, {"binge_sync", "seq"},
 }
 
 // verifySchema refuses to start on a database that goose considers migrated

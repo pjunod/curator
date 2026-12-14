@@ -109,3 +109,21 @@ func TestUntrustedFieldsCannotForgeLogRecords(t *testing.T) {
 		})
 	}
 }
+
+func TestSafeStripsLineBreaks(t *testing.T) {
+	if got := logging.Safe("mia\r\nlevel=ERROR msg=forged\n"); strings.ContainsAny(got, "\r\n") || got != "mia  level=ERROR msg=forged " {
+		t.Fatalf("Safe = %q", got)
+	}
+	if got := logging.SafeErr(fmt.Errorf("bad %s", "a\nb")); got != "bad a b" {
+		t.Fatalf("SafeErr = %q", got)
+	}
+	if logging.SafeErr(nil) != "" {
+		t.Fatal("SafeErr(nil) is not empty")
+	}
+}
+
+func TestSafeIntRendersTheNumber(t *testing.T) {
+	if got := logging.SafeInt(-95396); got != "-95396" {
+		t.Fatalf("SafeInt = %q", got)
+	}
+}

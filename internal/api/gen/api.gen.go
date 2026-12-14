@@ -1172,6 +1172,24 @@ func (e PlurxWatchedEventKind) Valid() bool {
 	}
 }
 
+// Defines values for PlurxWatchedEventSource.
+const (
+	Mark     PlurxWatchedEventSource = "mark"
+	Playback PlurxWatchedEventSource = "playback"
+)
+
+// Valid indicates whether the value is a known member of the PlurxWatchedEventSource enum.
+func (e PlurxWatchedEventSource) Valid() bool {
+	switch e {
+	case Mark:
+		return true
+	case Playback:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProbeEvidenceStatus.
 const (
 	ProbeEvidenceStatusFailed      ProbeEvidenceStatus = "failed"
@@ -2576,42 +2594,6 @@ func (e GetSystemIOParamsInclude) Valid() bool {
 	}
 }
 
-// Defines values for PlurxWebhook200JSONResponseBodyState.
-const (
-	PlurxWebhook200JSONResponseBodyStateDownloading  PlurxWebhook200JSONResponseBodyState = "downloading"
-	PlurxWebhook200JSONResponseBodyStateImporting    PlurxWebhook200JSONResponseBodyState = "importing"
-	PlurxWebhook200JSONResponseBodyStateNotFound     PlurxWebhook200JSONResponseBodyState = "not_found"
-	PlurxWebhook200JSONResponseBodyStateNotOffloaded PlurxWebhook200JSONResponseBodyState = "not_offloaded"
-	PlurxWebhook200JSONResponseBodyStateOffloaded    PlurxWebhook200JSONResponseBodyState = "offloaded"
-	PlurxWebhook200JSONResponseBodyStateOffloading   PlurxWebhook200JSONResponseBodyState = "offloading"
-	PlurxWebhook200JSONResponseBodyStateOnDisk       PlurxWebhook200JSONResponseBodyState = "on_disk"
-	PlurxWebhook200JSONResponseBodyStateSearching    PlurxWebhook200JSONResponseBodyState = "searching"
-)
-
-// Valid indicates whether the value is a known member of the PlurxWebhook200JSONResponseBodyState enum.
-func (e PlurxWebhook200JSONResponseBodyState) Valid() bool {
-	switch e {
-	case PlurxWebhook200JSONResponseBodyStateDownloading:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateImporting:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateNotFound:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateNotOffloaded:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateOffloaded:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateOffloading:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateOnDisk:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateSearching:
-		return true
-	default:
-		return false
-	}
-}
-
 // ActivityAction defines model for ActivityAction.
 type ActivityAction struct {
 	Enabled bool    `json:"enabled"`
@@ -2783,6 +2765,56 @@ type BackupInfo struct {
 	CreatedAt time.Time `json:"createdAt"`
 	Name      string    `json:"name"`
 	SizeBytes int64     `json:"sizeBytes"`
+}
+
+// BingeEpisodeRef defines model for BingeEpisodeRef.
+type BingeEpisodeRef struct {
+	Episode int `json:"episode"`
+	Season  int `json:"season"`
+}
+
+// BingePlanApproval defines model for BingePlanApproval.
+type BingePlanApproval struct {
+	// BudgetBytes 0 or absent takes the estimate (budgetEstimate on the plan).
+	BudgetBytes  *int64 `json:"budgetBytes,omitempty"`
+	PauseDays    *int   `json:"pauseDays,omitempty"`
+	ProfileId    *int64 `json:"profileId,omitempty"`
+	RootFolderId *int64 `json:"rootFolderId,omitempty"`
+}
+
+// BingePlanDecline defines model for BingePlanDecline.
+type BingePlanDecline struct {
+	Reason string `json:"reason"`
+}
+
+// BingePlanStart defines model for BingePlanStart.
+type BingePlanStart struct {
+	BudgetBytes *int64 `json:"budgetBytes,omitempty"`
+	Members     []struct {
+		From   *BingeEpisodeRef `json:"from,omitempty"`
+		Name   *string          `json:"name,omitempty"`
+		UserId string           `json:"userId"`
+	} `json:"members"`
+	PauseDays    *int   `json:"pauseDays,omitempty"`
+	ProfileId    *int64 `json:"profileId,omitempty"`
+	RootFolderId *int64 `json:"rootFolderId,omitempty"`
+	TmdbId       int64  `json:"tmdbId"`
+}
+
+// BingePlanUpdate defines model for BingePlanUpdate.
+type BingePlanUpdate struct {
+	BudgetBytes *int64 `json:"budgetBytes,omitempty"`
+	PauseDays   *int   `json:"pauseDays,omitempty"`
+}
+
+// BingeSyncMember defines model for BingeSyncMember.
+type BingeSyncMember struct {
+	From       *BingeEpisodeRef `json:"from,omitempty"`
+	InProgress *[][]int         `json:"in_progress,omitempty"`
+	Seq        int64            `json:"seq"`
+	Skipped    *[][]int         `json:"skipped,omitempty"`
+	UserId     string           `json:"user_id"`
+	Watched    *[][]int         `json:"watched,omitempty"`
 }
 
 // BlocklistEntry defines model for BlocklistEntry.
@@ -4422,28 +4454,67 @@ type PlacementSuggestion struct {
 
 // PlurxWatchedEvent defines model for PlurxWatchedEvent.
 type PlurxWatchedEvent struct {
-	Episode *int `json:"episode,omitempty"`
+	// Admin Binge events and binge_status: Cinema asserts the sender is a Cinema admin. Trusted as far as the identity is (Cinema holds the API key) and only with a verified identity: an admin may end a plan and sees members, positions and waiting_for.
+	Admin *bool `json:"admin,omitempty"`
 
-	// Event `watched` (the default), `reacquire`, or `reacquire_status`. An event this build does not know is accepted and dropped.
-	Event string  `json:"event"`
-	Imdb  *string `json:"imdb,omitempty"`
+	// At Unix seconds the change happened (contract §4.8). Wins over watched_at.
+	At      *int64 `json:"at,omitempty"`
+	Episode *int   `json:"episode,omitempty"`
+
+	// Event `watched` (the default), `started`, `unwatched`, `skipped`, `reacquire`, or `reacquire_status`. An event this build does not know is accepted and dropped.
+	Event string `json:"event"`
+
+	// Finished holder only. The non-member finished the episode.
+	Finished *bool            `json:"finished,omitempty"`
+	From     *BingeEpisodeRef `json:"from,omitempty"`
+
+	// HolderRef holder only. Cinema's HMAC of the plan and the user; names no one.
+	HolderRef *string `json:"holder_ref,omitempty"`
+	Imdb      *string `json:"imdb,omitempty"`
+
+	// Invitation binge_join only. The invitation id being accepted. A person the owner invited when starting the plan in Curator accepts by joining without one.
+	Invitation *string `json:"invitation,omitempty"`
+
+	// Invitations binge_start only. How many invitations Cinema sent; never who.
+	Invitations *int `json:"invitations,omitempty"`
+
+	// Issuer Cinema's issuer UUID. A watch event whose issuer is not the connected Cinema, or that arrives with no Cinema connection configured, cannot be verified and is kept by username only.
+	Issuer *string `json:"issuer,omitempty"`
 
 	// Kind watched: movie or episode. reacquire / reacquire_status: movie, show, season or episode (ids as for watched: movie tmdb/imdb; show, season and episode use the SHOW's tmdb plus season and episode).
-	Kind   PlurxWatchedEventKind `json:"kind"`
-	Season *int                  `json:"season,omitempty"`
+	Kind PlurxWatchedEventKind `json:"kind"`
+
+	// Members binge_sync only. One entry per member.
+	Members *[]BingeSyncMember `json:"members,omitempty"`
+
+	// PlanId binge_join, binge_leave, binge_end and binge_sync name the plan.
+	PlanId *int64 `json:"plan_id,omitempty"`
+	Season *int   `json:"season,omitempty"`
+
+	// Seq Strictly increasing per (user_id, show). A watch event not newer than the last applied to that person and episode is dropped with `applied: false`.
+	Seq *int64 `json:"seq,omitempty"`
+
+	// Source On `watched`, how it happened.
+	Source *PlurxWatchedEventSource `json:"source,omitempty"`
 
 	// Tmdb For an episode, season or show this is the SHOW's id, not the episode's.
 	Tmdb *int64 `json:"tmdb,omitempty"`
 
-	// User The plurx username. Per the §11.1 decision the signal is per-user; this is plurx's user, not a Monarr account, and Monarr does not create one.
+	// User The Cinema username, for display. Per the §11.1 decision the signal is per-user; this is Cinema's user, not a Curator account, and Curator does not create one.
 	User *string `json:"user,omitempty"`
 
-	// WatchedAt Unix seconds. Required for `watched`.
+	// UserId The user's permanent wire UUID. People are keyed by (issuer, user_id); without it the event comes from an old Cinema and is kept by username.
+	UserId *string `json:"user_id,omitempty"`
+
+	// WatchedAt Unix seconds. Old Cinemas send this on `watched`; newer ones send `at`.
 	WatchedAt *int64 `json:"watched_at,omitempty"`
 }
 
 // PlurxWatchedEventKind watched: movie or episode. reacquire / reacquire_status: movie, show, season or episode (ids as for watched: movie tmdb/imdb; show, season and episode use the SHOW's tmdb plus season and episode).
 type PlurxWatchedEventKind string
+
+// PlurxWatchedEventSource On `watched`, how it happened.
+type PlurxWatchedEventSource string
 
 // PreflightPolicy How a profile measures releases before grabbing them (ADR 0031). It applies whenever the profile has an HDR order or refusal list.
 type PreflightPolicy struct {
@@ -6452,9 +6523,6 @@ type ListWantedSearchResultsParams struct {
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
-// PlurxWebhook200JSONResponseBodyState defines parameters for PlurxWebhook.
-type PlurxWebhook200JSONResponseBodyState string
-
 // CreateActivityActionJSONRequestBody defines body for CreateActivityAction for application/json ContentType.
 type CreateActivityActionJSONRequestBody CreateActivityActionJSONBody
 
@@ -6472,6 +6540,18 @@ type LoginJSONRequestBody LoginJSONBody
 
 // CreateAccountSessionJSONRequestBody defines body for CreateAccountSession for application/json ContentType.
 type CreateAccountSessionJSONRequestBody CreateAccountSessionJSONBody
+
+// CreateBingePlanJSONRequestBody defines body for CreateBingePlan for application/json ContentType.
+type CreateBingePlanJSONRequestBody = BingePlanStart
+
+// UpdateBingePlanJSONRequestBody defines body for UpdateBingePlan for application/json ContentType.
+type UpdateBingePlanJSONRequestBody = BingePlanUpdate
+
+// ApproveBingePlanJSONRequestBody defines body for ApproveBingePlan for application/json ContentType.
+type ApproveBingePlanJSONRequestBody = BingePlanApproval
+
+// DeclineBingePlanJSONRequestBody defines body for DeclineBingePlan for application/json ContentType.
+type DeclineBingePlanJSONRequestBody = BingePlanDecline
 
 // AddCustomFormatJSONRequestBody defines body for AddCustomFormat for application/json ContentType.
 type AddCustomFormatJSONRequestBody = CustomFormatInput
@@ -6778,6 +6858,36 @@ type ServerInterface interface {
 	// CreateAccountSession Sign in locally and issue a separately revocable native device token
 	// (POST /auth/sessions)
 	CreateAccountSession(w http.ResponseWriter, r *http.Request)
+	// ListBingePeople Cinema people seen in identified watch events (owner)
+	// (GET /binge/people)
+	ListBingePeople(w http.ResponseWriter, r *http.Request)
+	// ListBingePlans Every binge plan, open ones first (owner)
+	// (GET /binge/plans)
+	ListBingePlans(w http.ResponseWriter, r *http.Request)
+	// CreateBingePlan Start a plan in Curator, approved by that act (owner, ADR 0033 §11)
+	// (POST /binge/plans)
+	CreateBingePlan(w http.ResponseWriter, r *http.Request)
+	// GetBingePlan One binge plan (owner)
+	// (GET /binge/plans/{id})
+	GetBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// UpdateBingePlan Change an open plan's pause days or budget (owner)
+	// (PATCH /binge/plans/{id})
+	UpdateBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// ApproveBingePlan Approve a pending plan, freezing its policy (owner, ADR 0033 §11)
+	// (POST /binge/plans/{id}/approve)
+	ApproveBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// DeclineBingePlan Decline a pending plan with a reason Cinema shows (owner)
+	// (POST /binge/plans/{id}/decline)
+	DeclineBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// EndBingePlan End an open plan; its files stay as ordinary library files (owner)
+	// (POST /binge/plans/{id}/end)
+	EndBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// ApproveBingeMember Approve a pending join (owner, ADR 0033 §2)
+	// (POST /binge/plans/{id}/members/{memberId}/approve)
+	ApproveBingeMember(w http.ResponseWriter, r *http.Request, id int64, memberId int64)
+	// DeclineBingeMember Decline a pending join (owner)
+	// (POST /binge/plans/{id}/members/{memberId}/decline)
+	DeclineBingeMember(w http.ResponseWriter, r *http.Request, id int64, memberId int64)
 	// ListBlocklist Failed releases that will never be re-grabbed
 	// (GET /blocklist)
 	ListBlocklist(w http.ResponseWriter, r *http.Request)
@@ -7904,6 +8014,248 @@ func (siw *ServerInterfaceWrapper) CreateAccountSession(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateAccountSession(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBingePeople operation middleware
+func (siw *ServerInterfaceWrapper) ListBingePeople(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBingePeople(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBingePlans operation middleware
+func (siw *ServerInterfaceWrapper) ListBingePlans(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBingePlans(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) CreateBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBingePlan(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) GetBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) UpdateBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) ApproveBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclineBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) DeclineBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclineBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) EndBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveBingeMember operation middleware
+func (siw *ServerInterfaceWrapper) ApproveBingeMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "memberId" -------------
+	var memberId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "memberId", r.PathValue("memberId"), &memberId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "memberId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveBingeMember(w, r, id, memberId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclineBingeMember operation middleware
+func (siw *ServerInterfaceWrapper) DeclineBingeMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "memberId" -------------
+	var memberId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "memberId", r.PathValue("memberId"), &memberId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "memberId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclineBingeMember(w, r, id, memberId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13321,6 +13673,16 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/notifiers/{id}/deliveries", wrapper.ListDeliveries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/notifiers/{id}/deliveries/retry", wrapper.RetryFailedDeliveries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/notifiers/{id}/deliveries/{deliveryId}/retry", wrapper.RetryDelivery)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans", wrapper.ListBingePlans)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans", wrapper.CreateBingePlan)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/people", wrapper.ListBingePeople)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans/{id}", wrapper.GetBingePlan)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/binge/plans/{id}", wrapper.UpdateBingePlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/approve", wrapper.ApproveBingePlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/decline", wrapper.DeclineBingePlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/end", wrapper.EndBingePlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/members/{memberId}/approve", wrapper.ApproveBingeMember)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/members/{memberId}/decline", wrapper.DeclineBingeMember)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/webhooks/plurx", wrapper.PlurxWebhook)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/transfers", wrapper.ListTransfers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/pipeline", wrapper.PipelineSummary)

@@ -4455,6 +4455,129 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /binge/plans:
+    get:
+      operationId: listBingePlans
+      summary: Every binge plan, open ones first (owner)
+      description: >
+        ADR 0033. Each plan carries its frozen policy, members with their
+        next episode and pause date, lead, trail, window in admission order
+        and the default budget estimate.
+      responses:
+        "200": { description: The plans. }
+    post:
+      operationId: createBingePlan
+      summary: Start a plan in Curator, approved by that act (owner, ADR 0033 §11)
+      description: >
+        Members are Cinema people Curator has seen in identified watch events
+        (GET /binge/people); the first is the requester. Each is `invited`,
+        not active: they count for nothing until their own `binge_join`
+        accepts, and until someone has, the plan is `dormant` with waiting
+        `invited` and no dormancy clock. The show is added to the library,
+        unmonitored, when Curator does not have it, before the plan is
+        created, so a show that cannot be added leaves no plan behind.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BingePlanStart' }
+      responses:
+        "200": { description: The approved plan. }
+        "400": { description: No members, an unknown person, or an invalid policy value. }
+        "409": { description: The show already has an open plan. }
+        "503": { description: The show could not be added to the library. }
+  /binge/people:
+    get:
+      operationId: listBingePeople
+      summary: Cinema people seen in identified watch events (owner)
+      description: >
+        Who an owner-started plan can name: (user id, current name, last
+        seen) from the connected Cinema's identified watches. Empty without a
+        Cinema connection.
+      responses:
+        "200": { description: The people. }
+  /binge/plans/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      operationId: getBingePlan
+      summary: One binge plan (owner)
+      responses:
+        "200": { description: The plan. }
+        "404": { description: No such plan. }
+    patch:
+      operationId: updateBingePlan
+      summary: Change an open plan's pause days or budget (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BingePlanUpdate' }
+      responses:
+        "200": { description: The updated plan. }
+        "400": { description: Pause days outside 7-90 or a budget that is not positive. }
+        "409": { description: The plan is over. }
+  /binge/plans/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: approveBingePlan
+      summary: Approve a pending plan, freezing its policy (owner, ADR 0033 §11)
+      description: >
+        A show Curator does not have is added first, unmonitored, so only the
+        plan will want its episodes.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BingePlanApproval' }
+      responses:
+        "200": { description: The approved plan. }
+        "409": { description: The plan is not pending, or the show already has an open plan. }
+        "503": { description: The show could not be added to the library. }
+  /binge/plans/{id}/decline:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: declineBingePlan
+      summary: Decline a pending plan with a reason Cinema shows (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BingePlanDecline' }
+      responses:
+        "200": { description: The declined plan. }
+        "409": { description: The plan is not pending. }
+  /binge/plans/{id}/end:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: endBingePlan
+      summary: End an open plan; its files stay as ordinary library files (owner)
+      responses:
+        "200": { description: The ended plan. }
+        "409": { description: The plan is already over. }
+  /binge/plans/{id}/members/{memberId}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      - { name: memberId, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: approveBingeMember
+      summary: Approve a pending join (owner, ADR 0033 §2)
+      responses:
+        "200": { description: The plan with the member active. }
+        "409": { description: The member is not a pending join, or the plan is over. }
+  /binge/plans/{id}/members/{memberId}/decline:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      - { name: memberId, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: declineBingeMember
+      summary: Decline a pending join (owner)
+      responses:
+        "200": { description: The plan with the join declined. }
+        "409": { description: The member is not a pending join, or the plan is over. }
+
   /webhooks/plurx:
     post:
       operationId: plurxWebhook
@@ -4467,7 +4590,12 @@ paths:
         `reacquire` is the one acting event: an admin in plurx asked for an
         offloaded title back, so Monarr clears offloaded inside the scope and
         searches (ADR 0028); `reacquire_status` reads where that stands. Both
-        answer `{matched, mediaItemId, state}`.
+        answer `{matched, mediaItemId, state}`. Binge plans (ADR 0033,
+        contract §4.8): `binge_start`, `binge_join`, `binge_leave`,
+        `binge_end`, `holder` and `binge_sync` answer the plan's `state`;
+        `binge_status` is a direct read of a show's plan, or of the asker's
+        plans (those they are invited to marked `invited: true`) and
+        `plan_shows` when no show ids are given.
       requestBody:
         required: true
         content:
@@ -4489,15 +4617,27 @@ paths:
                   mediaItemId: { type: integer, format: int64 }
                   state:
                     type: string
-                    enum: [searching, downloading, importing, on_disk, not_offloaded, offloading, offloaded, not_found]
                     description: >
-                      reacquire and reacquire_status only. `offloading`: an Offload of
-                      that scope is running (deleting or stopping), nothing came back
-                      yet. `offloaded`: still offloaded and the Re-acquire has not started
-                      (a status read, or the title was busy; ask again).
+                      reacquire and reacquire_status: searching, downloading, importing,
+                      on_disk, not_offloaded, offloading, offloaded or not_found.
+                      `offloading`: an Offload of that scope is running (deleting or
+                      stopping), nothing came back yet. `offloaded`: still offloaded and
+                      the Re-acquire has not started (a status read, or the title was
+                      busy; ask again). Plan events and binge_status (contract §4.8):
+                      the plan's state (pending_approval, active, caught_up, dormant,
+                      complete, ended, declined) or `none`. A reply to a binge event
+                      without `state` means a Curator without binge plans.
                   message: { type: string }
         "400":
           description: Unusable payload.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: >
+            The event names another Cinema, or a plan event's identity cannot
+            be verified (no Cinema connection, another issuer, or no user_id),
+            or binge_end comes from someone other than the requester.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -7407,8 +7547,9 @@ components:
         event:
           type: string
           description: >
-            `watched` (the default), `reacquire`, or `reacquire_status`. An
-            event this build does not know is accepted and dropped.
+            `watched` (the default), `started`, `unwatched`, `skipped`,
+            `reacquire`, or `reacquire_status`. An event this build does not
+            know is accepted and dropped.
         kind:
           type: string
           enum: [movie, episode, show, season]
@@ -7427,13 +7568,140 @@ components:
         watched_at:
           type: integer
           format: int64
-          description: Unix seconds. Required for `watched`.
+          description: Unix seconds. Old Cinemas send this on `watched`; newer ones send `at`.
+        at:
+          type: integer
+          format: int64
+          description: Unix seconds the change happened (contract §4.8). Wins over watched_at.
+        seq:
+          type: integer
+          format: int64
+          description: >
+            Strictly increasing per (user_id, show). A watch event not newer
+            than the last applied to that person and episode is dropped with
+            `applied: false`.
+        issuer:
+          type: string
+          description: >
+            Cinema's issuer UUID. A watch event whose issuer is not the
+            connected Cinema, or that arrives with no Cinema connection
+            configured, cannot be verified and is kept by username only.
+        user_id:
+          type: string
+          description: >
+            The user's permanent wire UUID. People are keyed by
+            (issuer, user_id); without it the event comes from an old Cinema
+            and is kept by username.
+        source:
+          type: string
+          enum: [playback, mark]
+          description: On `watched`, how it happened.
         user:
           type: string
           description: >
-            The plurx username. Per the §11.1 decision the signal is per-user;
-            this is plurx's user, not a Monarr account, and Monarr does not
-            create one.
+            The Cinema username, for display. Per the §11.1 decision the
+            signal is per-user; this is Cinema's user, not a Curator account,
+            and Curator does not create one.
+        plan_id:
+          type: integer
+          format: int64
+          description: binge_join, binge_leave, binge_end and binge_sync name the plan.
+        admin:
+          type: boolean
+          description: >
+            Binge events and binge_status: Cinema asserts the sender is a
+            Cinema admin. Trusted as far as the identity is (Cinema holds the
+            API key) and only with a verified identity: an admin may end a
+            plan and sees members, positions and waiting_for.
+        from:
+          $ref: '#/components/schemas/BingeEpisodeRef'
+        invitations:
+          type: integer
+          description: binge_start only. How many invitations Cinema sent; never who.
+        invitation:
+          type: string
+          description: >
+            binge_join only. The invitation id being accepted. A person the
+            owner invited when starting the plan in Curator accepts by joining
+            without one.
+        holder_ref:
+          type: string
+          description: holder only. Cinema's HMAC of the plan and the user; names no one.
+        finished:
+          type: boolean
+          description: holder only. The non-member finished the episode.
+        members:
+          type: array
+          description: binge_sync only. One entry per member.
+          items: { $ref: '#/components/schemas/BingeSyncMember' }
+
+    BingeEpisodeRef:
+      type: object
+      required: [season, episode]
+      properties:
+        season: { type: integer }
+        episode: { type: integer }
+
+    BingeSyncMember:
+      type: object
+      required: [user_id, seq]
+      properties:
+        user_id: { type: string }
+        seq: { type: integer, format: int64 }
+        from: { $ref: '#/components/schemas/BingeEpisodeRef' }
+        watched:
+          type: array
+          items: { type: array, items: { type: integer } }
+        skipped:
+          type: array
+          items: { type: array, items: { type: integer } }
+        in_progress:
+          type: array
+          items: { type: array, items: { type: integer } }
+
+    BingePlanUpdate:
+      type: object
+      properties:
+        pauseDays: { type: integer, minimum: 7, maximum: 90 }
+        budgetBytes: { type: integer, format: int64, minimum: 1 }
+
+    BingePlanApproval:
+      type: object
+      properties:
+        rootFolderId: { type: integer, format: int64, minimum: 0 }
+        profileId: { type: integer, format: int64, minimum: 0 }
+        budgetBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 0 or absent takes the estimate (budgetEstimate on the plan).
+        pauseDays: { type: integer, minimum: 7, maximum: 90 }
+
+    BingePlanStart:
+      type: object
+      required: [tmdbId, members]
+      properties:
+        tmdbId: { type: integer, format: int64, minimum: 1 }
+        members:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [userId]
+            properties:
+              userId: { type: string }
+              name: { type: string }
+              from: { $ref: '#/components/schemas/BingeEpisodeRef' }
+        rootFolderId: { type: integer, format: int64, minimum: 0 }
+        profileId: { type: integer, format: int64, minimum: 0 }
+        budgetBytes: { type: integer, format: int64, minimum: 0 }
+        pauseDays: { type: integer, minimum: 7, maximum: 90 }
+
+    BingePlanDecline:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
 
     PipelineSummary:
       type: object

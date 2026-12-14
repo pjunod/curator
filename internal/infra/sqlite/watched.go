@@ -4,37 +4,177 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
 	sqlitegen "github.com/pjunod/monarr/internal/infra/sqlite/gen"
 )
 
-// PlurxWatch is one thing somebody finished, as plurx reported it.
+// PlurxWatch is one thing somebody finished, as Cinema reported it.
 //
 // Thin on purpose. These rows are other people's viewing history held by an
 // application whose job is downloading: who, what, when, and nothing else.
+//
+// A person is (Issuer, UserID) when Cinema sent them (ADR 0033 phase 1).
+// Rows from before that, or from an old Cinema, have both empty and are a
+// person by Username alone: they count for after-watching and never for a
+// plan. Username is otherwise only the display name.
 type PlurxWatch struct {
 	MediaItemID int64     `json:"mediaItemId"`
+	Issuer      string    `json:"issuer,omitempty"`
+	UserID      string    `json:"userId,omitempty"`
 	Username    string    `json:"username,omitempty"`
 	Season      int64     `json:"season,omitempty"`
 	Episode     int64     `json:"episode,omitempty"`
 	WatchedAt   time.Time `json:"watchedAt"`
+	// Source is how the watch happened: playback, mark, or "" when unknown.
+	Source string `json:"source,omitempty"`
+	// UpdatedAt is when the row last changed; the newest row carries the
+	// person's current display name.
+	UpdatedAt time.Time `json:"-"`
 }
 
-// RecordPlurxWatched stores one watched notification.
+// Identified reports whether the watch names a Cinema identity rather than
+// only a username.
+func (w PlurxWatch) Identified() bool { return w.Issuer != "" && w.UserID != "" }
+
+// Watch event kinds Cinema sends (contract §4.8).
+const (
+	WatchStarted   = "started"
+	WatchWatched   = "watched"
+	WatchUnwatched = "unwatched"
+	WatchSkipped   = "skipped"
+)
+
+// PlurxWatchEvent is one watch signal to apply.
+type PlurxWatchEvent struct {
+	Kind        string // started | watched | unwatched | skipped
+	MediaItemID int64
+	Issuer      string // empty with UserID for an unidentified (legacy) sender
+	UserID      string
+	Username    string
+	Season      int64
+	Episode     int64
+	At          time.Time
+	Seq         int64 // 0 = unsequenced (old Cinema)
+	Source      string
+}
+
+// ErrUnknownWatchEvent is returned for an event kind ApplyPlurxWatchEvent does
+// not store.
+var ErrUnknownWatchEvent = errors.New("sqlite: unknown watch event")
+
+// ApplyPlurxWatchEvent records one watch signal and reports whether it was
+// applied. An identified event whose Seq is not newer than the last one
+// applied to the same person and episode is dropped (false, nil): Cinema
+// retries, and a late delivery must not undo a newer unwatched. The gate is
+// per episode, so a retry for one episode is never lost behind a later event
+// for another.
+//
+// Each kind updates its own column, so a rewatch's started never erases a
+// watched, and watched_at is the most recent watch.
+func (d *DB) ApplyPlurxWatchEvent(ctx context.Context, e PlurxWatchEvent) (bool, error) {
+	col := ""
+	switch e.Kind {
+	case WatchStarted:
+		col = "started_at"
+	case WatchWatched:
+		col = "watched_at"
+	case WatchUnwatched:
+		col = "unwatched_at"
+	case WatchSkipped:
+		col = "skipped_at"
+	default:
+		return false, fmt.Errorf("%w: %q", ErrUnknownWatchEvent, e.Kind)
+	}
+	identified := e.Issuer != "" && e.UserID != ""
+	issuer, userID, legacy := e.Issuer, e.UserID, ""
+	if !identified {
+		issuer, userID, legacy = "", "", e.Username
+	}
+	at := e.At.UnixMilli()
+	now := time.Now().UnixMilli()
+
+	tx, err := d.W.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	seq := int64(0)
+	if identified {
+		seq = e.Seq
+	}
+	if seq > 0 {
+		var last int64
+		err := tx.QueryRowContext(ctx, `SELECT last_seq FROM plurx_watched
+ WHERE media_item_id = ? AND issuer = ? AND user_id = ? AND legacy_username = '' AND season = ? AND episode = ?`,
+			e.MediaItemID, issuer, userID, e.Season, e.Episode).Scan(&last)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if seq <= last {
+			return false, tx.Commit()
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO plurx_watch_seq (issuer, user_id, media_item_id, seq)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (issuer, user_id, media_item_id) DO UPDATE SET seq = MAX(seq, excluded.seq)`,
+			issuer, userID, e.MediaItemID, seq); err != nil {
+			return false, err
+		}
+	}
+
+	source := ""
+	if e.Kind == WatchWatched {
+		source = e.Source
+	}
+	// Which event is newest is decided by seq (or arrival, unsequenced), not
+	// by comparing timestamps: watched clears unwatched_at, and unwatched
+	// lifts it to at least watched_at, so a same-second pair still ends in
+	// the state of the later event.
+	extra := ""
+	switch e.Kind {
+	case WatchWatched:
+		extra = ", unwatched_at = 0"
+	case WatchUnwatched:
+		extra = ", unwatched_at = MAX(excluded.unwatched_at, plurx_watched.watched_at)"
+	}
+	set := col + ` = excluded.` + col
+	if e.Kind == WatchUnwatched {
+		set = "watched_at = plurx_watched.watched_at" // unwatched_at is set below
+	}
+	// col and extra are chosen above from constants, never input.
+	q := `INSERT INTO plurx_watched
+    (media_item_id, issuer, user_id, legacy_username, username, season, episode, ` + col + `, watch_source, last_seq, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (media_item_id, issuer, user_id, legacy_username, season, episode) DO UPDATE SET
+    username = CASE WHEN excluded.username != '' THEN excluded.username ELSE plurx_watched.username END,
+    ` + set + extra + `,
+    watch_source = CASE WHEN ? THEN excluded.watch_source ELSE plurx_watched.watch_source END,
+    last_seq = MAX(plurx_watched.last_seq, excluded.last_seq),
+    updated_at = excluded.updated_at`
+	if _, err := tx.ExecContext(ctx, q,
+		e.MediaItemID, issuer, userID, legacy, e.Username, e.Season, e.Episode, at, source, seq, now, now,
+		e.Kind == WatchWatched); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// RecordPlurxWatched stores one unsequenced watched notification. An
+// identified watch is applied as an identity; otherwise it is kept by
+// username.
 func (d *DB) RecordPlurxWatched(ctx context.Context, w PlurxWatch) error {
-	return d.Write.RecordPlurxWatched(ctx, sqlitegen.RecordPlurxWatchedParams{
-		MediaItemID: w.MediaItemID,
-		Username:    w.Username,
-		Season:      w.Season,
-		Episode:     w.Episode,
-		WatchedAt:   w.WatchedAt.UnixMilli(),
-		CreatedAt:   time.Now().UnixMilli(),
+	_, err := d.ApplyPlurxWatchEvent(ctx, PlurxWatchEvent{
+		Kind: WatchWatched, MediaItemID: w.MediaItemID, Issuer: w.Issuer, UserID: w.UserID,
+		Username: w.Username, Season: w.Season, Episode: w.Episode, At: w.WatchedAt, Source: w.Source,
 	})
+	return err
 }
 
-// ListPlurxWatched returns an item's watch records, newest first.
+// ListPlurxWatched returns an item's counting watches (watched and not
+// unwatched since), newest first.
 func (d *DB) ListPlurxWatched(ctx context.Context, itemID, limit int64) ([]PlurxWatch, error) {
 	rows, err := d.Read.ListPlurxWatched(ctx, sqlitegen.ListPlurxWatchedParams{
 		MediaItemID: itemID, Limit: limit,
@@ -45,9 +185,10 @@ func (d *DB) ListPlurxWatched(ctx context.Context, itemID, limit int64) ([]Plurx
 	out := make([]PlurxWatch, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, PlurxWatch{
-			MediaItemID: r.MediaItemID, Username: r.Username,
-			Season: r.Season, Episode: r.Episode,
-			WatchedAt: time.UnixMilli(r.WatchedAt),
+			MediaItemID: r.MediaItemID, Issuer: r.Issuer, UserID: r.UserID,
+			Username: r.Username, Season: r.Season, Episode: r.Episode,
+			WatchedAt: time.UnixMilli(r.WatchedAt), Source: r.WatchSource,
+			UpdatedAt: time.UnixMilli(r.UpdatedAt),
 		})
 	}
 	return out, nil
