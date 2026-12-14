@@ -221,7 +221,7 @@ ADR 0028. A multi-episode file goes only when every episode on it qualifies.
   prefix `binge:`, which a person's Offload may not use. A group whose
   Offload finished, or that a person stopped, is never started again; new
   files, after a re-acquire, are a new request. A failed one, or one waiting
-  for review, is retried under a new request (`:a<n>`) after a backoff of 15
+  for review, is retried under a new request (`:r<n>`) after a backoff of 15
   minutes doubling to 6 hours.
 - A plan's Offload may wait queued. Right before it deletes anything the
   plan is asked again, under its lock, whether that exact group still goes
@@ -316,7 +316,11 @@ and that rule applies again.
     feature missing settles it. It then ends with `end_reason`
     `offload_unavailable`, shown in the owner's plan view, and its files
     fall to the show's own rule. A failed or unknown read keeps it
-    waiting: a transient error never ends a plan.
+    waiting: a transient error never ends a plan. Only the minute pass
+    reads, never a request from Cinema, and a failed or unknown read is not
+    repeated for that plan for 10 minutes. A notifier that cannot probe its
+    features gives an unknown read, so it never ends a plan with
+    `offload_unavailable`.
   - Ending cancels the plan's offloads not yet started and those waiting
     for review, unless a person also asked for them; one already deleting
     finishes.

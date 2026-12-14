@@ -395,7 +395,7 @@ func TestAHoldCancelsAQueuedOffload(t *testing.T) {
 	if due, err := c.BingeOffloadDue(t.Context(), plan.ID, e1); err != nil || due {
 		t.Fatalf("E1 is held: %v %v", due, err)
 	}
-	if due, err := c.BingeOffloadDue(t.Context(), plan.ID, e2+":a1"); err != nil || !due {
+	if due, err := c.BingeOffloadDue(t.Context(), plan.ID, e2+":r1"); err != nil || !due {
 		t.Fatalf("E2 (any attempt) still goes: %v %v", due, err)
 	}
 	if s, r := episodeState(t, c, item, 1); s != "kept" || r != KeepHeld {
@@ -488,9 +488,22 @@ func TestCompleteWaitsForFailedOffloadsButNotUnavailableOnes(t *testing.T) {
 	if p, _ := c.reconcile(t, plan.ID); p.State != StateComplete || cinema.reads != 1 {
 		t.Fatalf("the read failed: %s (%d reads)", p.State, cinema.reads)
 	}
-	cinema.known = true
-	if p, _ := c.reconcile(t, plan.ID); p.State != StateComplete {
-		t.Fatalf("read fresh, Cinema keeps the history: %s", p.State)
+	// A failed read is not repeated for 10 minutes; the plan keeps waiting.
+	cinema.known, cinema.lacking = true, []string{"cinema"}
+	if p, _ := c.reconcile(t, plan.ID); p.State != StateComplete || cinema.reads != 1 {
+		t.Fatalf("within 10 minutes of a failed read: %s (%d reads)", p.State, cinema.reads)
+	}
+	// A request from Cinema (a hold) never reads Cinema's features.
+	c.at = c.at.Add(11 * time.Minute)
+	if _, _, err := c.Hold(t.Context(), issuer, item, domain.BingeHold{Ref: "h", Season: 1, Episode: 1, Finished: true, LastAt: c.at}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := c.db.GetBingePlan(t.Context(), plan.ID); p.State != StateComplete || cinema.reads != 1 {
+		t.Fatalf("a hold read the features: %s (%d reads)", p.State, cinema.reads)
+	}
+	cinema.lacking = nil
+	if p, _ := c.reconcile(t, plan.ID); p.State != StateComplete || cinema.reads != 2 {
+		t.Fatalf("read fresh, Cinema keeps the history: %s (%d reads)", p.State, cinema.reads)
 	}
 
 	// Read fresh and confirmed: the plan ends, saying why, in the owner's view.

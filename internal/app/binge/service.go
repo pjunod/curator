@@ -46,6 +46,9 @@ type Service struct {
 
 	mu    sync.Mutex
 	locks map[int64]*planLock
+	// featureWait: per plan, until when a failed or unknown feature read
+	// is not repeated (guarded by mu).
+	featureWait map[int64]time.Time
 
 	// Acquisition (acquire.go): the acquisition service, the maintenance
 	// gate and the target worker's wake-up.
@@ -455,7 +458,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	var errs []error
 	for _, plan := range plans {
 		unlock := s.lock(plan.ID)
-		_, err := s.reconcileLocked(ctx, plan.ID)
+		_, err := s.reconcileID(ctx, plan.ID, true)
 		unlock()
 		if err != nil {
 			s.log.Warn("binge: reconcile failed", "plan", plan.ID, "err", logging.SafeErr(err))
@@ -468,11 +471,18 @@ func (s *Service) Reconcile(ctx context.Context) error {
 // reconcileLocked re-reads and recomputes one plan; the caller holds its
 // lock. A plan already over is returned as it is.
 func (s *Service) reconcileLocked(ctx context.Context, id int64) (domain.BingePlan, error) {
+	return s.reconcileID(ctx, id, false)
+}
+
+// reconcileID reconciles one plan under its lock. probe lets the pass read
+// Cinema's features over the network (settle, §7): only the minute pass
+// does, never a request from Cinema (a hold, a join, a watch).
+func (s *Service) reconcileID(ctx context.Context, id int64, probe bool) (domain.BingePlan, error) {
 	plan, err := s.db.GetBingePlan(ctx, id)
 	if err != nil || !Open(plan.State) {
 		return plan, err
 	}
-	return s.reconcile(ctx, plan)
+	return s.reconcile(ctx, plan, probe)
 }
 
 // evaluation is a plan with the facts the core read and its answer.
@@ -555,7 +565,7 @@ func episodesOf(item domain.MediaItem, now time.Time) []Episode {
 
 // reconcile recomputes one plan and stores what changed. The caller holds
 // the plan's lock.
-func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.BingePlan, error) {
+func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan, probe bool) (domain.BingePlan, error) {
 	ev, err := s.evaluate(ctx, plan)
 	if err != nil {
 		return plan, err
@@ -578,7 +588,7 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 	if err != nil {
 		return plan, err
 	}
-	settled, unavailable, err := s.offloadsSettled(ctx, ev, off)
+	settled, unavailable, err := s.offloadsSettled(ctx, ev, off, probe)
 	if err != nil {
 		return plan, err
 	}

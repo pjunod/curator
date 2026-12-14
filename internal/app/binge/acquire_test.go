@@ -37,7 +37,7 @@ func (f *fakeAcquirer) OffloadBingeEpisodes(ctx context.Context, o acquisition.B
 		if sqlite.OffloadOpen(last.State) || acquisition.BingeOffloadSettled(last) {
 			return acquisition.BingeOffloadOutcome{Exists: true}, nil
 		}
-		id = fmt.Sprintf("%s:a%d", base, len(f.offloads)+1) // a retry (no backoff here)
+		id = fmt.Sprintf("%s:r%d", base, len(f.offloads)+1) // a retry (no backoff here)
 	}
 	if _, err := f.db.W.ExecContext(ctx, `INSERT INTO offload_operations(operation_id,request_id,fingerprint,state,media_item_id,scope,created_at,updated_at)
  VALUES(?,?,'fp','queued',?,'episode',?,0)`, id, id, o.ItemID, len(f.offloads)+1); err != nil {

@@ -142,7 +142,7 @@ func TestQueuedPlanOffloadAsksThePlanBeforeDeleting(t *testing.T) {
 	if err != nil || !res.Started {
 		t.Fatalf("the group goes again: %+v %v", res, err)
 	}
-	again := f.op(t, BingeOffloadRequestID(f.e1())+":a1")
+	again := f.op(t, BingeOffloadRequestID(f.e1())+":r1")
 	if st := f.wait(t, again.ID); st.State != "complete" {
 		t.Fatalf("the new request completes: %+v", st)
 	}
@@ -207,7 +207,7 @@ func TestFailedPlanOffloadIsRetriedAfterABackoff(t *testing.T) {
 	if res, err := f.svc.OffloadBingeEpisodes(ctx, f.e1()); err != nil || !res.Started {
 		t.Fatalf("after the backoff: %+v %v", res, err)
 	}
-	f.wait(t, f.op(t, base+":a1").ID)
+	f.wait(t, f.op(t, base+":r1").ID)
 }
 
 // The request id follows the plan and the files, in any order; a retry's
@@ -219,8 +219,16 @@ func TestBingeOffloadRequestID(t *testing.T) {
 	if a != b || a == c || !strings.HasPrefix(a, BingeOffloadRequestPrefix(4)) {
 		t.Fatalf("ids: %s %s %s", a, b, c)
 	}
-	if BingeOffloadRequestBase(a+":a3") != a || BingeOffloadRequestBase(a) != a {
+	if BingeOffloadRequestBase(a+":r3") != a || BingeOffloadRequestBase(a) != a {
 		t.Fatal("the attempt suffix strips back to the base")
+	}
+	// A hash that reads like the old "a<digits>" suffix stays whole.
+	hexy := BingeOffloadRequestPrefix(4) + "9:e1:a123456789012345"
+	if BingeOffloadRequestBase(hexy) != hexy || BingeOffloadRequestBase(bingeAttemptID(hexy, 2)) != hexy {
+		t.Fatalf("a digit-heavy hash is not a retry suffix: %s", BingeOffloadRequestBase(hexy))
+	}
+	if base, n := splitBingeAttempt(bingeAttemptID(hexy, 2)); base != hexy || n != 2 {
+		t.Fatalf("attempt: %s %d", base, n)
 	}
 	if id, ok := BingePlanOfRequest(a); !ok || id != 4 {
 		t.Fatalf("plan of %s: %d %v", a, id, ok)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/pjunod/monarr/internal/app/acquisition"
 	"github.com/pjunod/monarr/internal/infra/logging"
@@ -135,7 +136,9 @@ func (s *Service) SetCinemaFeatures(f FeatureReader) { s.features = f }
 // unavailable:
 //
 //   - when the stored features say an offload would make Cinema drop the
-//     watch history, a complete plan asks Cinema again now (ADR 0028 §7);
+//     watch history, a complete plan asks Cinema again now (ADR 0028 §7),
+//     from the minute pass only (probe), and not again for featureRetry
+//     after a failed or unknown read;
 //     only a read that succeeds and confirms it settles the plan, which
 //     then ends with reason offload_unavailable and its files fall to the
 //     show's own rules. A failed or unknown read, or a plan not yet
@@ -145,12 +148,15 @@ func (s *Service) SetCinemaFeatures(f FeatureReader) { s.features = f }
 //     every group that could go now has an Offload that finished or that a
 //     person stopped. A failed one, one waiting for review, or one the plan
 //     cancelled is tried again, so it is not settled.
-func (s *Service) offloadsSettled(ctx context.Context, ev evaluation, off Offloads) (settled, unavailable bool, err error) {
+func (s *Service) offloadsSettled(ctx context.Context, ev evaluation, off Offloads, probe bool) (settled, unavailable bool, err error) {
 	if off.Unavailable != "" {
-		if ev.plan.State != StateComplete || s.features == nil {
+		if !probe || ev.plan.State != StateComplete || s.features == nil || s.featureWaiting(ev.plan.ID) {
 			return false, false, nil
 		}
 		lacking, known := s.features.LacksFeature(ctx, ports.FeatureOffload)
+		if !known {
+			s.waitFeatures(ev.plan.ID)
+		}
 		if !known || len(lacking) == 0 {
 			return false, false, nil
 		}
@@ -158,6 +164,25 @@ func (s *Service) offloadsSettled(ctx context.Context, ev evaluation, off Offloa
 	}
 	settled, err = s.offloadsDone(ctx, ev, off)
 	return settled, false, err
+}
+
+// featureRetry is how long a failed or unknown feature read is not
+// repeated for a plan: it keeps waiting meanwhile.
+const featureRetry = 10 * time.Minute
+
+func (s *Service) featureWaiting(planID int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now().Before(s.featureWait[planID])
+}
+
+func (s *Service) waitFeatures(planID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.featureWait == nil {
+		s.featureWait = map[int64]time.Time{}
+	}
+	s.featureWait[planID] = s.now().Add(featureRetry)
 }
 
 func (s *Service) offloadsDone(ctx context.Context, ev evaluation, off Offloads) (bool, error) {

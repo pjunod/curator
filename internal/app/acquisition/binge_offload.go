@@ -82,7 +82,7 @@ func BingeOffloadRequestPrefix(planID int64) string {
 // BingeOffloadRequestID is the base request id of one plan offload. It
 // carries the file ids, so the same files are always the same group while a
 // re-acquired episode (new files) is a new one. A retry after a failure
-// adds ":a<n>".
+// adds ":r<n>".
 func BingeOffloadRequestID(o BingeOffload) string {
 	ids := slices.Clone(o.FileIDs)
 	slices.Sort(ids)
@@ -99,9 +99,14 @@ func BingeOffloadRequestBase(requestID string) string {
 	return base
 }
 
+// bingeRetrySep starts a retry's suffix. "r" is outside the hash's hex
+// alphabet and no other part of a base request id contains ":r", so a hash
+// is never mistaken for a suffix.
+const bingeRetrySep = ":r"
+
 func splitBingeAttempt(requestID string) (string, int) {
-	if i := strings.LastIndex(requestID, ":a"); i > 0 {
-		if n, err := strconv.Atoi(requestID[i+2:]); err == nil && n > 0 {
+	if i := strings.LastIndex(requestID, bingeRetrySep); i > 0 {
+		if n, err := strconv.Atoi(requestID[i+len(bingeRetrySep):]); err == nil && n > 0 {
 			return requestID[:i], n
 		}
 	}
@@ -112,7 +117,7 @@ func bingeAttemptID(base string, n int) string {
 	if n == 0 {
 		return base
 	}
-	return fmt.Sprintf("%s:a%d", base, n)
+	return fmt.Sprintf("%s%s%d", base, bingeRetrySep, n)
 }
 
 // BingePlanOfRequest is the plan a plan offload's request id names.
