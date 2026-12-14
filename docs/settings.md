@@ -1120,6 +1120,7 @@ outside your LAN, because plain HTTP exposes the header in transit.
 | `metadata.refresh` | 12 h | re-hydrates every item from its provider: new episodes for continuing series, poster/status/**rating** updates. A missing provider title appears on System with a link to its library entry. Other provider failures remain task errors. |
 | `backup.run` | 24 h | SQLite `VACUUM INTO` snapshot |
 | `db.wal-checkpoint` | 1 h | WAL checkpoint |
+| `binge.reconcile` | 1 min | binge plans ([ADR 0033](adr/0033-binge-plans.md)): pause clocks, dormancy, caught up and complete, and the 90-day end |
 
 Intervals are jittered to avoid thundering herds.
 

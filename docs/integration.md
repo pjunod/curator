@@ -881,6 +881,15 @@ connection, or a different issuer) is kept by username, as an old Cinema's is,
 and logged. A `seq` not newer than the last applied to that person and episode
 is dropped and answered `{"matched":true,"applied":false}`.
 
+**Binge plans (0.61.0).** `binge_start`, `binge_join`, `binge_leave`,
+`binge_end`, `holder`, `binge_sync` and the `binge_status` read
+([contract §4.8](PIPELINE_CONTRACT.md), [ADR 0033](adr/0033-binge-plans.md))
+are answered with the plan's `state`. Unlike a watch, a plan event whose
+identity cannot be verified against the connected Cinema is refused with
+`403`: members are Cinema identities and never match by name. The owner
+decides plans at `/api/v1/binge/plans`. Plans do not download or offload
+anything yet.
+
 ### `reacquire` and `reacquire_status` (0.49.0)
 
 ```json

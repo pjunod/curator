@@ -1,6 +1,6 @@
 # ADR 0033 — Binge plans: acquire ahead of a named group, offload behind it
 
-**Status:** accepted (phase 1 built in 0.60.2) · **Date:** 2026-12-13 ·
+**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0) · **Date:** 2026-12-13 ·
 **Contract:** [binge](../PIPELINE_CONTRACT.md#48-binge--watch-signals-and-binge_status-proposed) (section 4.8)
 
 **Amends:** [ADR 0028](0028-offload.md) (a second automatic starter of

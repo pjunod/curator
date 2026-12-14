@@ -9,6 +9,7 @@ import (
 
 	apigen "github.com/pjunod/monarr/internal/api/gen"
 	"github.com/pjunod/monarr/internal/app/acquisition"
+	"github.com/pjunod/monarr/internal/app/binge"
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
@@ -32,6 +33,8 @@ import (
 //     It only ever brings files back; nothing here deletes anything, and
 //     Offload itself is started from Monarr's own UI, never from here.
 //     `reacquire_status` is its read-only companion.
+//   - **Binge plans** (ADR 0033) have their own events, answered by
+//     plurxBinge: they change plans and members, never files directly.
 func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 	var body apigen.PlurxWebhookJSONRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -41,6 +44,10 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 	switch body.Event {
 	case "reacquire", "reacquire_status":
 		s.plurxReacquire(w, r, body)
+		return
+	}
+	if isBingeEvent(body.Event) {
+		s.plurxBinge(w, r, body)
 		return
 	}
 	kindOfEvent := body.Event
@@ -128,6 +135,14 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.acqErr(w, err)
 		return
+	}
+	if applied && userID != "" && kind == domain.KindSeries {
+		// A paused member who plays the show is active again (ADR 0033 §4)
+		// at once rather than at the next reconcile pass. The watch is
+		// already recorded, so a failure here is the pass's to repair.
+		if err := s.bingeService().TouchShow(r.Context(), itemID, binge.Person{Issuer: issuer, UserID: userID}); err != nil {
+			s.deps.Log.Warn("plurx webhook: binge plan not re-evaluated", "item", itemID, "err", err)
+		}
 	}
 	s.deps.Log.Info("plurx: watch event",
 		"event", logSafe(kindOfEvent), "item", itemID, "kind", logSafe(string(body.Kind)),

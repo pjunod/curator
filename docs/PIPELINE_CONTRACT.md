@@ -832,8 +832,14 @@ is in flight, `on_disk` once every episode (or the movie) has a file,
 ### 4.8 Binge — watch signals and `binge_status` (proposed)
 
 Needed by curator [ADR 0033](adr/0033-binge-plans.md). Phase 1 (identity on
-every event, `started`, `unwatched`, `source`) is built in curator 0.60.2;
-the rest is being built.
+every event, `started`, `unwatched`, `source`) is built in curator 0.60.2.
+Curator 0.61.0 answers every plan event below, `binge_sync` and
+`binge_status`; episode states `downloading`, `searching` and
+`waiting_space`, and `waiting: floor | pack_over_budget`, arrive with plan
+acquisition. Until then an aired episode that is neither on disk nor
+offloaded is left out of `episodes`. The wire does not yet say whether a
+sender is a cinema admin, so `binge_end` is accepted from the requester only
+and only members and the requester see `members`.
 
 #### Delivery
 
