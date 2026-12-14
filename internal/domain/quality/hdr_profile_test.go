@@ -219,3 +219,34 @@ func TestLeavingSDRGuards(t *testing.T) {
 		}
 	}
 }
+
+// The two SDR rules never undo each other: a DV encode that replaced an SDR
+// Remux under a Remux target is not swapped back for an SDR Remux (measured or
+// stated), while an HDR10 Remux still wins on source and nothing returns.
+func TestSDRRulesDoNotCycle(t *testing.T) {
+	p := uhdReference()
+	remux, web := q(quality.SourceRemux, 2160), q(quality.SourceWEBDL, 2160)
+	stated := hdr.Claimed(hdr.Claim{SDR: true})
+	if !p.Upgrade(web, nil, hdr.Measure(hdr.TierDVP8), remux, true, quality.Audio{}, hdr.TierSDR) {
+		t.Fatal("a measured DV P8 WEB-DL should leave an SDR Remux")
+	}
+	for name, ev := range map[string]hdr.Evidence{"measured": hdr.Measure(hdr.TierSDR), "stated": stated} {
+		if p.Upgrade(remux, nil, ev, web, true, quality.Audio{}, hdr.TierDVP8) {
+			t.Errorf("%s SDR Remux took the DV P8 WEB-DL back to SDR", name)
+		}
+	}
+	// A partly-known Dolby Vision file is read at its best: protected too.
+	if p.Upgrade(remux, nil, hdr.Measure(hdr.TierSDR), web, true, quality.Audio{}, hdr.TierDV) {
+		t.Error("measured SDR Remux replaced a Dolby Vision file of unknown profile")
+	}
+	if !p.Upgrade(remux, nil, hdr.Measure(hdr.TierHDR10), web, true, quality.Audio{}, hdr.TierDVP8) {
+		t.Error("an HDR10 Remux should still win on source over a DV P8 WEB-DL")
+	}
+	if p.Upgrade(web, nil, hdr.Measure(hdr.TierDVP8), remux, true, quality.Audio{}, hdr.TierHDR10) {
+		t.Error("a DV P8 WEB-DL took an HDR10 Remux: between HDR tiers source comes first")
+	}
+	// A name silent on HDR still upgrades by name; the import measures it.
+	if !p.Upgrade(remux, nil, hdr.Evidence{}, web, true, quality.Audio{}, hdr.TierDVP8) {
+		t.Error("an unnamed Remux should still be grabbed on its name")
+	}
+}

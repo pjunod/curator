@@ -417,3 +417,28 @@ func TestPreflightOneLeavesWhatItCannotJudge(t *testing.T) {
 		t.Error("no prober refused the release")
 	}
 }
+
+// A name stating its tier outright is still probed when the decision waits on
+// a measurement: a WEB-DL named "DV.P8" over an SDR Remux is Measurable (only
+// a measurement may trade the source for HDR), so RSS and season grabs probe
+// it, and the measured profile 8.1 takes it.
+func TestPreflightOneProbesAStatedNameTheDecisionWaitsOn(t *testing.T) {
+	r := ports.Release{Title: "Title.2021.2160p.WEB-DL.DV.P8.HDR.HEVC-W", DownloadURL: "nzb://p8", Indexer: "idx", Protocol: "usenet", Size: 20 << 30}
+	client := &probingClient{heads: map[string]string{"nzb://p8": "mp4-64p-hevc-dv-p81.mp4"}}
+	svc, db, itemID := preflightSetup(t, []ports.Release{r}, client, fel())
+	ctx := context.Background()
+	profile, err := db.GetProfile(ctx, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := quality.Quality{Source: quality.SourceRemux, Resolution: 2160}
+	w := domain.MovieWantable{Item: itemID, Profile: 3, Mon: true, Files: true, Have: &have, Verified: true, HDR: hdr.TierSDR}
+	p := parser.Parse(r.Title)
+	name := decision.Decide(decision.Release{Quality: p.Quality, Languages: p.Languages, HDR: hdr.Claimed(p.HDR)}, w, profile)
+	if !name.Measurable {
+		t.Fatalf("name decision = %+v, want Measurable", name)
+	}
+	if ok, why := svc.preflightOne(ctx, w, profile, r, p, name); !ok {
+		t.Fatalf("preflightOne refused %+v; want the measured DV P8 taken", why)
+	}
+}

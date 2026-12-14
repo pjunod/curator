@@ -402,7 +402,9 @@ func (s *Service) preflightOne(ctx context.Context, w domain.Wantable, profile q
 		return false, name.Rejections[0]
 	}
 	_, bytes, ok := profile.Probes()
-	if !ok || r.Protocol != ports.ProtocolUsenet || hdr.Claimed(p.HDR).Sure() {
+	// A sure name needs no probe unless the decision waits on one: leaving
+	// SDR at a lower source takes a measurement whatever the name states.
+	if !ok || r.Protocol != ports.ProtocolUsenet || (hdr.Claimed(p.HDR).Sure() && !name.Measurable) {
 		return onName()
 	}
 	prober, ok := s.releaseProber(ctx)
@@ -430,7 +432,8 @@ func (s *Service) preflightOne(ctx context.Context, w domain.Wantable, profile q
 }
 
 // preflightPlan measures the best few usenet candidates of a season plan
-// whose names do not state their HDR, and returns the candidates with the
+// whose names do not state their HDR, or that some episode takes only on a
+// measurement, and returns the candidates with the
 // measurement in their preference (or without those the measurement or a
 // release-attributable refusal rules out). unsure lists the episodes a
 // candidate is eligible for only on a measurement (decision.Measurable):
@@ -445,7 +448,8 @@ func (s *Service) preflightPlan(ctx context.Context, profile quality.Profile, ca
 	if top, bytes, ok := profile.Probes(); ok && len(cands) > 0 {
 		var picked []int
 		for i, c := range cands {
-			if releases[c.Key].Protocol == ports.ProtocolUsenet && !hdr.Claimed(parsed[c.Key].HDR).Sure() {
+			if releases[c.Key].Protocol == ports.ProtocolUsenet &&
+				(!hdr.Claimed(parsed[c.Key].HDR).Sure() || len(unsure[c.Key]) > 0) {
 				picked = append(picked, i)
 			}
 		}

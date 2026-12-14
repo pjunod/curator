@@ -141,8 +141,11 @@ language, refusals). A name claim, however outright, only makes such a
 release `Measurable` for the pre-flight probe; the probe decides. Between
 HDR tiers source still precedes the HDR tier, and resolution is never
 traded. Going from no HDR to HDR changes the picture; Remux against an
-encode is a bitrate difference. The rule fires once: afterwards the file is
-HDR. Prompted by a Game of Thrones season search that refused every
+encode is a bitrate difference. Its mirror keeps the two from cycling: a
+release surely SDR (measured or stated) never replaces a file whose tier the
+order ranks above SDR, however much better its source, so a file that left
+SDR is not taken back for the Remux it replaced. Pre-flight probes a release
+whose name is sure whenever the decision is `Measurable`. Prompted by a Game of Thrones season search that refused every
 Dolby Vision release over an SDR file with "DV P8 does not improve on SDR",
 which also exposed two defects fixed with it: refusals blamed the HDR order
 for resolution or source downgrades it never judged, and an equal-quality

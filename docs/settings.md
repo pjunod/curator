@@ -657,7 +657,8 @@ order ranks above SDR, even from a lower source: a Remux 2160p in SDR gives
 way to a Dolby Vision 2160p encode or WEB-DL. The release's name alone only
 earns it a pre-flight probe; the measurement decides. Between HDR tiers the
 source still comes first, so an HDR10 Remux is not traded for a Dolby Vision
-encode. A refusal now names the comparison that decided it, for instance
+encode. The reverse holds too: an SDR release never replaces an HDR file for
+a better source, so the two rules cannot swap a title back and forth. A refusal now names the comparison that decided it, for instance
 "WEB-DL 1080p (DV P8) is below the Remux 2160p (SDR) already here; better HDR
 never makes up for a lower resolution".
 

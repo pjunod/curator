@@ -205,6 +205,9 @@ func notAnUpgrade(q quality.Quality, release hdr.Tier, current quality.Quality, 
 			name, have)
 	case quality.Rank(q) < quality.Rank(current):
 		return fmt.Sprintf("%s is below the %s already here", name, have)
+	case release == hdr.TierSDR && profile.HeldAboveSDR(currentHDR):
+		return fmt.Sprintf("%s would replace the %s already here with SDR; a better source never makes up for losing HDR",
+			name, have)
 	case len(profile.HDROrder) > 0 && release != hdr.TierUnknown && currentHDR != hdr.TierUnknown && !hdrBetter:
 		return fmt.Sprintf("%s does not improve on %s: profile %q ranks %s no higher than %s",
 			name, have, profile.Name, release.Label(), currentHDR.Label())
