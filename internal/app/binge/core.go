@@ -891,6 +891,10 @@ const (
 	EndNoMembers = "no_members"
 	EndDormant   = "dormant"
 	EndComplete  = "complete"
+	// EndOffloadUnavailable: complete, and ended without offloading because
+	// Cinema, read at that moment, would drop offloaded titles' watch
+	// history (§7).
+	EndOffloadUnavailable = "offload_unavailable"
 )
 
 // Dormancy thresholds (§4).
@@ -913,7 +917,10 @@ type Lifecycle struct {
 	// Settled: no plan offload is still due. Complete becomes ended once it
 	// holds (§7).
 	Settled bool
-	Now     time.Time
+	// OffloadUnavailable: Settled only because Cinema, read fresh, cannot
+	// keep offloaded titles' watch history; the plan ends saying so.
+	OffloadUnavailable bool
+	Now                time.Time
 }
 
 // Transition is the decided state.
@@ -948,6 +955,9 @@ func (l Lifecycle) Advance() Transition {
 		return Transition{State: StateDormant, DormantSince: since, Prompt: dormant >= DormantPrompt}
 	case l.Complete:
 		if l.State == StateComplete && l.Settled {
+			if l.OffloadUnavailable {
+				return Transition{State: StateEnded, EndReason: EndOffloadUnavailable}
+			}
 			return Transition{State: StateEnded, EndReason: EndComplete}
 		}
 		return Transition{State: StateComplete}

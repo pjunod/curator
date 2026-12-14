@@ -1319,8 +1319,10 @@ later; one you stop is left stopped.
 A pending or dormant plan offloads nothing. A complete plan ends once its
 last offload has finished. If Cinema cannot keep watch history for
 offloaded titles, plans offload nothing (episodes show as kept,
-`offload_unavailable`), and a complete plan ends, leaving its files to the
-show's own after-watching rule.
+`offload_unavailable`). A complete plan then checks with Cinema once more
+and, if Cinema confirms it, ends with the reason *offload unavailable*,
+leaving its files to the show's own after-watching rule; if Cinema cannot
+be reached, it keeps waiting.
 
 Refresh preserves existing checkboxes. New episodes inherit the season's
 selection, constrained by the Future episodes date when applicable. Episodes

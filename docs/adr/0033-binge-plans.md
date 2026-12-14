@@ -310,9 +310,13 @@ and that rule applies again.
   - When an Offload would make Cinema drop the title's watch history (a
     Cinema without the offload feature), plans offload nothing and their
     episodes are `kept` with reason `offload_unavailable`. An `active` or
-    `caught_up` plan keeps waiting, as with missing snapshots; a `complete`
-    plan counts as settled and ends, its files falling to the show's own
-    rule.
+    `caught_up` plan keeps waiting, as with missing snapshots. A `complete`
+    plan asks Cinema again at that moment, as an Offload does before a
+    moved request (ADR 0028 §7); only a read that succeeds and confirms the
+    feature missing settles it. It then ends with `end_reason`
+    `offload_unavailable`, shown in the owner's plan view, and its files
+    fall to the show's own rule. A failed or unknown read keeps it
+    waiting: a transient error never ends a plan.
   - Ending cancels the plan's offloads not yet started and those waiting
     for review, unless a person also asked for them; one already deleting
     finishes.

@@ -50,6 +50,7 @@ type Service struct {
 	// Acquisition (acquire.go): the acquisition service, the maintenance
 	// gate and the target worker's wake-up.
 	acq       Acquirer
+	features  FeatureReader
 	admission ports.WorkAdmission
 	wake      chan struct{}
 }
@@ -577,7 +578,7 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 	if err != nil {
 		return plan, err
 	}
-	settled, err := s.offloadsSettled(ctx, ev, off)
+	settled, unavailable, err := s.offloadsSettled(ctx, ev, off)
 	if err != nil {
 		return plan, err
 	}
@@ -599,7 +600,8 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan) (domain.
 	t := Lifecycle{
 		State: plan.State, Active: active, Paused: paused, Invited: invited, Accepted: !next.AcceptedAt.IsZero(),
 		Complete: ev.result.Complete,
-		CaughtUp: ev.result.CaughtUp, DormantSince: plan.DormantSince, Settled: settled, Now: ev.in.Now,
+		CaughtUp: ev.result.CaughtUp, DormantSince: plan.DormantSince, Settled: settled,
+		OffloadUnavailable: unavailable, Now: ev.in.Now,
 	}.Advance()
 	if t.State == StateEnded {
 		return s.end(ctx, plan, t.EndReason, "")

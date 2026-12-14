@@ -470,6 +470,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	// A queued plan offload asks its plan again before deleting anything
 	// (ADR 0033 §5).
 	acq.SetBingeOffloadGate(plans)
+	// Only a fresh read of Cinema's features may end a complete plan whose
+	// offloads are unavailable (ADR 0033 §7).
+	plans.SetCinemaFeatures(dispatcher)
 	plans.SetAdmission(admission)
 	loops.Go(func() { plans.Run(ctx) })
 	if err := sched.Register(scheduler.Task{

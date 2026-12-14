@@ -8,6 +8,7 @@ import (
 	"github.com/pjunod/monarr/internal/app/acquisition"
 	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
+	"github.com/pjunod/monarr/internal/ports"
 )
 
 // Offloading behind the trail (ADR 0033 §5). The reconcile pass asks the
@@ -118,21 +119,48 @@ func groupLabel(g OffloadGroup) string {
 	return label
 }
 
+// FeatureReader re-reads, now, what every Cinema told of imports supports
+// and names those lacking a feature; known is false when any read failed
+// (satisfied by *notify.Dispatcher).
+type FeatureReader interface {
+	LacksFeature(ctx context.Context, feature string) (lacking []string, known bool)
+}
+
+// SetCinemaFeatures wires the fresh feature read that alone may end a
+// complete plan whose offloads are unavailable (§7).
+func (s *Service) SetCinemaFeatures(f FeatureReader) { s.features = f }
+
 // offloadsSettled reports whether no plan offload is still due, which lets a
-// complete plan end (§7):
+// complete plan end (§7), and whether that is only because offloads are
+// unavailable:
 //
-//   - when offloads cannot run at all (a Cinema that would drop the watch
-//     history), they are settled: the plan ends and its files fall to the
-//     show's own rules (decided during build);
+//   - when the stored features say an offload would make Cinema drop the
+//     watch history, a complete plan asks Cinema again now (ADR 0028 §7);
+//     only a read that succeeds and confirms it settles the plan, which
+//     then ends with reason offload_unavailable and its files fall to the
+//     show's own rules. A failed or unknown read, or a plan not yet
+//     complete, keeps waiting;
 //   - otherwise nothing may be pending (Offloads.Pending), no offload the
 //     plan asked for may be open (a person's that joined it included), and
 //     every group that could go now has an Offload that finished or that a
 //     person stopped. A failed one, one waiting for review, or one the plan
 //     cancelled is tried again, so it is not settled.
-func (s *Service) offloadsSettled(ctx context.Context, ev evaluation, off Offloads) (bool, error) {
+func (s *Service) offloadsSettled(ctx context.Context, ev evaluation, off Offloads) (settled, unavailable bool, err error) {
 	if off.Unavailable != "" {
-		return true, nil
+		if ev.plan.State != StateComplete || s.features == nil {
+			return false, false, nil
+		}
+		lacking, known := s.features.LacksFeature(ctx, ports.FeatureOffload)
+		if !known || len(lacking) == 0 {
+			return false, false, nil
+		}
+		return true, true, nil
 	}
+	settled, err = s.offloadsDone(ctx, ev, off)
+	return settled, false, err
+}
+
+func (s *Service) offloadsDone(ctx context.Context, ev evaluation, off Offloads) (bool, error) {
 	if off.Pending {
 		return false, nil
 	}

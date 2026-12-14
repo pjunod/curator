@@ -1,6 +1,7 @@
 package binge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -476,7 +477,51 @@ func TestCompleteWaitsForFailedOffloadsButNotUnavailableOnes(t *testing.T) {
 	if s, r := episodeState(t, c, item, 1); s != "kept" || r != KeepUnavailable {
 		t.Fatalf("E1: %s %v", s, r)
 	}
-	if p, _ := c.reconcile(t, plan.ID); p.State != StateEnded || p.EndReason != EndComplete {
+
+	// Only a fresh read of Cinema decides: without one, or when it fails, or
+	// when Cinema now says it keeps the history, the plan keeps waiting.
+	if p, _ := c.reconcile(t, plan.ID); p.State != StateComplete {
+		t.Fatalf("no feature read wired: %s", p.State)
+	}
+	cinema := &fakeFeatures{}
+	c.SetCinemaFeatures(cinema)
+	if p, _ := c.reconcile(t, plan.ID); p.State != StateComplete || cinema.reads != 1 {
+		t.Fatalf("the read failed: %s (%d reads)", p.State, cinema.reads)
+	}
+	cinema.known = true
+	if p, _ := c.reconcile(t, plan.ID); p.State != StateComplete {
+		t.Fatalf("read fresh, Cinema keeps the history: %s", p.State)
+	}
+
+	// Read fresh and confirmed: the plan ends, saying why, in the owner's view.
+	cinema.lacking = []string{"cinema"}
+	if p, _ := c.reconcile(t, plan.ID); p.State != StateEnded || p.EndReason != EndOffloadUnavailable {
 		t.Fatalf("unavailable offloads are settled: %s %s", p.State, p.EndReason)
 	}
+	if v, err := c.Get(t.Context(), plan.ID); err != nil || v.EndReason != EndOffloadUnavailable {
+		t.Fatalf("the owner sees why it ended: %q %v", v.EndReason, err)
+	}
+}
+
+// An active plan never asks: offloads unavailable keep it waiting (§7).
+func TestActivePlanWaitsWhenOffloadsAreUnavailable(t *testing.T) {
+	c, _, acq, _, plan := sectionPlan(t)
+	acq.unavailable = "cinema does not advertise offload"
+	cinema := &fakeFeatures{known: true, lacking: []string{"cinema"}}
+	c.SetCinemaFeatures(cinema)
+	if p, _ := c.reconcile(t, plan.ID); p.State == StateEnded || cinema.reads != 0 || len(acq.offloads) != 0 {
+		t.Fatalf("active: %s, %d reads, %d offloads", p.State, cinema.reads, len(acq.offloads))
+	}
+}
+
+// fakeFeatures is the fresh read of Cinema's features.
+type fakeFeatures struct {
+	known   bool
+	lacking []string
+	reads   int
+}
+
+func (f *fakeFeatures) LacksFeature(context.Context, string) ([]string, bool) {
+	f.reads++
+	return f.lacking, f.known
 }
