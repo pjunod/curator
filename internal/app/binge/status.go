@@ -9,8 +9,8 @@ import (
 )
 
 // binge_status (contract §4.8): a direct read Cinema polls. It changes
-// nothing, never includes bytes, and names members only to a member or the
-// requester.
+// nothing, never includes bytes, and names members only to a member, the
+// requester or a Cinema admin.
 
 // Defaults is what the start dialog shows for a show without a plan.
 func Defaults() map[string]any {
@@ -76,7 +76,7 @@ func (s *Service) privileged(plan domain.BingePlan, members []domain.BingeMember
 	if asker.UserID == "" {
 		return false
 	}
-	if plan.RequesterUserID == asker.UserID {
+	if plan.RequesterUserID == asker.UserID || asker.Admin {
 		return true
 	}
 	for _, m := range members {

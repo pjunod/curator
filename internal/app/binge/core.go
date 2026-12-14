@@ -606,6 +606,7 @@ func Open(s string) bool { return s != StateEnded && s != StateDeclined }
 const (
 	EndOwner     = "owner"
 	EndRequester = "requester"
+	EndAdmin     = "admin" // a Cinema admin ended it
 	EndNoMembers = "no_members"
 	EndDormant   = "dormant"
 	EndComplete  = "complete"

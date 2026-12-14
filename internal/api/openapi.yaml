@@ -7574,6 +7574,13 @@ components:
           type: integer
           format: int64
           description: binge_join, binge_leave, binge_end and binge_sync name the plan.
+        admin:
+          type: boolean
+          description: >
+            Binge events and binge_status: Cinema asserts the sender is a
+            Cinema admin. Trusted as far as the identity is (Cinema holds the
+            API key) and only with a verified identity: an admin may end a
+            plan and sees members, positions and waiting_for.
         from:
           $ref: '#/components/schemas/BingeEpisodeRef'
         invitations:

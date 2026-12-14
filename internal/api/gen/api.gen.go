@@ -4440,6 +4440,9 @@ type PlacementSuggestion struct {
 
 // PlurxWatchedEvent defines model for PlurxWatchedEvent.
 type PlurxWatchedEvent struct {
+	// Admin Binge events and binge_status: Cinema asserts the sender is a Cinema admin. Trusted as far as the identity is (Cinema holds the API key) and only with a verified identity: an admin may end a plan and sees members, positions and waiting_for.
+	Admin *bool `json:"admin,omitempty"`
+
 	// At Unix seconds the change happened (contract §4.8). Wins over watched_at.
 	At      *int64 `json:"at,omitempty"`
 	Episode *int   `json:"episode,omitempty"`

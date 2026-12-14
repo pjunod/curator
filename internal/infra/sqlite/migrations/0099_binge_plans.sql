@@ -49,7 +49,7 @@ CREATE TABLE binge_plans (
     -- the last binge_sync received (§10's freshness rule reads it)
     synced_at             INTEGER NOT NULL DEFAULT 0,
     ended_at              INTEGER NOT NULL DEFAULT 0,
-    -- owner | requester | no_members | dormant | complete
+    -- owner | requester | admin | no_members | dormant | complete
     end_reason            TEXT    NOT NULL DEFAULT '',
     declined_reason       TEXT    NOT NULL DEFAULT '',
     created_at            INTEGER NOT NULL,

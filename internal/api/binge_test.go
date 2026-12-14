@@ -196,6 +196,10 @@ func TestBingePlanLifecycleOverTheWire(t *testing.T) {
 	if out["members"] != nil || out["episodes"] == nil {
 		t.Fatalf("stranger's status: %v", out)
 	}
+	_, out = postWatched(t, srv, planEvent("binge_status", "admin-1", "admin", map[string]any{"kind": "show", "tmdb": 95396, "admin": true}))
+	if members, _ := out["members"].([]any); len(members) != 3 {
+		t.Fatalf("a Cinema admin sees members and positions: %v", out)
+	}
 	_, out = postWatched(t, srv, planEvent("binge_status", miaID, "mia", nil))
 	if plans, _ := out["plans"].([]any); len(plans) != 1 {
 		t.Fatalf("mia's plans: %v", out)
@@ -220,6 +224,9 @@ func TestBingePlanLifecycleOverTheWire(t *testing.T) {
 	}
 	if code, out = postWatched(t, srv, planEvent("binge_end", miaID, "mia", map[string]any{"plan_id": id})); code != http.StatusForbidden {
 		t.Fatalf("end by a member: %d %v", code, out)
+	}
+	if code, out = postWatched(t, srv, planEvent("binge_end", "stranger", "x", map[string]any{"plan_id": id, "admin": false})); code != http.StatusForbidden {
+		t.Fatalf("end by a non-admin stranger: %d %v", code, out)
 	}
 	code, out = postWatched(t, srv, planEvent("binge_end", samID, "sam", map[string]any{"plan_id": id}))
 	if code != 200 || out["state"] != binge.StateEnded {
@@ -311,6 +318,22 @@ func TestAnOwnersStartIsApprovedAtOnce(t *testing.T) {
 	}
 	if plan, _ := db.GetBingePlan(ctx, planID(t, out)); plan.ApprovedBy != "Paul" || plan.BudgetBytes == 0 {
 		t.Fatalf("plan = %+v", plan)
+	}
+}
+
+// A Cinema admin may end a plan they are not in.
+func TestACinemaAdminMayEndAPlan(t *testing.T) {
+	srv, db := watchServer(t)
+	bingeShow(t, db)
+	connectCinema(t, db, bingeIssuer)
+	_, out := postWatched(t, srv, startEvent(samID, "sam", 0))
+	id := planID(t, out)
+	code, out := postWatched(t, srv, planEvent("binge_end", paulID, "paul", map[string]any{"plan_id": id, "admin": true}))
+	if code != 200 || out["state"] != binge.StateEnded {
+		t.Fatalf("admin end: %d %v", code, out)
+	}
+	if plan, _ := db.GetBingePlan(t.Context(), id); plan.EndReason != binge.EndAdmin {
+		t.Fatalf("end reason = %q", plan.EndReason)
 	}
 }
 

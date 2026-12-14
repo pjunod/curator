@@ -46,6 +46,7 @@ func (s *Server) plurxBinge(w http.ResponseWriter, r *http.Request, body apigen.
 	if body.User != nil {
 		person.Name = *body.User
 	}
+	person.Admin = body.Admin != nil && *body.Admin
 	switch body.Event {
 	case "binge_start", "binge_join", "binge_leave", "binge_end":
 		if person.UserID == "" {

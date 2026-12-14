@@ -837,9 +837,7 @@ Curator 0.61.0 answers every plan event below, `binge_sync` and
 `binge_status`; episode states `downloading`, `searching` and
 `waiting_space`, and `waiting: floor | pack_over_budget`, arrive with plan
 acquisition. Until then an aired episode that is neither on disk nor
-offloaded is left out of `episodes`. The wire does not yet say whether a
-sender is a cinema admin, so `binge_end` is accepted from the requester only
-and only members and the requester see `members`.
+offloaded is left out of `episodes`.
 
 #### Delivery
 
@@ -945,7 +943,10 @@ as *asked*, and learns the result through `binge_status`.
 - **`binge_leave`** takes effect at once and is always allowed. Cinema also
   sends it when a cinema user is deleted.
 - **`binge_end`** comes from the requester, or from a cinema admin, who sends
-  their own identity. Anyone else gets `403`.
+  their own identity with `"admin": true`. Anyone else gets `403`.
+- **`admin`** (optional, on plan events and `binge_status`): cinema asserts
+  the sender is a cinema admin. Curator trusts it as far as the identity
+  itself (cinema holds the API key), and only with a verified identity.
 - **Idempotent.** Repeating an event changes nothing.
 
 #### `binge_sync`, a snapshot
@@ -1012,8 +1013,8 @@ plan for that show:
   - `group`, with `waiting_for` naming the member furthest behind
 - **Bytes are never included.**
 - **`members` and `waiting_for`** are included only when the asker is a
-  member, the requester or a cinema admin. Anyone else sees the state and the
-  episodes.
+  member, the requester or a cinema admin (`"admin": true` on the read).
+  Anyone else sees the state and the episodes.
 
 **Other forms of the read:**
 

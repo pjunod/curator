@@ -43,6 +43,10 @@ func New(db *sqlite.DB, lib *library.Service, log *slog.Logger) *Service {
 // connected Cinema's and the user id is the user's permanent wire UUID.
 type Person struct {
 	Issuer, UserID, Name string
+	// Admin: Cinema asserts the person is a Cinema admin. Cinema is
+	// authenticated by its API key, so this is trusted as far as the
+	// identity itself is.
+	Admin bool
 }
 
 // StartRequest is binge_start.
@@ -239,18 +243,21 @@ func (s *Service) Leave(ctx context.Context, p Person, planID int64) (domain.Bin
 	return s.reconcileByID(ctx, plan.ID)
 }
 
-// EndByPerson applies binge_end. Only the requester may end a plan from
-// Cinema: the wire does not say whether the sender is a Cinema admin, so an
-// admin's end is refused until it does (contract §4.8 names admins too).
+// EndByPerson applies binge_end: from the requester or a Cinema admin
+// (contract §4.8); anyone else is refused.
 func (s *Service) EndByPerson(ctx context.Context, p Person, planID int64) (domain.BingePlan, error) {
 	plan, err := s.planFor(ctx, planID, p.Issuer)
 	if err != nil || !Open(plan.State) {
 		return plan, err
 	}
-	if plan.RequesterUserID != p.UserID {
+	if plan.RequesterUserID != p.UserID && !p.Admin {
 		return plan, ErrForbidden
 	}
-	return s.end(ctx, plan, EndRequester)
+	reason := EndRequester
+	if plan.RequesterUserID != p.UserID {
+		reason = EndAdmin
+	}
+	return s.end(ctx, plan, reason)
 }
 
 // Hold records a non-member's playback on the open plan for a show. It
