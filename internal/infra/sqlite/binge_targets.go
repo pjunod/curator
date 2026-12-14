@@ -41,8 +41,10 @@ type BingeTarget struct {
 	// EpisodeSearched: a full exact-episode pass found no episode release,
 	// so a season pack that fits the budget may be admitted.
 	EpisodeSearched bool
-	// Waiting is "" or pack_over_budget.
+	// Waiting is "", pack_over_budget, floor or library_blocked.
 	Waiting string
+	// MaxBytes caps an exact-episode release for it; -1: no cap.
+	MaxBytes int64
 	// Acquired: the episode's file was imported from this plan's grab.
 	Acquired      bool
 	LastError     string
@@ -69,14 +71,14 @@ func BingeAcquiringState(state string) bool {
 }
 
 const bingeTargetColumns = `id, plan_id, media_item_id, season, episode, state, attempts, next_at,
- COALESCE(download_id, 0), download_generation, episode_searched, waiting, acquired, last_error, expected_bytes,
+ COALESCE(download_id, 0), download_generation, episode_searched, waiting, max_bytes, acquired, last_error, expected_bytes,
  revision, created_at, updated_at`
 
 func scanBingeTarget(r accountScanner) (BingeTarget, error) {
 	var t BingeTarget
 	var next, created, updated int64
 	err := r.Scan(&t.ID, &t.PlanID, &t.MediaItemID, &t.Season, &t.Episode, &t.State, &t.Attempts, &next,
-		&t.DownloadID, &t.DownloadGeneration, &t.EpisodeSearched, &t.Waiting, &t.Acquired, &t.LastError,
+		&t.DownloadID, &t.DownloadGeneration, &t.EpisodeSearched, &t.Waiting, &t.MaxBytes, &t.Acquired, &t.LastError,
 		&t.ExpectedBytes, &t.Revision, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, ErrNotFound
@@ -118,15 +120,15 @@ func (d *DB) BingeTarget(ctx context.Context, id int64) (BingeTarget, error) {
 func (d *DB) AddBingeTarget(ctx context.Context, t BingeTarget) (bool, error) {
 	now := time.Now().UnixMilli()
 	res, err := d.W.ExecContext(ctx, `INSERT INTO binge_targets
- (plan_id, media_item_id, season, episode, state, attempts, next_at, expected_bytes, created_at, updated_at)
- VALUES (?, ?, ?, ?, 'wanted', 0, ?, ?, ?, ?)
+ (plan_id, media_item_id, season, episode, state, attempts, next_at, expected_bytes, max_bytes, created_at, updated_at)
+ VALUES (?, ?, ?, ?, 'wanted', 0, ?, ?, ?, ?, ?)
  ON CONFLICT (plan_id, season, episode) DO UPDATE SET state = 'wanted', attempts = 0, next_at = excluded.next_at,
-  expected_bytes = excluded.expected_bytes, episode_searched = 0, waiting = '', last_error = '',
+  expected_bytes = excluded.expected_bytes, max_bytes = excluded.max_bytes, episode_searched = 0, waiting = '', last_error = '',
   download_id = CASE WHEN binge_targets.state = 'retired' AND binge_targets.download_id IS NOT NULL THEN binge_targets.download_id END,
   download_generation = CASE WHEN binge_targets.state = 'retired' AND binge_targets.download_id IS NOT NULL THEN binge_targets.download_generation ELSE '' END,
   revision = binge_targets.revision + 1, updated_at = excluded.updated_at
  WHERE binge_targets.state IN ('retired','ready')`,
-		t.PlanID, t.MediaItemID, t.Season, t.Episode, timeMs(t.NextAt), t.ExpectedBytes, now, now)
+		t.PlanID, t.MediaItemID, t.Season, t.Episode, timeMs(t.NextAt), t.ExpectedBytes, maxBytes(t.MaxBytes), now, now)
 	if err != nil {
 		return false, err
 	}
@@ -144,15 +146,24 @@ func (d *DB) UpdateBingeTarget(ctx context.Context, t BingeTarget) (bool, error)
 		download = t.DownloadID
 	}
 	res, err := d.W.ExecContext(ctx, `UPDATE binge_targets SET state = ?, attempts = ?, next_at = ?, download_id = ?,
- download_generation = ?, episode_searched = ?, waiting = ?, acquired = ?, last_error = ?, expected_bytes = ?,
+ download_generation = ?, episode_searched = ?, waiting = ?, max_bytes = ?, acquired = ?, last_error = ?, expected_bytes = ?,
  revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`,
-		t.State, t.Attempts, timeMs(t.NextAt), download, t.DownloadGeneration, t.EpisodeSearched, t.Waiting,
+		t.State, t.Attempts, timeMs(t.NextAt), download, t.DownloadGeneration, t.EpisodeSearched, t.Waiting, maxBytes(t.MaxBytes),
 		t.Acquired, truncate(t.LastError, 500), t.ExpectedBytes, time.Now().UnixMilli(), t.ID, t.Revision)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// maxBytes stores a zero cap as "no cap" only when the caller never set one:
+// callers pass -1 for no cap, so a literal 0 here is a struct left unset.
+func maxBytes(n int64) int64 {
+	if n == 0 {
+		return -1
+	}
+	return n
 }
 
 func truncate(s string, n int) string {
@@ -167,7 +178,7 @@ func truncate(s string, n int) string {
 // due, in a plan that admits (active or caught_up), soonest first.
 func (d *DB) DueBingeTargets(ctx context.Context, now time.Time, limit int) ([]BingeTarget, error) {
 	return d.queryBingeTargets(ctx, `WHERE state IN ('wanted','searching','failed_retrying') AND download_id IS NULL
- AND next_at <= ? AND plan_id IN (SELECT id FROM binge_plans WHERE state IN ('active','caught_up'))
+ AND next_at <= ? AND plan_id IN (SELECT id FROM binge_plans WHERE state IN `+bingeAdmitting+`)
  ORDER BY next_at, id LIMIT ?`, now.UnixMilli(), limit)
 }
 
@@ -204,7 +215,7 @@ func (d *DB) InsertBingeDownload(ctx context.Context, dl Download, planID, targe
 	var ok bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM binge_targets t JOIN binge_plans p ON p.id = t.plan_id
  WHERE t.id = ? AND t.plan_id = ? AND t.media_item_id = ? AND p.media_item_id = t.media_item_id
-   AND p.state IN ('active','caught_up') AND t.state IN ('wanted','searching','failed_retrying') AND t.download_id IS NULL)`,
+   AND p.state IN `+bingeAdmitting+` AND t.state IN ('wanted','searching','failed_retrying') AND t.download_id IS NULL)`,
 		targetID, planID, dl.MediaItemID).Scan(&ok); err != nil {
 		return Download{}, err
 	}
@@ -242,28 +253,58 @@ func (d *DB) IsBingeDownload(ctx context.Context, id int64, generation string) (
 	return yes, err
 }
 
+// BingeGrab is the plan target an automatic grab of an episode belongs to.
+type BingeGrab struct {
+	PlanID, TargetID int64
+	// MaxBytes caps the release's size; -1: no cap.
+	MaxBytes int64
+	// RootFolderID is the library root the plan's files go to.
+	RootFolderID int64
+}
+
+// bingeAdmitting is the plan states that admit grabs: the same filter for
+// the Mon term (BingeEpisodes), the origin (BingeGrabTarget), the grab
+// insert and the worker, so a wanted pass never searches an episode the
+// origin would refuse.
+const bingeAdmitting = `('active','caught_up')`
+
 // BingeGrabTarget finds the open plan's target an automatic grab of an
 // episode belongs to: live and still waiting for a grab. found is false
 // when the plan has not admitted the episode or it is already covered.
-func (d *DB) BingeGrabTarget(ctx context.Context, itemID int64, season, episode int) (planID, targetID int64, found bool, err error) {
-	err = d.R.QueryRowContext(ctx, `SELECT t.plan_id, t.id FROM binge_targets t JOIN binge_plans p ON p.id = t.plan_id
+func (d *DB) BingeGrabTarget(ctx context.Context, itemID int64, season, episode int) (BingeGrab, bool, error) {
+	var g BingeGrab
+	err := d.R.QueryRowContext(ctx, `SELECT t.plan_id, t.id, t.max_bytes, COALESCE(NULLIF(p.root_folder_id, 0), m.root_folder_id, 0)
+ FROM binge_targets t JOIN binge_plans p ON p.id = t.plan_id JOIN media_items m ON m.id = t.media_item_id
  WHERE t.media_item_id = ? AND t.season = ? AND t.episode = ? AND p.media_item_id = t.media_item_id
-   AND p.state IN ('active','caught_up') AND t.state IN ('wanted','searching','failed_retrying') AND t.download_id IS NULL
- ORDER BY t.id LIMIT 1`, itemID, season, episode).Scan(&planID, &targetID)
+   AND p.state IN `+bingeAdmitting+` AND t.state IN ('wanted','searching','failed_retrying') AND t.download_id IS NULL
+ ORDER BY t.id LIMIT 1`, itemID, season, episode).Scan(&g.PlanID, &g.TargetID, &g.MaxBytes, &g.RootFolderID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, false, nil
+		return g, false, nil
 	}
-	return planID, targetID, err == nil, err
+	return g, err == nil, err
 }
 
-// BingeEpisodes returns the episode ids of a show the open plan's targets
-// cover, by target state: the binge term of the single Mon computation
-// (ADR 0033 §8) and the compat API's monitored flag read it.
+// BingePlanRoot is the library root a plan's files go to: the plan's own,
+// else its show's.
+func (d *DB) BingePlanRoot(ctx context.Context, planID int64) (int64, error) {
+	var root int64
+	err := d.R.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(p.root_folder_id, 0), m.root_folder_id, 0)
+ FROM binge_plans p LEFT JOIN media_items m ON m.id = p.media_item_id WHERE p.id = ?`, planID).Scan(&root)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return root, err
+}
+
+// BingeEpisodes returns the episode ids of a show the admitting plan's
+// targets cover, by target state: the binge term of the single Mon
+// computation (ADR 0033 §8) and the compat API's monitored flag read it.
+// Only an active or caught_up plan counts (bingeAdmitting).
 func (d *DB) BingeEpisodes(ctx context.Context, itemID int64) (map[int64]string, error) {
 	rows, err := d.R.QueryContext(ctx, `SELECT e.id, t.state FROM binge_targets t
  JOIN binge_plans p ON p.id = t.plan_id AND p.media_item_id = t.media_item_id
  JOIN episodes e ON e.media_item_id = t.media_item_id AND e.season_number = t.season AND e.episode_number = t.episode
- WHERE t.media_item_id = ? AND p.state NOT IN ('ended','declined')`, itemID)
+ WHERE t.media_item_id = ? AND p.state IN `+bingeAdmitting, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -297,6 +338,46 @@ func (d *DB) BingeAdmittedEpisodes(ctx context.Context, itemID int64) (map[int64
 	return out, nil
 }
 
+// BingeImportAllowlist is the import scope of a plan grab (ADR 0033 §8):
+// the episodes of its season (or its one episode) that have a target of
+// the plan this grab covers — live and not yet grabbed by another, or
+// following this grab (a retired target keeps its grab) — and no primary
+// file on disk. A season pack therefore never replaces a file the library
+// holds and never brings back an owner-offloaded episode the plan did not
+// admit. binge is false for a grab that is not a plan grab.
+func (d *DB) BingeImportAllowlist(ctx context.Context, downloadID int64, generation string) (allowed []int64, binge bool, err error) {
+	var planID int64
+	var season, episode int
+	err = d.R.QueryRowContext(ctx, `SELECT plan_id, season, episode FROM binge_download_origins WHERE download_id = ? AND generation = ?`,
+		downloadID, generation).Scan(&planID, &season, &episode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := d.R.QueryContext(ctx, `SELECT e.id FROM binge_targets t
+ JOIN episodes e ON e.media_item_id = t.media_item_id AND e.season_number = t.season AND e.episode_number = t.episode
+ WHERE t.plan_id = ? AND t.season = ? AND (? = 0 OR t.episode = ?)
+   AND (t.download_id = ? OR (t.download_id IS NULL AND t.state NOT IN ('ready','retired')))
+   AND NOT EXISTS (SELECT 1 FROM media_file_episodes fe JOIN media_files f ON f.id = fe.media_file_id
+                   WHERE fe.episode_id = e.id AND f.copy_id IS NULL)
+ ORDER BY t.episode`, planID, season, episode, episode, downloadID)
+	if err != nil {
+		return nil, true, err
+	}
+	defer func() { _ = rows.Close() }()
+	allowed = []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, true, err
+		}
+		allowed = append(allowed, id)
+	}
+	return allowed, true, rows.Err()
+}
+
 // MediaItemMonitor reads a title's monitor mode.
 func (d *DB) MediaItemMonitor(ctx context.Context, itemID int64) (string, error) {
 	var mode string
@@ -318,16 +399,25 @@ type BingePlanDownload struct {
 	Size            int64
 	Progress        float64
 	InFlight        bool
+	// The release's identity, for blocklisting a grab that failed.
+	SourceGUID      string
+	SourceIndexerID int64
+	MediaItemID     int64
+	Title, Indexer  string
 }
 
-// bingeInFlight is the download states a grab is still moving in.
-const bingeInFlight = `('planned','submitting','grabbed','downloading','downloaded','awaiting_import','importing')`
+// bingeInFlight is a grab still moving, the same predicate the acquisition
+// planner's reservation check uses (acquisition_plans.go): an active state
+// including held, an uncertain or still-submitting submission, or a parked
+// import. dl is the downloads row.
+const bingeInFlight = `(dl.superseded = 0 AND (dl.state IN ('planned','grabbed','submitting','downloading','held','downloaded','awaiting_import','importing')
+ OR dl.submission_phase IN ('submitting','uncertain') OR COALESCE(dl.parked_at, 0) > 0))`
 
 // BingePlanDownloads returns every grab a plan made whose download row is
 // still the generation it recorded, newest first.
 func (d *DB) BingePlanDownloads(ctx context.Context, planID int64) ([]BingePlanDownload, error) {
 	rows, err := d.R.QueryContext(ctx, `SELECT o.download_id, o.generation, COALESCE(o.target_id, 0), o.season, o.episode,
- dl.state, dl.error, dl.size, dl.progress, (dl.state IN `+bingeInFlight+` AND dl.superseded = 0 AND COALESCE(dl.parked_at, 0) = 0)
+ dl.state, dl.error, dl.size, dl.progress, `+bingeInFlight+`, COALESCE(dl.source_guid, ''), COALESCE(dl.source_indexer_id, 0), dl.media_item_id, dl.release_title, dl.indexer
  FROM binge_download_origins o JOIN downloads dl ON dl.id = o.download_id AND dl.generation_key = o.generation
  WHERE o.plan_id = ? ORDER BY o.download_id DESC`, planID)
 	if err != nil {
@@ -337,7 +427,8 @@ func (d *DB) BingePlanDownloads(ctx context.Context, planID int64) ([]BingePlanD
 	out := []BingePlanDownload{}
 	for rows.Next() {
 		var p BingePlanDownload
-		if err := rows.Scan(&p.ID, &p.Generation, &p.TargetID, &p.Season, &p.Episode, &p.State, &p.Error, &p.Size, &p.Progress, &p.InFlight); err != nil {
+		if err := rows.Scan(&p.ID, &p.Generation, &p.TargetID, &p.Season, &p.Episode, &p.State, &p.Error, &p.Size, &p.Progress, &p.InFlight,
+			&p.SourceGUID, &p.SourceIndexerID, &p.MediaItemID, &p.Title, &p.Indexer); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -398,11 +489,17 @@ func (d *DB) EndBingeAcquisition(ctx context.Context, planID int64) (int64, erro
 	return n, tx.Commit()
 }
 
+// BingeCancellable is a plan grab not yet downloaded.
+type BingeCancellable struct {
+	ID, MediaItemID int64
+	Season, Episode int // episode 0: a season pack
+}
+
 // BingePlanCancellable returns the plan's grabs not yet downloaded, which a
 // plan's end cancels (§7). A grab already downloaded is left to import, as
 // an ordinary file.
-func (d *DB) BingePlanCancellable(ctx context.Context, planID int64) ([]int64, error) {
-	rows, err := d.R.QueryContext(ctx, `SELECT o.download_id FROM binge_download_origins o
+func (d *DB) BingePlanCancellable(ctx context.Context, planID int64) ([]BingeCancellable, error) {
+	rows, err := d.R.QueryContext(ctx, `SELECT o.download_id, dl.media_item_id, o.season, o.episode FROM binge_download_origins o
  JOIN downloads dl ON dl.id = o.download_id AND dl.generation_key = o.generation
  WHERE o.plan_id = ? AND dl.state IN ('planned','submitting','grabbed','downloading') AND dl.superseded = 0
    AND COALESCE(dl.parked_at, 0) = 0 ORDER BY o.download_id`, planID)
@@ -410,13 +507,13 @@ func (d *DB) BingePlanCancellable(ctx context.Context, planID int64) ([]int64, e
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []int64
+	var out []BingeCancellable
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var c BingeCancellable
+		if err := rows.Scan(&c.ID, &c.MediaItemID, &c.Season, &c.Episode); err != nil {
 			return nil, err
 		}
-		out = append(out, id)
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

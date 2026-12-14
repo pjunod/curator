@@ -1024,6 +1024,9 @@ plan for that show:
   - `floor`
   - `approval`
   - `pack_over_budget`
+  - `library_blocked`: what the library holds at the destination refused a
+    plan grab's import; another release would meet the same verdict, so
+    the episode is searched again only daily (added in curator 0.63.0)
   - `group`, with `waiting_for` naming the members the episode after the
     trail still waits for
   - `invited`: an owner-started plan with no active member yet, whose

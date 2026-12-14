@@ -468,3 +468,149 @@ func TestTheAdminFlagDecidesNothingButEndAndVisibility(t *testing.T) {
 		}
 	}
 }
+
+// Review MUST 1: the trail's next episode is admitted even when the lead's
+// lookahead, earlier in admission order, already filled the budget.
+func TestTheTrailsNextEpisodeIsReachedAfterTheLeadFillsTheBudget(t *testing.T) {
+	c, db := newService(t)
+	withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan, err := c.Start(t.Context(), StartRequest{Person: Person{Issuer: issuer, UserID: "sam", Name: "sam"}, ItemID: item, TmdbID: 9, Invitations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Join(t.Context(), JoinRequest{Person: Person{Issuer: issuer, UserID: "alex", Name: "alex"}, PlanID: plan.ID,
+		Invitation: "inv0", From: &Ep{Season: 1, Episode: 5}}); err != nil {
+		t.Fatal(err)
+	}
+	est := c.episodeEstimate(t.Context(), plan)
+	if _, err := c.Approve(t.Context(), plan.ID, ApproveInput{BudgetBytes: 2 * est}, "Paul"); err != nil {
+		t.Fatal(err)
+	}
+	got := live(targetsOf(t, db, plan.ID))
+	t.Logf("admitted %v", got)
+	if len(got) == 0 || got[0] != 1 {
+		t.Fatalf("sam's E1 (the trail's next) is admitted whatever the lead took: %v", got)
+	}
+	if len(got) > 3 {
+		t.Fatalf("the budget still bounds the rest: %v", got)
+	}
+}
+
+// Review 4: each live target carries the largest exact-episode release it
+// may grab: the budget's room, or twice the expected size when larger.
+func TestTargetsCarryTheirReleaseCap(t *testing.T) {
+	c, db := newService(t)
+	withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 3)
+	est := c.episodeEstimate(t.Context(), plan)
+	for e, x := range targetsOf(t, db, plan.ID) {
+		if x.Live() && x.MaxBytes != 2*est {
+			t.Fatalf("%v: cap %d, want %d (room of one episode, raised to twice the estimate)", e, x.MaxBytes, 2*est)
+		}
+	}
+	if got := episodeCap(10*est, 2*est, est); got != 8*est {
+		t.Fatalf("room wins when larger: %d", got)
+	}
+	if got := episodeCap(est, 5*est, est); got != 2*est {
+		t.Fatalf("over the budget: twice the estimate, never unbounded: %d", got)
+	}
+	if got := episodeCap(0, 5*est, est); got != -1 {
+		t.Fatalf("no budget, no cap: %d", got)
+	}
+}
+
+// Review 3: at the store's floor the worker waits as floor and spends no
+// attempt; the plan says floor.
+func TestTheWorkerWaitsAtTheFloorWithoutSpendingAttempts(t *testing.T) {
+	c, db := newService(t)
+	acq := withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 10)
+	acq.answer = func(acquisition.BingeTarget) (acquisition.BingeOutcome, error) {
+		return acquisition.BingeOutcome{Floor: true, Reason: "below the floor"}, nil
+	}
+	if err := c.ProcessTargets(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e1 := targetsOf(t, db, plan.ID)[Ep{Season: 1, Episode: 1}]
+	if e1.Waiting != WaitingFloor || e1.Attempts != 0 || !e1.NextAt.Equal(c.at.Add(floorWait)) {
+		t.Fatalf("floor: %+v", e1)
+	}
+	if p, _ := c.reconcile(t, plan.ID); p.Waiting != WaitingFloor {
+		t.Fatalf("plan waiting: %q", p.Waiting)
+	}
+	// The next search's finding replaces it.
+	c.at = c.at.Add(floorWait)
+	acq.answer = nil
+	if err := c.ProcessTargets(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if e1 = targetsOf(t, db, plan.ID)[Ep{Season: 1, Episode: 1}]; e1.Waiting != "" {
+		t.Fatalf("waiting reset: %q", e1.Waiting)
+	}
+}
+
+// Review 5: a held or parked grab is still in flight (the planner's
+// predicate), and a target found covered again and again backs off.
+func TestHeldGrabsStayInFlightAndCoveredBacksOff(t *testing.T) {
+	c, db := newService(t)
+	acq := withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 10)
+	ts := targetsOf(t, db, plan.ID)
+	dl := grab(t, db, plan, ts[Ep{Season: 1, Episode: 1}], 1, 1<<30)
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE downloads SET state='held' WHERE id=?`, dl.ID); err != nil {
+		t.Fatal(err)
+	}
+	c.reconcile(t, plan.ID)
+	if e1 := targetsOf(t, db, plan.ID)[Ep{Season: 1, Episode: 1}]; e1.State != sqlite.BingeTargetDownloading || e1.DownloadID != dl.ID {
+		t.Fatalf("a held grab keeps its target: %+v", e1)
+	}
+	acq.answer = func(acquisition.BingeTarget) (acquisition.BingeOutcome, error) {
+		return acquisition.BingeOutcome{Covered: true}, nil
+	}
+	if err := c.ProcessTargets(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e2 := targetsOf(t, db, plan.ID)[Ep{Season: 1, Episode: 2}]
+	if e2.Attempts != 1 || !e2.NextAt.Equal(c.at.Add(backoff(1))) {
+		t.Fatalf("covered backs off: %+v", e2)
+	}
+}
+
+// Review 6: a failed plan grab's release is blocklisted for the show; an
+// import the library refused at the destination stops the target with
+// library_blocked instead.
+func TestFailedGrabsAreBlocklistedAndLibraryBlocksStopTheTarget(t *testing.T) {
+	c, db := newService(t)
+	withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 10)
+	ts := targetsOf(t, db, plan.ID)
+	bad := grab(t, db, plan, ts[Ep{Season: 1, Episode: 1}], 1, 1<<30)
+	blocked := grab(t, db, plan, ts[Ep{Season: 1, Episode: 2}], 2, 1<<30)
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE downloads SET state='failed', error='corrupt', source_guid='g1', source_indexer_id=1 WHERE id=?`, bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE downloads SET state='failed', error=? WHERE id=?`,
+		"publication import_failed: the library blocks the destination; nothing importable", blocked.ID); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := c.reconcile(t, plan.ID)
+	if _, listed, err := db.ReleaseIdentityBlocklistReason(t.Context(), item, 1, "g1"); err != nil || !listed {
+		t.Fatalf("the failed release is blocklisted: %v %v", listed, err)
+	}
+	ts = targetsOf(t, db, plan.ID)
+	if e1 := ts[Ep{Season: 1, Episode: 1}]; e1.State != sqlite.BingeTargetRetrying || e1.Waiting != "" {
+		t.Fatalf("E1 retries: %+v", e1)
+	}
+	e2 := ts[Ep{Season: 1, Episode: 2}]
+	if e2.Waiting != WaitingLibraryBlocked || !e2.NextAt.Equal(c.at.Add(libraryBlockedWait)) {
+		t.Fatalf("E2 stops: %+v", e2)
+	}
+	if p.Waiting != WaitingLibraryBlocked {
+		t.Fatalf("plan waiting: %q", p.Waiting)
+	}
+}

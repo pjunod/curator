@@ -74,8 +74,10 @@ func TestCommitPlacementSetsThePlanIDOnlyForPlanImports(t *testing.T) {
 		name        string
 		replacement string
 		ended       bool
+		replacing   bool
 		want        bool
-	}{{"plan import", "", false, true}, {"upgrade", "op-1", false, false}, {"after the end", "", true, false}} {
+	}{{"plan import", "", false, false, true}, {"upgrade", "op-1", false, false, false}, {"after the end", "", true, false, false},
+		{"in place of a file", "", false, true, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := openTestDB(t)
 			item, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindSeries, Title: "S", IDs: domain.ExternalIDs{TMDB: 1}, Path: t.TempDir(),
@@ -110,13 +112,29 @@ func TestCommitPlacementSetsThePlanIDOnlyForPlanImports(t *testing.T) {
 					t.Fatal(err)
 				}
 				// Its source file, already removed.
-				if _, err := db.W.ExecContext(ctx, `INSERT INTO replacement_operation_files(operation_id,media_file_id,file_generation,source_generation,path,removal_state)
-					VALUES(?,999,'g','','/tv/old.mkv','removed')`, tc.replacement); err != nil {
+				if _, err := db.W.ExecContext(ctx, `INSERT INTO replacement_operation_files(operation_id,media_file_id,file_generation,source_generation,path,removal_state,episode_ids)
+					VALUES(?,999,'g','','/tv/old.mkv','removed',(SELECT json_array(id) FROM episodes WHERE media_item_id=?))`, tc.replacement, item); err != nil {
+					t.Fatal(err)
+				}
+			}
+			full, err := db.GetMediaItemFull(ctx, item)
+			if err != nil {
+				t.Fatal(err)
+			}
+			epID := full.Seasons[0].Episodes[0].ID
+			if tc.replacing {
+				res, err := db.W.ExecContext(ctx, `INSERT INTO media_files(media_item_id,path,size,added_at) VALUES(?,'/tv/owner.mkv',1,0)`, item)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fid, _ := res.LastInsertId()
+				if _, err := db.W.ExecContext(ctx, `INSERT INTO media_file_episodes(media_file_id,episode_id) VALUES(?,?)`, fid, epID); err != nil {
 					t.Fatal(err)
 				}
 			}
 			p := Placement{ID: "p-" + tc.name, DownloadID: dl.ID, SourceGeneration: dl.GenerationKey, SourceTransfer: dl.Transfer,
-				Target: t.TempDir() + "/S01E01.mkv", ItemID: item, Size: 42, State: "prepared", ReplacementOperationID: tc.replacement}
+				Target: t.TempDir() + "/S01E01.mkv", ItemID: item, Size: 42, State: "prepared", ReplacementOperationID: tc.replacement,
+				EpisodeIDs: []int64{epID}}
 			if err := db.PreparePlacement(ctx, p); err != nil {
 				t.Fatal(err)
 			}

@@ -92,7 +92,7 @@ func (s *Service) autoGrab(ctx context.Context, w domain.Wantable, r ports.Relea
 	}
 	season, episode := wantableGrabTarget(w)
 	household, _ := ctx.Value(householdAdmissionKey{}).(householdAdmission)
-	binge, err := s.bingeOrigin(ctx, w, household.ID != 0)
+	binge, err := s.bingeOrigin(ctx, w, household.ID != 0, r.Size)
 	if err != nil {
 		return 0, err
 	}

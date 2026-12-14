@@ -228,6 +228,20 @@ func (s *Service) statusFacts(ctx context.Context, itemID int64, season int) (st
 	if f.item, err = s.db.GetMediaItemFull(ctx, itemID); err != nil {
 		return f, err
 	}
+	if f.item.BingeMode() {
+		// A binge-mode show's checkboxes play no part (ADR 0033 §8): what
+		// it monitors is what its plan is acquiring.
+		acquiring, err := s.bingeAcquiring(ctx, f.item)
+		if err != nil {
+			return f, err
+		}
+		for i := range f.item.Seasons {
+			for j := range f.item.Seasons[i].Episodes {
+				e := &f.item.Seasons[i].Episodes[j]
+				e.Monitored = acquiring[e.ID]
+			}
+		}
+	}
 	if f.item.Kind != domain.KindBook {
 		if f.retained, err = s.db.RetainedPrimaryFiles(ctx, itemID); err != nil {
 			return f, err

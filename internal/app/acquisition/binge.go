@@ -7,6 +7,7 @@ import (
 
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/parser"
+	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
@@ -34,6 +35,9 @@ type BingeTarget struct {
 	// the plan has no budget, so any pack fits).
 	AllowPack  bool
 	PackBudget int64
+	// MaxBytes caps an exact-episode release (negative: no cap): the
+	// budget's room, or twice the episode's expected size when larger.
+	MaxBytes int64
 }
 
 // BingeOutcome is what one search for a target found.
@@ -45,6 +49,9 @@ type BingeOutcome struct {
 	Covered bool
 	// Busy: an offload of the title is running; ask again later.
 	Busy bool
+	// Floor: the plan's store is below its free-space floor; nothing was
+	// searched (ADR 0032 §2).
+	Floor bool
 	// FullPass: every enabled indexer answered the exact-episode search.
 	// EpisodeFound: some exact-episode release was acceptable.
 	FullPass     bool
@@ -77,6 +84,13 @@ func (s *Service) AcquireBingeTarget(ctx context.Context, t BingeTarget) (BingeO
 	if len(enabled) == 0 {
 		return BingeOutcome{}, ErrNoIndexers
 	}
+	root, err := s.db.BingePlanRoot(ctx, t.PlanID)
+	if err != nil {
+		return BingeOutcome{}, err
+	}
+	if root != 0 && s.StoreBelowFloor(ctx, root) {
+		return BingeOutcome{Floor: true, Reason: "the store is below its free-space floor"}, nil
+	}
 	w, err := s.bingeWantable(ctx, item, t)
 	if err != nil {
 		return BingeOutcome{}, err
@@ -101,7 +115,9 @@ func (s *Service) AcquireBingeTarget(ctx context.Context, t BingeTarget) (BingeO
 	// The plan's own backoff, not the regrab cap, paces its retries: a
 	// failed release is blocklisted, so the next pass takes another.
 	proceed := func() error { return nil }
-	tally, err := s.searchAndGrabRecorded(ctx, w, enabled, exactWantedCandidate, noSizeCap, proceed)
+	// The reservation is per title, so it covers the season pack search
+	// below too.
+	tally, err := s.searchAndGrabRecorded(ctx, w, enabled, exactWantedCandidate, t.MaxBytes, proceed)
 	out := BingeOutcome{DownloadID: tally.DownloadID, Grabbed: tally.Grabbed, FullPass: len(tally.Incomplete) == 0,
 		EpisodeFound: tally.Accepted > 0, Reason: tally.TopRejection}
 	if err != nil || out.Grabbed != "" || !t.AllowPack {
@@ -174,10 +190,14 @@ func (s *Service) bringBackForBinge(ctx context.Context, item domain.MediaItem, 
 // bingeOrigin decides the plan origin of an automatic grab. The target
 // worker's grab carries its own. Any other automatic grab of a show in the
 // binge monitor mode — a wanted pass, RSS — belongs to the plan target
-// still waiting for a grab, and is refused when there is none: the show
-// wants exactly what its plan admits (ADR 0033 §8). A person's search
-// (manual), a household target and a replacement grab carry no plan origin.
-func (s *Service) bingeOrigin(ctx context.Context, w domain.Wantable, household bool) (bingeAdmission, error) {
+// still waiting for a grab, and is refused when there is none, when the
+// plan's store is below its free-space floor, or when the release is larger
+// than the target's cap: the show wants exactly what its plan admits (ADR
+// 0033 §8). A person's search (manual), a household target and a
+// replacement grab carry no plan origin. A failure to read the show's mode
+// never fails a grab of a show that is not in binge mode: it is logged and
+// the grab goes ahead without an origin.
+func (s *Service) bingeOrigin(ctx context.Context, w domain.Wantable, household bool, size int64) (bingeAdmission, error) {
 	if b, ok := ctx.Value(bingeAdmissionKey{}).(bingeAdmission); ok {
 		return b, nil
 	}
@@ -191,7 +211,9 @@ func (s *Service) bingeOrigin(ctx context.Context, w domain.Wantable, household 
 	}
 	mode, err := s.db.MediaItemMonitor(ctx, w.MediaItemID())
 	if err != nil {
-		return bingeAdmission{}, err
+		s.log.Warn("binge: could not read a show's monitor mode; grabbing without a plan origin",
+			"item", w.MediaItemID(), "err", logging.SafeErr(err))
+		return bingeAdmission{}, nil
 	}
 	if mode != domain.MonitorBinge {
 		return bingeAdmission{}, nil
@@ -200,14 +222,20 @@ func (s *Service) bingeOrigin(ctx context.Context, w domain.Wantable, household 
 	if !ok || ep.Copy != 0 {
 		return bingeAdmission{}, ErrNotBingeAdmitted
 	}
-	plan, target, found, err := s.db.BingeGrabTarget(ctx, ep.Item, ep.Season, ep.Episode)
+	g, found, err := s.db.BingeGrabTarget(ctx, ep.Item, ep.Season, ep.Episode)
 	if err != nil {
 		return bingeAdmission{}, err
 	}
 	if !found {
 		return bingeAdmission{}, ErrNotBingeAdmitted
 	}
-	return bingeAdmission{plan, target}, nil
+	if g.RootFolderID != 0 && s.StoreBelowFloor(ctx, g.RootFolderID) {
+		return bingeAdmission{}, fmt.Errorf("%w: its store is below its free-space floor", ErrNotBingeAdmitted)
+	}
+	if g.MaxBytes >= 0 && (size <= 0 || size > g.MaxBytes) {
+		return bingeAdmission{}, fmt.Errorf("%w: the release (%d bytes) exceeds what the plan's budget allows (%d)", ErrNotBingeAdmitted, size, g.MaxBytes)
+	}
+	return bingeAdmission{g.PlanID, g.TargetID}, nil
 }
 
 // bingeAcquiring is the binge term of the Mon computation for a show: the
@@ -232,16 +260,43 @@ func (s *Service) bingeAcquiring(ctx context.Context, item domain.MediaItem) (ma
 
 // CancelBingeDownloads cancels a plan's grabs not yet downloaded, as an
 // owner's removal does (§7: ending a plan cancels its grabs not yet
-// imported). A grab already downloaded imports as an ordinary file.
+// imported). A grab already downloaded imports as an ordinary file, and so
+// does one that something else still wants (the show's own monitoring, once
+// the plan's admission is gone): cancelling it would only grab it again.
+// Called after the plan is ended.
 func (s *Service) CancelBingeDownloads(ctx context.Context, planID int64) error {
-	ids, err := s.db.BingePlanCancellable(ctx, planID)
+	grabs, err := s.db.BingePlanCancellable(ctx, planID)
 	if err != nil {
 		return err
 	}
+	s.InvalidateWanted()
+	wanted := map[string]bool{}
+	if len(grabs) > 0 {
+		ws, err := s.Wanted(ctx)
+		if err != nil {
+			return err
+		}
+		for _, w := range ws {
+			switch v := w.(type) {
+			case domain.EpisodeWantable:
+				if v.Copy == 0 {
+					wanted[fmt.Sprintf("%d:%d:%d", v.Item, v.Season, v.Episode)] = true
+					wanted[fmt.Sprintf("%d:%d:0", v.Item, v.Season)] = true
+				}
+			case domain.SeasonWantable:
+				if domain.WantableCopy(v) == 0 {
+					wanted[fmt.Sprintf("%d:%d:0", v.MediaItemID(), v.Season)] = true
+				}
+			}
+		}
+	}
 	var errs []error
-	for _, id := range ids {
-		if err := s.RemoveDownload(ctx, id, true); err != nil {
-			errs = append(errs, fmt.Errorf("download %d: %w", id, err))
+	for _, g := range grabs {
+		if wanted[fmt.Sprintf("%d:%d:%d", g.MediaItemID, g.Season, g.Episode)] {
+			continue
+		}
+		if err := s.RemoveDownload(ctx, g.ID, true); err != nil {
+			errs = append(errs, fmt.Errorf("download %d: %w", g.ID, err))
 		}
 	}
 	s.InvalidateWanted()

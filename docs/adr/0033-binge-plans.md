@@ -228,6 +228,15 @@ and that rule applies again.
     the episode that moves the trail. No other member's next episode is
     exempt, so the lead stalls at the budget (§3) rather than creeping past
     it one episode at a time. The rest of the window waits for space.
+    These episodes are admitted in a pass of their own before the window,
+    so a lookahead that filled the budget earlier in admission order never
+    hides them.
+  - *Decided during build:* each admitted episode carries a release cap:
+    the budget's room, or twice the episode's expected size when that is
+    larger (so an episode admitted over the budget is still grabbed at a
+    normal size). Every automatic grab for the plan honours it, and the
+    store's floor is checked again when a grab is made, not only when an
+    episode is admitted.
 - **At the store's floor** (ADR 0032 §2), every plan on that store stops
   admitting new grabs. Imports already admitted are parked by ADR 0032 §3 as
   any import is.
@@ -281,6 +290,10 @@ So a plan adds:
 - **Automatic retry.** A failed grab blocklists the release and retries the
   target with the next candidate, with backoff. A plan target never waits for
   review.
+  - *Decided during build:* when the library refuses the import at the
+    destination (another release would meet the same verdict), the target
+    is not regrabbed every backoff: it says `library_blocked` and is
+    searched again daily.
 - **A per-file plan id.** `media_files.binge_plan_id` is set at import from
   the grab's origin. Re-match (ADR 0027) keeps it. It is cleared when the file
   is replaced by an upgrade or an owner's Re-acquire, and when the plan ends.
@@ -291,7 +304,12 @@ So a plan adds:
   - the pack fits the remaining budget.
 
   Its extra episodes carry the plan id and follow the trail like any other;
-  they are never offloaded unwatched. A pack that never fits shows
+  they are never offloaded unwatched.
+  - *Decided during build:* a plan grab imports only episodes that have a
+    live target of the plan and no file on disk. A pack never replaces a
+    file the library holds, never brings back an owner-offloaded episode
+    the plan did not admit, and only the files it adds for its targets
+    carry the plan id. A pack that never fits shows
   `waiting: pack_over_budget`. ADR 0024's pack-first rule does not apply.
 - **A new monitor mode, `binge`.** A show added by a plan, or switched to it,
   wants exactly the episodes its plan admits.

@@ -26,7 +26,14 @@
 --
 -- episode_searched: a full exact-episode search pass found no episode
 -- release, so a season pack may now be admitted if it fits the remaining
--- budget (§8). waiting is '' or pack_over_budget (packs exist, none fits).
+-- budget (§8). waiting is why a due target is not grabbing: '' (nothing),
+-- pack_over_budget (packs exist, none fits), floor (its store is below its
+-- free-space floor; no attempt is spent) or library_blocked (what the
+-- library holds at the destination refused the last grab's import, so
+-- another release would meet the same verdict; searched again daily).
+-- max_bytes caps the size of an exact-episode release for it: the budget's
+-- room, or twice the expected size when that is larger (an episode the
+-- trail waits for is admitted over the budget); -1 = no cap (no budget).
 -- acquired: the episode's file was imported from this plan's grab (it
 -- carried the plan id), so a later offload of it is the plan's own and
 -- re-acquiring it for backfill needs no further approval (§11).
@@ -43,7 +50,8 @@ CREATE TABLE binge_targets (
     download_id         INTEGER,
     download_generation TEXT    NOT NULL DEFAULT '',
     episode_searched    INTEGER NOT NULL DEFAULT 0 CHECK (episode_searched IN (0,1)),
-    waiting             TEXT    NOT NULL DEFAULT '' CHECK (waiting IN ('','pack_over_budget')),
+    waiting             TEXT    NOT NULL DEFAULT '' CHECK (waiting IN ('','pack_over_budget','floor','library_blocked')),
+    max_bytes           INTEGER NOT NULL DEFAULT -1,
     acquired            INTEGER NOT NULL DEFAULT 0 CHECK (acquired IN (0,1)),
     last_error          TEXT    NOT NULL DEFAULT '',
     expected_bytes      INTEGER NOT NULL DEFAULT 0 CHECK (expected_bytes >= 0),

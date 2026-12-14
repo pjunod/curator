@@ -422,6 +422,19 @@ func (d *DB) CommitPlacement(ctx context.Context, p Placement) (int64, error) {
 		}
 	}
 	q := d.Write.WithTx(tx)
+	// Whether this placement replaces a primary file already in the library
+	// (at its path, or for one of its episodes), read before the upsert: a
+	// plan grab never tags a file it put in place of one (ADR 0033 §8).
+	epJSON, err := json.Marshal(p.EpisodeIDs)
+	if err != nil {
+		return 0, err
+	}
+	var replacing bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM media_files f WHERE f.media_item_id=? AND f.copy_id IS NULL
+		AND (f.path=? OR EXISTS(SELECT 1 FROM media_file_episodes fe JOIN json_each(?) j ON j.value=fe.episode_id WHERE fe.media_file_id=f.id)))`,
+		p.ItemID, p.Target, string(epJSON)).Scan(&replacing); err != nil {
+		return 0, err
+	}
 	fid, err := q.UpsertMediaFile(ctx, sqlitegen.UpsertMediaFileParams{MediaItemID: sql.NullInt64{Int64: p.ItemID, Valid: p.ItemID != 0}, CopyID: sql.NullInt64{Int64: p.CopyID, Valid: p.CopyID != 0}, Path: p.Target, Size: p.Size, AddedAt: time.Now().UnixMilli()})
 	if err != nil {
 		return 0, err
@@ -452,13 +465,20 @@ func (d *DB) CommitPlacement(ctx context.Context, p Placement) (int64, error) {
 		return 0, ErrNotFound
 	}
 	// The binge plan id comes only from this placement's own grab (ADR 0033
-	// §8): a primary file a plan grab placed carries its plan while the plan
-	// is open; every other placement, an upgrade or an owner's Re-acquire
-	// over the same path included, leaves the file with none.
+	// §8): a new primary file a plan grab placed carries its plan while the
+	// plan is open, when every episode in it is one of the plan's targets
+	// this grab covers (live and waiting, or following this grab). Every
+	// other placement — an upgrade, an owner's Re-acquire, a file put in
+	// place of one already there — leaves the file with none.
 	if _, err = tx.ExecContext(ctx, `UPDATE media_files SET binge_plan_id=(SELECT o.plan_id FROM binge_download_origins o
-		JOIN binge_plans b ON b.id=o.plan_id WHERE o.download_id=? AND o.generation=? AND ?='' AND ?=0
-		AND b.media_item_id=? AND b.state NOT IN ('ended','declined')) WHERE id=?`,
-		p.DownloadID, p.SourceGeneration, p.ReplacementOperationID, p.CopyID, p.ItemID, fid); err != nil {
+		JOIN binge_plans b ON b.id=o.plan_id WHERE o.download_id=? AND o.generation=? AND ?='' AND ?=0 AND ?=0
+		AND b.media_item_id=? AND b.state NOT IN ('ended','declined')
+		AND EXISTS(SELECT 1 FROM media_file_episodes fe WHERE fe.media_file_id=?)
+		AND NOT EXISTS(SELECT 1 FROM media_file_episodes fe JOIN episodes e ON e.id=fe.episode_id WHERE fe.media_file_id=?
+			AND NOT EXISTS(SELECT 1 FROM binge_targets t WHERE t.plan_id=o.plan_id AND t.season=e.season_number AND t.episode=e.episode_number
+				AND (t.download_id=o.download_id OR (t.download_id IS NULL AND t.state NOT IN ('ready','retired'))))))
+		WHERE id=?`,
+		p.DownloadID, p.SourceGeneration, p.ReplacementOperationID, p.CopyID, replacing, p.ItemID, fid, fid, fid); err != nil {
 		return 0, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO media_file_placements(placement_id,media_file_id,file_generation,source_generation,source_transfer,source_payload_generation,source_guid,source_indexer_id,replacement_operation_id,source_file_generation,path,sha256,committed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, p.ID, fid, fileGeneration, p.SourceGeneration, p.SourceTransfer, p.SourcePayloadGeneration, p.SourceGUID, p.SourceIndexerID, p.ReplacementOperationID, p.SourceFileGeneration, p.Target, p.SHA256, time.Now().UnixMilli()); err != nil {

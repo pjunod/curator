@@ -368,6 +368,19 @@ func (s *Service) importDownloadFiles(ctx context.Context, dl sqlite.Download, s
 		scope.Planned = true
 		scope.AllowedEpisodeIDs = allowed
 	}
+	if dl.CopyID == 0 && dl.ReplacementOperationID == "" {
+		// A binge plan grab imports only its targets' episodes that are not
+		// on disk (ADR 0033 §8): a season pack never replaces a file the
+		// library holds, nor brings back an episode the plan did not admit.
+		allowed, binge, e := s.db.BingeImportAllowlist(ctx, dl.ID, dl.GenerationKey)
+		if e != nil {
+			return ImportResult{}, e
+		}
+		if binge {
+			scope.Planned = true
+			scope.AllowedEpisodeIDs = allowed
+		}
+	}
 	if dl.Intent == GrabIntentManualAdditional && item.Kind == domain.KindSeries {
 		if dl.Season < 0 {
 			return ImportResult{}, fmt.Errorf("manual series request has no season scope")
