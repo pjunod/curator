@@ -59,7 +59,7 @@ async function fixture(page: Page) {
     const id = decodeURIComponent(url.pathname.split('/')[5] ?? '')
     if (url.pathname === '/api/v1/activity/storage/dismiss') {
       calls.bulk.push(url.search)
-      const done = operations.filter(o => o.canDismiss && !['running', 'waiting', 'queued'].includes(o.state) && !hidden.has(o.id))
+      const done = operations.filter(o => o.canDismiss && !['running', 'waiting', 'queued', 'needs_review'].includes(o.state) && !hidden.has(o.id))
       done.forEach(o => hidden.add(o.id))
       return route.fulfill({ json: { dismissed: done.length } })
     }
@@ -160,7 +160,9 @@ test('Activity · Storage dismisses every finished row at once and says how many
   await expect(ops.locator('[data-storage-op]')).toHaveCount(4)
   await expect(ops.locator('[data-storage-op="offload:of-bb"]')).toHaveCount(0)
   await expect(ops.locator('[data-storage-op="import:162"]')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Dismiss finished', exact: true })).toBeDisabled()
+  const after = page.getByRole('button', { name: 'Dismiss finished', exact: true })
+  await expect(after).toHaveAttribute('aria-disabled', 'true')
+  await expect(after).toBeFocused()
   expect(calls.bulk).toEqual([''])
   expect(calls.dismissed).toEqual([])
 })

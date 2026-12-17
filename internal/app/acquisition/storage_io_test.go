@@ -562,6 +562,7 @@ func TestDismissFinishedStorage(t *testing.T) {
 	insert("show-failed", "failed", seriesID, "Test Show")
 	insert("dune-done", "complete", movieID, "Dune")
 	insert("dune-live", "deleting", movieID, "Dune")
+	insert("show-review", "needs_review", seriesID, "Test Show")
 	runID, err := db.SaveAfterWatchingRun(ctx, sqlite.AfterWatchingRun{ItemID: seriesID, State: "waiting", Mode: "episodes", WaitDays: 1, Targets: 2})
 	if err != nil {
 		t.Fatal(err)
@@ -585,15 +586,15 @@ func TestDismissFinishedStorage(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("search dune: n=%d err=%v, want 1", n, err)
 	}
-	if got := ids(); !slices.Equal(got, []string{run, "offload:dune-live", "offload:show-done", "offload:show-failed"}) {
+	if got := ids(); !slices.Equal(got, []string{run, "offload:dune-live", "offload:show-done", "offload:show-failed", "offload:show-review"}) {
 		t.Fatalf("after filtered dismiss: %q", got)
 	}
 	n, err = svc.DismissFinishedStorage(ctx, StorageFilter{})
 	if err != nil || n != 2 {
 		t.Fatalf("everything: n=%d err=%v, want 2", n, err)
 	}
-	if got := ids(); !slices.Equal(got, []string{run, "offload:dune-live"}) {
-		t.Fatalf("live work and the waiting run stay: %q", got)
+	if got := ids(); !slices.Equal(got, []string{run, "offload:dune-live", "offload:show-review"}) {
+		t.Fatalf("live work, the waiting run and a row needing review stay: %q", got)
 	}
 	if n, err := svc.DismissFinishedStorage(ctx, StorageFilter{}); err != nil || n != 0 {
 		t.Fatalf("nothing left: n=%d err=%v", n, err)

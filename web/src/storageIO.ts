@@ -209,9 +209,10 @@ export function dismissFinishedStorage(root = 0, search = '') {
   const qs = q.toString()
   return call<{ dismissed: number }>('POST', `/activity/storage/dismiss${qs ? `?${qs}` : ''}`)
 }
-/** The rows Dismiss finished hides: dismissable and no longer live. */
+/** The rows Dismiss finished hides: dismissable, no longer live and not
+ * waiting on a review (the server's finished()). */
 export const finishedOperations = (ops: StorageOperation[]) =>
-  ops.filter(op => op.canDismiss && op.state !== 'running' && op.state !== 'waiting' && op.state !== 'queued')
+  ops.filter(op => op.canDismiss && !['running', 'waiting', 'queued', 'needs_review'].includes(op.state))
 export const dismissedText = (n: number) =>
   n === 0 ? 'Nothing finished to dismiss.' : `${n} finished ${n === 1 ? 'operation' : 'operations'} dismissed.`
 export const cancelStorageOperation = (id: string) => call<void>('POST', `/activity/storage/${encodeURIComponent(id)}/cancel`)

@@ -98,6 +98,7 @@ describe('dismiss finished', () => {
       op({ id: 'after_watching:1', kind: 'after_watching', state: 'waiting', stateLabel: 'Waiting' }),
       op({ id: 'move:1', kind: 'move', state: 'queued', stateLabel: 'Queued', canDismiss: false, canCancel: true }),
       op({ id: 'cleanup:1', kind: 'cleanup', state: 'complete', canDismiss: false }),
+      op({ id: 'offload:review', state: 'needs_review', stateLabel: 'Needs review' }),
     ]
     expect(finishedOperations(ops).map(o => o.id)).toEqual(['offload:done', 'offload:failed'])
   })

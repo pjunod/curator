@@ -94,7 +94,11 @@ export function StorageView({ root, search }: { root: number; search: string }) 
   const { act, notice, setNotice } = useOperationActions(refresh)
   const dismissAll = useMutation({
     mutationFn: () => dismissFinishedStorage(root, search),
-    onSuccess: ({ dismissed }) => { setNotice({ text: dismissedText(dismissed), warning: false, at: Date.now() }); refresh() },
+    // Stay pending until the list is fresh, so the count never goes stale.
+    onSuccess: async ({ dismissed }) => {
+      setNotice({ text: dismissedText(dismissed), warning: false, at: Date.now() })
+      await qc.invalidateQueries({ queryKey: ['storage-activity'] })
+    },
     onError: e => setNotice({ text: `Could not dismiss finished operations: ${(e as Error).message}`, warning: true, at: Date.now() }),
   })
   const data = query.data
@@ -110,8 +114,10 @@ export function StorageView({ root, search }: { root: number; search: string }) 
       <h2>{search || root ? 'No storage activity matches' : 'No storage activity'}</h2>
       <p className="muted">Offloads, imports writing to a store, moves and watch cleanups show here.</p>
     </section>}
-    {data && data.operations.length > 0 && <div className="storage-ops-actions">
-      <button disabled={finished === 0 || act.isPending || dismissAll.isPending} onClick={() => dismissAll.mutate()}>
+    {data && (data.operations.length > 0 || dismissAll.isSuccess) && <div className="storage-ops-actions">
+      {/* aria-disabled, not disabled: a disabled button drops keyboard focus. */}
+      <button aria-disabled={finished === 0 || act.isPending || dismissAll.isPending}
+        onClick={() => { if (finished > 0 && !act.isPending && !dismissAll.isPending) dismissAll.mutate() }}>
         {dismissAll.isPending ? 'Dismissing…' : finished ? `Dismiss finished (${finished})` : 'Dismiss finished'}
       </button>
     </div>}

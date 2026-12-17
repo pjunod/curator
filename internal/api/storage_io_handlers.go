@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -80,6 +81,9 @@ func (s *Server) DismissFinishedStorage(w http.ResponseWriter, r *http.Request, 
 	}
 	n, err := s.deps.Acquisition.DismissFinishedStorage(r.Context(), f)
 	if err != nil {
+		if n > 0 {
+			err = fmt.Errorf("%d dismissed, then: %w", n, err)
+		}
 		s.storageErr(w, err)
 		return
 	}

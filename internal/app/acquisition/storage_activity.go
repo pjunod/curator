@@ -471,7 +471,11 @@ func (s *Service) DismissStorageOperation(ctx context.Context, id string) error 
 }
 
 // DismissFinishedStorage dismisses every finished operation the filter
-// lists (the Storage view's "Dismiss finished"), and reports how many.
+// lists (the Storage view's "Dismiss finished"), and reports how many. It
+// reads the same list as the GET so the rows hidden are the rows shown.
+// Live work and rows that need review stay. A row that was dismissed or
+// restarted since the list was read is skipped; any other error stops the
+// batch and is returned with the count dismissed so far.
 func (s *Service) DismissFinishedStorage(ctx context.Context, f StorageFilter) (int, error) {
 	act, err := s.StorageActivity(ctx, f)
 	if err != nil {
@@ -479,18 +483,24 @@ func (s *Service) DismissFinishedStorage(ctx context.Context, f StorageFilter) (
 	}
 	n := 0
 	for _, op := range act.Operations {
-		if !op.CanDismiss || live(op) {
+		if !finished(op) {
 			continue
 		}
 		if err := s.DismissStorageOperation(ctx, op.ID); err != nil {
-			if errors.Is(err, sqlite.ErrNotFound) {
-				continue // dismissed meanwhile
+			if errors.Is(err, sqlite.ErrNotFound) || errors.Is(err, ErrInvalidOffload) || errors.Is(err, ErrInvalidRematch) {
+				continue // dismissed or restarted meanwhile
 			}
 			return n, err
 		}
 		n++
 	}
 	return n, nil
+}
+
+// finished is a row Dismiss finished hides: dismissable, no longer live,
+// and not waiting on a decision.
+func finished(op StorageOperation) bool {
+	return op.CanDismiss && !live(op) && op.State != "needs_review"
 }
 
 // CancelStorageOperation stops an operation that can be stopped.
