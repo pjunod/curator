@@ -51,17 +51,24 @@ const series = (id: number, title: string, seasons: number[]) => ({
 })
 
 async function fixture(page: Page) {
-  const calls = { dismissed: [] as string[], cancelled: [] as string[], saved: [] as unknown[], previews: [] as unknown[], patches: [] as unknown[] }
+  const hidden = new Set<string>()
+  const calls = { bulk: [] as string[], dismissed: [] as string[], cancelled: [] as string[], saved: [] as unknown[], previews: [] as unknown[], patches: [] as unknown[] }
   let rule: unknown = null
   await page.route('**/api/v1/activity/storage**', async route => {
     const url = new URL(route.request().url())
     const id = decodeURIComponent(url.pathname.split('/')[5] ?? '')
+    if (url.pathname === '/api/v1/activity/storage/dismiss') {
+      calls.bulk.push(url.search)
+      const done = operations.filter(o => o.canDismiss && !['running', 'waiting', 'queued'].includes(o.state) && !hidden.has(o.id))
+      done.forEach(o => hidden.add(o.id))
+      return route.fulfill({ json: { dismissed: done.length } })
+    }
     if (url.pathname.endsWith('/dismiss')) { calls.dismissed.push(id); return route.fulfill({ status: 204, body: '' }) }
     if (url.pathname.endsWith('/cancel')) { calls.cancelled.push(id); return route.fulfill({ status: 204, body: '' }) }
     const root = Number(url.searchParams.get('root') ?? 0)
     const store = stores.find(st => st.rootId === root)?.name
     if (root && !store) return route.fulfill({ json: { stores, operations: [] } })
-    return route.fulfill({ json: { stores, operations: operations.filter(o => !store || o.store === store || o.storeTo === store) } })
+    return route.fulfill({ json: { stores, operations: operations.filter(o => !hidden.has(o.id) && (!store || o.store === store || o.storeTo === store)) } })
   })
   await page.route('**/api/v1/system/io**', route => route.fulfill({ json: {
     app: 'curator', generated_at: new Date().toISOString(),
@@ -140,6 +147,22 @@ test('Activity · Storage shows every store and operation, and its actions answe
   await page.getByLabel('Store', { exact: true }).selectOption({ label: '8t-2' })
   await filtered
   await expect(ops.locator('[data-storage-op]')).toHaveCount(1)
+})
+
+test('Activity · Storage dismisses every finished row at once and says how many', async ({ page }) => {
+  const calls = await fixture(page)
+  await page.goto('/activity#storage')
+  const ops = page.getByLabel('Storage operations')
+  await expect(ops.locator('[data-storage-op]')).toHaveCount(6)
+  const button = page.getByRole('button', { name: 'Dismiss finished (2)' })
+  await button.click()
+  await expect(page.getByRole('status').filter({ hasText: '2 finished operations dismissed.' })).toBeInViewport()
+  await expect(ops.locator('[data-storage-op]')).toHaveCount(4)
+  await expect(ops.locator('[data-storage-op="offload:of-bb"]')).toHaveCount(0)
+  await expect(ops.locator('[data-storage-op="import:162"]')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Dismiss finished', exact: true })).toBeDisabled()
+  expect(calls.bulk).toEqual([''])
+  expect(calls.dismissed).toEqual([])
 })
 
 test('Activity · Disks shows who uses each disk and treats a silent peer as unknown', async ({ page }) => {

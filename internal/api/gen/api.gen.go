@@ -6069,6 +6069,13 @@ type ListStorageActivityParams struct {
 	Search *string `form:"search,omitempty" json:"search,omitempty"`
 }
 
+// DismissFinishedStorageParams defines parameters for DismissFinishedStorage.
+type DismissFinishedStorageParams struct {
+	// Root Only operations on this store (its root folder id).
+	Root   *int64  `form:"root,omitempty" json:"root,omitempty"`
+	Search *string `form:"search,omitempty" json:"search,omitempty"`
+}
+
 // UpdateOwnAccountJSONBody defines parameters for UpdateOwnAccount.
 type UpdateOwnAccountJSONBody = map[string]interface{}
 
@@ -6811,6 +6818,9 @@ type ServerInterface interface {
 	// ListStorageActivity Offloads, imports in flight, moves and watch cleanups, with per-store capacity
 	// (GET /activity/storage)
 	ListStorageActivity(w http.ResponseWriter, r *http.Request, params ListStorageActivityParams)
+	// DismissFinishedStorage Hide every finished storage operation the Storage view lists for this filter
+	// (POST /activity/storage/dismiss)
+	DismissFinishedStorage(w http.ResponseWriter, r *http.Request, params DismissFinishedStorageParams)
 	// CancelStorageOperation Stop a storage operation that can be stopped
 	// (POST /activity/storage/{id}/cancel)
 	CancelStorageOperation(w http.ResponseWriter, r *http.Request, id string)
@@ -7737,6 +7747,52 @@ func (siw *ServerInterfaceWrapper) ListStorageActivity(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListStorageActivity(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DismissFinishedStorage operation middleware
+func (siw *ServerInterfaceWrapper) DismissFinishedStorage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DismissFinishedStorageParams
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissFinishedStorage(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13626,6 +13682,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/io", wrapper.GetSystemIO)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/stores", wrapper.GetStoreMap)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/activity/storage", wrapper.ListStorageActivity)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/storage/dismiss", wrapper.DismissFinishedStorage)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/storage/{id}/dismiss", wrapper.DismissStorageOperation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/storage/{id}/cancel", wrapper.CancelStorageOperation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/library/{id}/storage-activity", wrapper.GetItemStorageActivity)

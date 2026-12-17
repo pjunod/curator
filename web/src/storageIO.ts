@@ -201,6 +201,19 @@ export function getStorageActivity(root = 0, search = '') {
 }
 export const getItemStorageActivity = (id: number) => call<StorageActivity>('GET', `/library/${id}/storage-activity`)
 export const dismissStorageOperation = (id: string) => call<void>('POST', `/activity/storage/${encodeURIComponent(id)}/dismiss`)
+/** Dismisses every finished row the Storage view lists for this filter. */
+export function dismissFinishedStorage(root = 0, search = '') {
+  const q = new URLSearchParams()
+  if (root) q.set('root', String(root))
+  if (search) q.set('search', search)
+  const qs = q.toString()
+  return call<{ dismissed: number }>('POST', `/activity/storage/dismiss${qs ? `?${qs}` : ''}`)
+}
+/** The rows Dismiss finished hides: dismissable and no longer live. */
+export const finishedOperations = (ops: StorageOperation[]) =>
+  ops.filter(op => op.canDismiss && op.state !== 'running' && op.state !== 'waiting' && op.state !== 'queued')
+export const dismissedText = (n: number) =>
+  n === 0 ? 'Nothing finished to dismiss.' : `${n} finished ${n === 1 ? 'operation' : 'operations'} dismissed.`
 export const cancelStorageOperation = (id: string) => call<void>('POST', `/activity/storage/${encodeURIComponent(id)}/cancel`)
 export const getSystemIO = () => call<IOView>('GET', '/system/io?include=peers')
 export const getStoreMap = () => call<{ stores: StoreInfo[] }>('GET', '/system/stores')

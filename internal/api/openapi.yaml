@@ -2149,6 +2149,28 @@ paths:
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
+  /activity/storage/dismiss:
+    post:
+      operationId: dismissFinishedStorage
+      summary: Hide every finished storage operation the Storage view lists for this filter
+      parameters:
+        - name: root
+          in: query
+          description: Only operations on this store (its root folder id).
+          schema: { type: integer, format: int64 }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: How many were dismissed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dismissed]
+                properties:
+                  dismissed: { type: integer }
   /activity/storage/{id}/dismiss:
     post:
       operationId: dismissStorageOperation

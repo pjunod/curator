@@ -8,7 +8,7 @@ import { ActionNotice } from './ActionDialog'
 import { type OffloadRequest } from './api'
 import { StorageIcon, type StorageIconName } from './StorageIcons'
 import {
-  cancelStorageOperation, claimText, dismissStorageOperation, getItemStorageActivity, getStorageActivity, getSystemIO,
+  cancelStorageOperation, claimText, dismissedText, dismissFinishedStorage, dismissStorageOperation, finishedOperations, getItemStorageActivity, getStorageActivity, getSystemIO,
   operationIsWarning, operationStateText, operationStore, operationTime, progressLabel, progressPercent, STATE_LABEL,
   storeCapacityLabel, storeStateLabel, storeUsedPercent, titleOperationDetail,
   type IOClaim, type IODevice, type IOPeer, type StorageOperation, type StorageStoreRow,
@@ -28,8 +28,10 @@ function Track({ percent, warning }: { percent: number; warning?: boolean }) {
 
 export const storageActivityKey = (root: number, search: string) => ['storage-activity', root, search]
 
+type Notice = { text: string; warning: boolean; at: number }
+
 function useOperationActions(onDone: () => void) {
-  const [notice, setNotice] = useState<{ text: string; warning: boolean; at: number } | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
   const act = useMutation({
     mutationFn: ({ op, kind }: { op: StorageOperation; kind: 'dismiss' | 'cancel' }) =>
       kind === 'dismiss' ? dismissStorageOperation(op.id) : cancelStorageOperation(op.id),
@@ -39,7 +41,7 @@ function useOperationActions(onDone: () => void) {
     },
     onError: (e, { op, kind }) => setNotice({ text: `Could not ${kind} ${op.title}: ${(e as Error).message}`, warning: true, at: Date.now() }),
   })
-  return { act, notice }
+  return { act, notice, setNotice }
 }
 
 function StoreRow({ s }: { s: StorageStoreRow }) {
@@ -88,8 +90,15 @@ function OperationRow({ op, busy, onAct }: { op: StorageOperation; busy: boolean
 export function StorageView({ root, search }: { root: number; search: string }) {
   const qc = useQueryClient()
   const query = useQuery({ queryKey: storageActivityKey(root, search), queryFn: () => getStorageActivity(root, search), refetchInterval: 4000, retry: false })
-  const { act, notice } = useOperationActions(() => void qc.invalidateQueries({ queryKey: ['storage-activity'] }))
+  const refresh = () => void qc.invalidateQueries({ queryKey: ['storage-activity'] })
+  const { act, notice, setNotice } = useOperationActions(refresh)
+  const dismissAll = useMutation({
+    mutationFn: () => dismissFinishedStorage(root, search),
+    onSuccess: ({ dismissed }) => { setNotice({ text: dismissedText(dismissed), warning: false, at: Date.now() }); refresh() },
+    onError: e => setNotice({ text: `Could not dismiss finished operations: ${(e as Error).message}`, warning: true, at: Date.now() }),
+  })
   const data = query.data
+  const finished = data ? finishedOperations(data.operations).length : 0
   return <div className="storage-view">
     {notice && <ActionNotice warning={notice.warning} revision={notice.at}>{notice.text}</ActionNotice>}
     {query.isLoading && <p role="status">Loading storage…</p>}
@@ -101,8 +110,13 @@ export function StorageView({ root, search }: { root: number; search: string }) 
       <h2>{search || root ? 'No storage activity matches' : 'No storage activity'}</h2>
       <p className="muted">Offloads, imports writing to a store, moves and watch cleanups show here.</p>
     </section>}
+    {data && data.operations.length > 0 && <div className="storage-ops-actions">
+      <button disabled={finished === 0 || act.isPending || dismissAll.isPending} onClick={() => dismissAll.mutate()}>
+        {dismissAll.isPending ? 'Dismissing…' : finished ? `Dismiss finished (${finished})` : 'Dismiss finished'}
+      </button>
+    </div>}
     {data && data.operations.length > 0 && <div className="storage-card" aria-label="Storage operations">
-      {data.operations.map(op => <OperationRow key={op.id} op={op} busy={act.isPending} onAct={kind => act.mutate({ op, kind })} />)}
+      {data.operations.map(op => <OperationRow key={op.id} op={op} busy={act.isPending || dismissAll.isPending} onAct={kind => act.mutate({ op, kind })} />)}
     </div>}
   </div>
 }

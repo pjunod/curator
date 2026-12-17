@@ -470,6 +470,29 @@ func (s *Service) DismissStorageOperation(ctx context.Context, id string) error 
 	return fmt.Errorf("%w: %s cannot be dismissed", ErrStorageOperation, kind)
 }
 
+// DismissFinishedStorage dismisses every finished operation the filter
+// lists (the Storage view's "Dismiss finished"), and reports how many.
+func (s *Service) DismissFinishedStorage(ctx context.Context, f StorageFilter) (int, error) {
+	act, err := s.StorageActivity(ctx, f)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, op := range act.Operations {
+		if !op.CanDismiss || live(op) {
+			continue
+		}
+		if err := s.DismissStorageOperation(ctx, op.ID); err != nil {
+			if errors.Is(err, sqlite.ErrNotFound) {
+				continue // dismissed meanwhile
+			}
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
 // CancelStorageOperation stops an operation that can be stopped.
 func (s *Service) CancelStorageOperation(ctx context.Context, id string) error {
 	kind, ref, _ := strings.Cut(id, ":")
