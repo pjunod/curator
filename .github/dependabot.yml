@@ -60,6 +60,12 @@ updates:
       - dependency-name: "@types/react-test-renderer"
         update-types:
           - version-update:semver-major
+      # TypeScript is not in bundledNativeModules, but Expo's API gives Doctor
+      # an expected ~ range for it (~6.0.3 on SDK 58), so 7.x fails CI.
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
       # `expo` is the SDK itself: its minors and patches stay within SDK 58,
       # and a major is an SDK upgrade done with `npx expo install --fix`.
       - dependency-name: expo
