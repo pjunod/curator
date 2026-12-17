@@ -30,8 +30,8 @@
     "react-native-zeroconf": "^0.14.0"
   },
   "devDependencies": {
-    "@types/react": "~19.3.0",
-    "@types/react-test-renderer": "^19.3.0",
+    "@types/react": "~19.3.3",
+    "@types/react-test-renderer": "^19.3.1",
     "expo-doctor": "1.21.9",
     "react-test-renderer": "19.3.0",
     "typescript": "~6.0.3",
