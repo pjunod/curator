@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createElement } from 'react'
 import {
-  claimText, operationStateText, operationStore, parseSize, progressLabel, progressPercent, storeCapacityLabel,
+  claimText, dismissedText, finishedOperations, operationStateText, operationStore, parseSize, progressLabel, progressPercent, storeCapacityLabel,
   storeStateLabel, storeUsedPercent, titleOperationDetail, type StorageOperation, type StorageStoreRow,
 } from './storageIO'
 import { names } from './AfterWatching'
@@ -87,5 +87,24 @@ describe('disks and settings', () => {
   })
   it('draws icons as decorative svg', () => {
     expect(renderToStaticMarkup(createElement(StorageIcon, { name: 'archive' }))).toContain('aria-hidden="true"')
+  })
+})
+
+describe('dismiss finished', () => {
+  it('counts only finished rows that can be dismissed', () => {
+    const ops = [
+      op({ id: 'offload:done' }),
+      op({ id: 'offload:failed', state: 'failed', stateLabel: 'Failed' }),
+      op({ id: 'after_watching:1', kind: 'after_watching', state: 'waiting', stateLabel: 'Waiting' }),
+      op({ id: 'move:1', kind: 'move', state: 'queued', stateLabel: 'Queued', canDismiss: false, canCancel: true }),
+      op({ id: 'cleanup:1', kind: 'cleanup', state: 'complete', canDismiss: false }),
+      op({ id: 'offload:review', state: 'needs_review', stateLabel: 'Needs review' }),
+    ]
+    expect(finishedOperations(ops).map(o => o.id)).toEqual(['offload:done', 'offload:failed'])
+  })
+  it('says how many it hid', () => {
+    expect(dismissedText(0)).toBe('Nothing finished to dismiss.')
+    expect(dismissedText(1)).toBe('1 finished operation dismissed.')
+    expect(dismissedText(3)).toBe('3 finished operations dismissed.')
   })
 })

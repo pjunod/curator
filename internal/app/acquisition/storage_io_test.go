@@ -540,6 +540,67 @@ func TestStorageActivityFiltersAndOrders(t *testing.T) {
 	}
 }
 
+// Dismiss finished hides only the finished rows the filter lists: live
+// work, a waiting run and rows outside the filter stay.
+func TestDismissFinishedStorage(t *testing.T) {
+	svc, db, seriesID := setup(t, nil, &fakeClient{})
+	ctx := context.Background()
+	movieID, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindMovie, Title: "Dune", SortTitle: "dune", Year: 2021,
+		IDs: domain.ExternalIDs{TMDB: 438631}, Path: filepath.Join(t.TempDir(), "Dune (2021)")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	insert := func(id, state string, item int64, title string) {
+		t.Helper()
+		if _, err := db.W.ExecContext(ctx, `INSERT INTO offload_operations(operation_id,request_id,fingerprint,state,media_item_id,scope,plan,result,created_at,updated_at)
+			VALUES(?,?,'fp',?,?,'item',?,'{}',?,?)`, id, "req-"+id, state, item, `{"title":"`+title+`","kind":"series"}`, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("show-done", "complete", seriesID, "Test Show")
+	insert("show-failed", "failed", seriesID, "Test Show")
+	insert("dune-done", "complete", movieID, "Dune")
+	insert("dune-live", "deleting", movieID, "Dune")
+	insert("show-review", "needs_review", seriesID, "Test Show")
+	runID, err := db.SaveAfterWatchingRun(ctx, sqlite.AfterWatchingRun{ItemID: seriesID, State: "waiting", Mode: "episodes", WaitDays: 1, Targets: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func() []string {
+		t.Helper()
+		out, err := svc.StorageActivity(ctx, StorageFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, op := range out.Operations {
+			got = append(got, op.ID)
+		}
+		slices.Sort(got)
+		return got
+	}
+	run := "after_watching:" + strconv.FormatInt(runID, 10)
+
+	n, err := svc.DismissFinishedStorage(ctx, StorageFilter{Search: "dune"})
+	if err != nil || n != 1 {
+		t.Fatalf("search dune: n=%d err=%v, want 1", n, err)
+	}
+	if got := ids(); !slices.Equal(got, []string{run, "offload:dune-live", "offload:show-done", "offload:show-failed", "offload:show-review"}) {
+		t.Fatalf("after filtered dismiss: %q", got)
+	}
+	n, err = svc.DismissFinishedStorage(ctx, StorageFilter{})
+	if err != nil || n != 2 {
+		t.Fatalf("everything: n=%d err=%v, want 2", n, err)
+	}
+	if got := ids(); !slices.Equal(got, []string{run, "offload:dune-live", "offload:show-review"}) {
+		t.Fatalf("live work, the waiting run and a row needing review stay: %q", got)
+	}
+	if n, err := svc.DismissFinishedStorage(ctx, StorageFilter{}); err != nil || n != 0 {
+		t.Fatalf("nothing left: n=%d err=%v", n, err)
+	}
+}
+
 func TestStorageOperationRouting(t *testing.T) {
 	svc, _, _ := setup(t, nil, &fakeClient{})
 	ctx := context.Background()

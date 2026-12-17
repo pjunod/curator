@@ -5,6 +5,9 @@
 .storage-row:first-child { border-top:0; }
 .storage-store-row { grid-template-columns:18px minmax(0,220px) minmax(0,1fr) 130px 170px; }
 .storage-path { font-family:var(--font-mono); font-size:11px; color:var(--text-muted); }
+.storage-ops-actions { display:flex; justify-content:flex-end; margin-top:10px; }
+.storage-ops-actions button { font-size:12px; }
+.storage-ops-actions button[aria-disabled="true"] { opacity:.5; cursor:default; }
 .storage-op-row { grid-template-columns:18px minmax(0,1fr) 84px 116px 38px 58px; }
 .storage-title-row { grid-template-columns:18px minmax(0,1fr) auto auto; }
 .storage-device-row { grid-template-columns:18px minmax(0,1fr) 130px 150px minmax(0,1.2fr); }

@@ -188,6 +188,13 @@ func TestStorageActivityEndpoints(t *testing.T) {
 	if code := errorCode(t, r); code != "storage_operation" {
 		t.Fatalf("cancel run code = %q", code)
 	}
+	var dismissed struct {
+		Dismissed *int `json:"dismissed"`
+	}
+	e.post(t, "/api/v1/activity/storage/dismiss?root=1&search=y", "").expect(t, http.StatusOK).into(t, &dismissed)
+	if dismissed.Dismissed == nil || *dismissed.Dismissed != 0 {
+		t.Fatalf("nothing finished to dismiss: %+v", dismissed)
+	}
 	var stores struct {
 		Stores []json.RawMessage `json:"stores"`
 	}
@@ -217,6 +224,7 @@ func TestStorageReadsAreMaintenanceReads(t *testing.T) {
 		"PATCH /api/v1/rootfolders/{id}/storage",
 		"POST /api/v1/activity/storage/{id}/dismiss",
 		"POST /api/v1/activity/storage/{id}/cancel",
+		"POST /api/v1/activity/storage/dismiss",
 	} {
 		if maintenanceReads[p] {
 			t.Errorf("%s writes and must take the maintenance gate", p)

@@ -1617,7 +1617,9 @@ A store is named by its folder; when two stores share a folder name, each
 name takes as much of the path as it needs to differ (`disk1/movies`,
 `disk2/movies`), so adding a store can lengthen an existing store's name.
 Filter by title or store; finished
-rows can be **Dismiss**ed, a queued move **Cancel**led. A title's page shows
+rows can be **Dismiss**ed, a queued move **Cancel**led. **Dismiss finished**
+hides every finished row the current filter lists at once and says how many;
+live work, a waiting watch cleanup and anything that *Needs review* stay. A title's page shows
 its own rows under **Storage activity**, with **Re-acquire** on an offload.
 
 **Disks** shows each device: its stores, NFS latency state, free space and

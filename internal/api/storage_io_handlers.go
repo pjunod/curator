@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -68,6 +69,25 @@ func (s *Server) DismissStorageOperation(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) DismissFinishedStorage(w http.ResponseWriter, r *http.Request, params apigen.DismissFinishedStorageParams) {
+	f := acquisition.StorageFilter{}
+	if params.Root != nil {
+		f.RootID = *params.Root
+	}
+	if params.Search != nil {
+		f.Search = *params.Search
+	}
+	n, err := s.deps.Acquisition.DismissFinishedStorage(r.Context(), f)
+	if err != nil {
+		if n > 0 {
+			err = fmt.Errorf("%d dismissed, then: %w", n, err)
+		}
+		s.storageErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"dismissed": n})
 }
 
 func (s *Server) CancelStorageOperation(w http.ResponseWriter, r *http.Request, id string) {
