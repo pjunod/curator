@@ -33,8 +33,9 @@ updates:
     # The Expo SDK fixes react and react-native (bundledNativeModules), and
     # react-test-renderer and @types/react must match react; Expo Doctor in
     # CI rejects mismatches. They move only with an Expo SDK upgrade via
-    # `npx expo install --fix`. Because these ignores list only update-types,
-    # they skip version updates but not security updates.
+    # `npx expo install --fix`. These ignores list only update-types, never
+    # versions: dependabot-core's IgnoreCondition drops update-types for
+    # security updates, so they skip version updates but not security fixes.
     ignore:
       - dependency-name: react
         update-types:
