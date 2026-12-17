@@ -158,7 +158,7 @@ export function DeliveryLifecycleForDownload({ downloadId }: { downloadId: numbe
     {query.error && <p role="alert" className="error-text">{query.error.message}</p>}
     {cursorStack.length > 1 && <button onClick={() => setCursorStack((stack) => stack.slice(0, -1))}>Newer receipts</button>}
     {query.data?.items.length === 0 && <>
-      <p className="muted">No historical delivery receipt is associated with this attempt. Retained records are under System → Storage.</p>
+      <p className="muted">No historical delivery receipt is associated with this attempt. Retained jobs are under Activity → History.</p>
     </>}
     {query.data?.items.map((receipt) => <DeliveryLifecycleTrace key={receipt.receiptId} receipt={receipt} />)}
     {!!nextBeforeId && <button onClick={() => setCursorStack((stack) => [...stack, nextBeforeId])}>Older receipts</button>}

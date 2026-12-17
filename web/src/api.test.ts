@@ -11,6 +11,8 @@ import {
   resolvePublicationFile,
   searchReleases,
   testIndexer,
+  testIndexerSearch,
+  testIndexerSearchById,
 } from './api'
 
 describe('fmtDuration', () => {
@@ -154,6 +156,31 @@ describe('getDiscoverItems', () => {
       await getDiscoverItems('weird id&page=99', 3)
       expect(seen[0]).toBe('/api/v1/discover/items?list=tmdb-trending-movies&page=1')
       expect(seen[1]).toBe('/api/v1/discover/items?list=weird%20id%26page%3D99&page=3')
+    } finally {
+      globalThis.fetch = orig
+    }
+  })
+})
+
+describe('indexer search test', () => {
+  it('sends the unsaved config with the query, and the saved one by id', async () => {
+    const orig = globalThis.fetch
+    const seen: { url: string; body: unknown }[] = []
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      seen.push({ url, body: JSON.parse(String(init?.body)) })
+      return new Response(JSON.stringify({ query: 'x', count: 0, releases: [], durationMs: 3 }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as typeof fetch
+    try {
+      const indexer = { name: 'x', url: 'http://idx', protocol: 'usenet' as const }
+      const result = await testIndexerSearch(indexer, 'dune')
+      expect(result.count).toBe(0)
+      await testIndexerSearchById(7, '')
+      expect(seen).toEqual([
+        { url: '/api/v1/indexers/search-test', body: { indexer, query: 'dune' } },
+        { url: '/api/v1/indexers/7/search-test', body: { query: '' } },
+      ])
     } finally {
       globalThis.fetch = orig
     }

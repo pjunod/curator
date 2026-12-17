@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,10 +69,13 @@ const (
 
 // StatusStage is one of the six stages.
 type StatusStage struct {
-	Key     string   `json:"key"`
-	State   string   `json:"state"`
-	At      int64    `json:"at,omitempty"` // Unix ms; 0 = no time to show
-	Detail  string   `json:"detail,omitempty"`
+	Key    string `json:"key"`
+	State  string `json:"state"`
+	At     int64  `json:"at,omitempty"` // Unix ms; 0 = no time to show
+	Detail string `json:"detail,omitempty"`
+	// NextAt is when a waiting stage next tries (Unix ms); the client says
+	// "next try 8:38 PM". Times never go in Detail.
+	NextAt  int64    `json:"nextAt,omitempty"`
 	Actions []string `json:"actions,omitempty"`
 }
 
@@ -122,6 +126,7 @@ type StatusHeadline struct {
 	Title  string `json:"title"`
 	Detail string `json:"detail,omitempty"`
 	At     int64  `json:"at,omitempty"`
+	NextAt int64  `json:"nextAt,omitempty"`
 }
 
 // StatusEpisode is one episode's strip, with what its actions work on.
@@ -141,14 +146,26 @@ type StatusEpisode struct {
 
 // StatusSeason is one season's summary over its monitored, aired episodes;
 // its season-pack download is shown here once, not on every episode.
+//
+// Known counts every episode the metadata lists, so a season announced with
+// none yet (Known 0) reads as that rather than as an empty track.
+// NotMonitored counts aired episodes with no file, not offloaded, in a season
+// that is unticked although the series' monitoring mode selects it (see
+// untickedWantedSeason): nothing will acquire them until the season is
+// ticked, and the panel says so instead of a bare "0 of 0". A season the
+// mode leaves out on purpose is not counted.
 type StatusSeason struct {
-	Season   int             `json:"season"`
-	Episodes int             `json:"episodes"`
-	InCinema int             `json:"inCinema"`
-	OnDisk   int             `json:"onDisk"`
-	Active   bool            `json:"active"`
-	Summary  string          `json:"summary"`
-	Download *StatusDownload `json:"download,omitempty"`
+	Season       int             `json:"season"`
+	Episodes     int             `json:"episodes"`
+	Known        int             `json:"known"`
+	NotMonitored int             `json:"notMonitored"`
+	InCinema     int             `json:"inCinema"`
+	OnDisk       int             `json:"onDisk"`
+	Active       bool            `json:"active"`
+	Summary      string          `json:"summary"`
+	Download     *StatusDownload `json:"download,omitempty"`
+	// Search is the season's open comparison, if one is queued or running.
+	Search *OpenSearch `json:"search,omitempty"`
 }
 
 // ItemStatus is GET /library/{id}/status.
@@ -182,15 +199,17 @@ type statusFacts struct {
 	pubFiles   map[int64][]sqlite.PublicationFile
 	deliveries []sqlite.Delivery // newest first
 	imported   time.Time         // the last "imported" history event
+	open       []OpenSearch      // the item's open season comparisons
 
 	byDownload map[int64][]int  // download id → delivery indexes
 	byPath     map[string][]int // expected path → delivery indexes
 	epDLs      map[int64][]int  // episode id → download indexes, newest first
 	dlEps      map[int64]int    // download id → episodes it covers
 	epFiles    map[int64][]domain.MediaFile
-	files      []domain.MediaFile // primary-copy files
-	rematch    *rematchFacts      // the open Re-match touching this item, if any
-	offload    *OffloadStatus     // the open (or newest undismissed) Offload of this item
+	files      []domain.MediaFile // primary-copy files, or retained coverage
+	retained   []sqlite.PrimaryCoverage
+	rematch    *rematchFacts  // the open Re-match touching this item, if any
+	offload    *OffloadStatus // the open (or newest undismissed) Offload of this item
 }
 
 // ItemStatus projects where an item stands. For a series, season < 0 returns
@@ -208,6 +227,25 @@ func (s *Service) statusFacts(ctx context.Context, itemID int64, season int) (st
 	var err error
 	if f.item, err = s.db.GetMediaItemFull(ctx, itemID); err != nil {
 		return f, err
+	}
+	if f.item.BingeMode() {
+		// A binge-mode show's checkboxes play no part (ADR 0033 §8): what
+		// it monitors is what its plan is acquiring.
+		acquiring, err := s.bingeAcquiring(ctx, f.item)
+		if err != nil {
+			return f, err
+		}
+		for i := range f.item.Seasons {
+			for j := range f.item.Seasons[i].Episodes {
+				e := &f.item.Seasons[i].Episodes[j]
+				e.Monitored = acquiring[e.ID]
+			}
+		}
+	}
+	if f.item.Kind != domain.KindBook {
+		if f.retained, err = s.db.RetainedPrimaryFiles(ctx, itemID); err != nil {
+			return f, err
+		}
 	}
 	// Searches: the movie's, or the one season asked for. A season summary
 	// needs none (search never decides "in cinema").
@@ -255,6 +293,11 @@ func (s *Service) statusFacts(ctx context.Context, itemID int64, season int) (st
 	if f.imported, err = s.db.LastHistoryAt(ctx, itemID, "imported"); err != nil {
 		return f, err
 	}
+	if f.item.Kind == domain.KindSeries {
+		if f.open, err = s.OpenSearches(ctx, itemID); err != nil {
+			return f, err
+		}
+	}
 	if f.rematch, err = s.rematchFacts(ctx, itemID, f.item); err != nil {
 		return f, err
 	}
@@ -290,6 +333,13 @@ func (f *statusFacts) index() {
 		}
 	}
 	if f.item.Kind != domain.KindSeries {
+		if len(f.files) == 0 && len(f.retained) != 0 {
+			for _, file := range f.item.Files {
+				if slices.Contains(f.retained, sqlite.PrimaryCoverage{FileID: file.ID}) {
+					f.files = append(f.files, file)
+				}
+			}
+		}
 		return
 	}
 	byNumber := map[[2]int]int64{}
@@ -309,6 +359,16 @@ func (f *statusFacts) index() {
 	for _, file := range f.files {
 		for _, id := range file.EpisodeIDs {
 			f.epFiles[id] = append(f.epFiles[id], file)
+		}
+	}
+	for _, file := range f.item.Files {
+		if file.CopyID == 0 {
+			continue
+		}
+		for _, id := range file.EpisodeIDs {
+			if len(f.epFiles[id]) == 0 && slices.Contains(f.retained, sqlite.PrimaryCoverage{FileID: file.ID, EpisodeID: id}) {
+				f.epFiles[id] = append(f.epFiles[id], file)
+			}
 		}
 	}
 }
@@ -412,7 +472,8 @@ type track struct {
 
 // deliveriesFor is the sub-deliveries that speak for these files: the
 // download's own, unless a later request (Ask cinema to confirm) named the
-// files since; with no download, the newest that names a file.
+// files since. Library scans and confirmation requests keep the latest
+// delivery for each file and host.
 func (f statusFacts) deliveriesFor(dl *sqlite.Download, files []domain.MediaFile) []sqlite.Delivery {
 	var own []sqlite.Delivery
 	newestOwn := -1
@@ -435,7 +496,28 @@ func (f statusFacts) deliveriesFor(dl *sqlite.Download, files []domain.MediaFile
 	}
 	// Indexes are newest first: a smaller index is a newer row.
 	if best >= 0 && (newestOwn < 0 || best < newestOwn) {
-		return []sqlite.Delivery{f.deliveries[best]}
+		selected := map[int]bool{}
+		for _, file := range files {
+			hosts := map[int64]bool{}
+			for _, i := range f.byPath[file.Path] {
+				d := f.deliveries[i]
+				if (newestOwn >= 0 && i >= newestOwn && d.DownloadID != dl.ID) || hosts[d.NotifierID] {
+					continue
+				}
+				hosts[d.NotifierID] = true
+				selected[i] = true
+			}
+		}
+		indices := make([]int, 0, len(selected))
+		for i := range selected {
+			indices = append(indices, i)
+		}
+		sort.Ints(indices)
+		latest := make([]sqlite.Delivery, 0, len(indices))
+		for _, i := range indices {
+			latest = append(latest, f.deliveries[i])
+		}
+		return latest
 	}
 	return own
 }
@@ -728,6 +810,7 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 		paths[f.Path] = true
 	}
 	mine := func(p string) bool { return len(paths) == 0 || paths[p] }
+	outside, confirmed := map[string]bool{}, map[string]bool{}
 	var placed, waiting, refused int
 	var lastVisible int64
 	var refusal string
@@ -735,7 +818,15 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 	var warnings []string
 	pick := dels[0]
 	for _, d := range dels {
-		if d.Status == "failed" && pick.Status != "failed" {
+		if d.RemoteState == ports.ScanOutsideRoots {
+			for _, e := range d.ExpectedFiles {
+				if mine(e.Path) {
+					outside[e.Path] = true
+				}
+			}
+			continue
+		}
+		if pick.RemoteState == ports.ScanOutsideRoots || (d.Status == "failed" && pick.Status != "failed") {
 			pick = d
 		}
 		if len(d.FileResults) > 0 {
@@ -747,6 +838,7 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 				}
 				switch {
 				case r.State == "placed" && r.Matched:
+					confirmed[r.Path] = true
 					placed++
 					at := d.VisibleAt
 					if at == 0 {
@@ -769,7 +861,12 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 		}
 		named := false
 		for _, e := range d.ExpectedFiles {
-			named = named || mine(e.Path)
+			if mine(e.Path) {
+				named = true
+				if d.VisibleAt > 0 {
+					confirmed[e.Path] = true
+				}
+			}
 		}
 		if !named {
 			continue
@@ -784,11 +881,18 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 			waiting++
 		}
 	}
+	for path := range confirmed {
+		delete(outside, path)
+	}
 	c := &StatusCinema{DeliveryID: pick.ID, NotifierID: pick.NotifierID, Status: pick.Status, WaitingOn: pick.WaitingOn,
 		VisibleAt: pick.VisibleAt, ItemIDs: pick.ItemIDs, Error: pick.LastError, Warnings: warnings}
 
 	// Cinema notified.
 	switch {
+	case pick.RemoteState == ports.ScanOutsideRoots:
+		st[4] = StatusStage{Key: StageCinemaNotified, State: StatusTodo, Detail: "path outside the connected Cinema libraries"}
+		st[5] = StatusStage{Key: StageInCinema, State: StatusTodo, Detail: "not confirmed", Actions: confirm}
+		return c
 	case pick.Status == "failed":
 		st[4] = StatusStage{Key: StageCinemaNotified, State: StatusFailed, At: pick.UpdatedAt, Detail: pick.LastError,
 			Actions: []string{ActionResendCinema}}
@@ -807,6 +911,9 @@ func cinemaStages(st []StatusStage, dels []sqlite.Delivery, files []domain.Media
 	case refused > 0:
 		st[5] = StatusStage{Key: StageInCinema, State: StatusFailed, Detail: "cinema skipped " + plural(refused, "file") + ": " + refusal,
 			Actions: []string{ActionResendCinema, ActionConfirmCinema}}
+	case placed > 0 && waiting == 0 && len(outside) > 0:
+		st[5] = StatusStage{Key: StageInCinema, State: StatusTodo,
+			Detail: plural(len(outside), "file") + " outside the connected Cinema libraries", Actions: confirm}
 	case placed > 0 && waiting == 0:
 		d := "confirmed"
 		if itemID != 0 {
@@ -1017,6 +1124,22 @@ func (f statusFacts) episode(e domain.Episode) (StatusEpisode, *sqlite.Download)
 	out := StatusEpisode{EpisodeID: e.ID, Season: e.SeasonNumber, Episode: e.EpisodeNumber, Title: e.Title, WantableID: epWant,
 		Stages: t.stages, Cinema: t.cinema, DownloadID: dlID(dl), InPack: dl != nil && f.dlEps[dl.ID] > 1}
 	out.Summary, out.At = episodeSummary(t.stages, out.InPack)
+	if o := openSearchFor(f.open, 0, e.SeasonNumber); o != nil && dl == nil && e.Monitored {
+		// An open comparison is newer than any search record: it is what
+		// is happening now, not "not searched".
+		// Only for an episode with nothing on disk: whether one on disk is
+		// in this comparison (below target, or a deep one) is not known here.
+		st := &out.Stages[0]
+		if len(files) == 0 {
+			state := StatusWaiting
+			if o.State == SearchComparing {
+				state = StatusActive
+			}
+			*st = StatusStage{Key: StageSearched, State: state, Detail: o.stageDetail(), NextAt: o.NextAt,
+				Actions: []string{ActionInteractiveSearch}}
+			out.Summary, out.At = o.summaryNote(), 0
+		}
+	}
 	return out, dl
 }
 
@@ -1047,7 +1170,8 @@ func episodeSummary(st []StatusStage, inPack bool) (string, int64) {
 // episode's strip.
 func (f statusFacts) season(sn domain.Season, episodes bool) (StatusSeason, []StatusEpisode) {
 	today := f.now.Format("2006-01-02")
-	sum := StatusSeason{Season: sn.Number}
+	sum := StatusSeason{Season: sn.Number, Known: len(sn.Episodes)}
+	untickedWanted := untickedWantedSeason(f.item, sn)
 	var pack *sqlite.Download
 	inPack := 0
 	var eps []StatusEpisode
@@ -1065,6 +1189,9 @@ func (f statusFacts) season(sn domain.Season, episodes bool) (StatusSeason, []St
 				}
 			}
 		}
+		if untickedWanted && !e.Offloaded() && len(f.epFiles[e.ID]) == 0 && e.AirDate != "" && e.AirDate <= today {
+			sum.NotMonitored++
+		}
 		if !counted(e, len(f.epFiles[e.ID]), today) {
 			continue
 		}
@@ -1077,8 +1204,18 @@ func (f statusFacts) season(sn domain.Season, episodes bool) (StatusSeason, []St
 		}
 	}
 	sum.Summary = fmt.Sprintf("%d of %d in cinema", sum.InCinema, sum.Episodes)
+	if sum.Known == 0 {
+		sum.Summary = "no episodes announced yet"
+	}
 	if inPack > 0 {
 		sum.Summary += fmt.Sprintf(" · %d in one season pack", inPack)
+	}
+	if sum.NotMonitored > 0 {
+		sum.Summary += fmt.Sprintf(" · %s aired, not monitored", plural(sum.NotMonitored, "episode"))
+	}
+	if o := openSearchFor(f.open, 0, sn.Number); o != nil {
+		sum.Search = o
+		sum.Summary += " · " + o.summaryNote()
 	}
 	sum.Download = f.statusDownload(pack)
 	return sum, eps
@@ -1117,6 +1254,15 @@ func seriesHeadline(seasons []StatusSeason) StatusHeadline {
 	case total > 0 && in == total:
 		h.State = StatusDone
 	}
+	if h.Detail == "" {
+		for _, s := range seasons {
+			if s.Search != nil {
+				h.Detail = seasonLabel(s.Season) + " " + s.Search.summaryNote()
+				h.NextAt = s.Search.NextAt
+				break
+			}
+		}
+	}
 	return h
 }
 
@@ -1147,6 +1293,10 @@ func (s *Service) CancelAndBlocklist(ctx context.Context, id int64) error {
 // ErrNothingToConfirm: the item has no files, or no notifier reports to
 // Cinema.
 var ErrNothingToConfirm = errors.New("nothing to confirm")
+
+// ErrNoCinema: no enabled Cinema notifier reports imports, so there is
+// nobody to ask. It is an ErrNothingToConfirm.
+var ErrNoCinema = fmt.Errorf("%w: no enabled cinema notifier with import notifications on", ErrNothingToConfirm)
 
 // ConfirmInCinema asks Cinema to scan the item's folders (or one episode's)
 // with its current files as the expected files, through the same outbox an
@@ -1204,7 +1354,7 @@ func (s *Service) ConfirmInCinema(ctx context.Context, itemID, episodeID int64) 
 		}
 	}
 	if len(subs) == 0 {
-		return 0, fmt.Errorf("%w: no enabled cinema notifier with import notifications on", ErrNothingToConfirm)
+		return 0, ErrNoCinema
 	}
 	if err := s.db.EnqueueDeliveries(ctx, subs); err != nil {
 		return 0, err

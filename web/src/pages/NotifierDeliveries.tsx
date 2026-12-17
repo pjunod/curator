@@ -62,6 +62,7 @@ const PILL: Record<Delivery['status'], string> = {
 // hour after the import reads "warning" — surfaced, still being retried.
 export function statusLabel(d: Delivery): { text: string; pill: string } {
   if (d.status === 'pending' && d.warning) return { text: 'warning', pill: 'pill-warning' }
+  if (d.status === 'ok' && d.remoteState === 'outside_roots') return { text: 'skipped', pill: 'pill-neutral' }
   if (d.status === 'ok' && d.visibleAt) return { text: 'visible', pill: 'pill-ok' }
   return { text: d.status, pill: PILL[d.status] }
 }
@@ -76,8 +77,8 @@ export function NotifierDeliveries({ id }: { id: number }) {
     refetchInterval: 5000,
   })
   // A failed row is not the end of it. A transient failure is retried without
-  // end, so a failed row is one Cinema refused for good (a key without its
-  // scope, a directory outside its roots); once that is fixed it is fine to
+  // end, so a failed row is one Cinema refused for good (for example a key
+  // without its scope). Once that is fixed it is fine to
   // send again — from here, with the same key and a fresh scan attempt.
   const refresh = () => qc.invalidateQueries({ queryKey: ['deliveries', id] })
   const retryOne = useMutation({

@@ -84,7 +84,7 @@ describe('ItemStatusPanel (mobile)', () => {
   it("acts on an episode alone: Search now targets its wantable and Retry import its download", async () => {
     const sk = ['searched', 'downloading', 'processed', 'moved', 'cinema_notified', 'in_cinema']
     const season = status({ kind: 'series', active: false, stages: undefined, download: undefined,
-      seasons: [{ season: 4, episodes: 2, inCinema: 0, onDisk: 0, active: false, summary: '0 of 2 in cinema' }],
+      seasons: [{ season: 4, episodes: 2, known: 2, notMonitored: 0, inCinema: 0, onDisk: 0, active: false, summary: '0 of 2 in cinema' }],
       episodes: [
         { episodeId: 201, season: 4, episode: 1, wantableId: 'episode:7:4:1', summary: 'not searched', inPack: false,
           stages: sk.map((key, i) => ({ key, state: 'todo', actions: i === 0 ? ['search'] : undefined })) as ItemStatus['stages'] & object },

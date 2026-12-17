@@ -59,6 +59,8 @@ test('add a series with hydrated seasons and episodes', async ({ page }) => {
   // Appears twice now: the season summary and the Status completeness pill.
   await expect(page.getByText('0/2 on disk').first()).toBeVisible()
   await page.locator('.item-seasons > details > summary').click()
+  // Every season starts collapsed; open the one this test uses.
+  await page.getByRole('button', { name: /Season 1\b/ }).click()
   await expect(page.getByRole('cell', { name: 'Pilot' })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'Finale' })).toBeVisible()
 })

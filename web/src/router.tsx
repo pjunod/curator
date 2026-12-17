@@ -16,7 +16,6 @@ import { useQuery } from '@tanstack/react-query'
 import { GlobalSearch } from './globalsearch'
 import { useIsMobile } from './useIsMobile'
 import { useViewportChromeScrollPadding } from './viewportChrome'
-import { Dashboard } from './pages/Dashboard'
 import { SystemPage } from './pages/System'
 import { LibraryPage } from './pages/Library'
 import { AddMediaPage } from './pages/AddMedia'
@@ -29,6 +28,7 @@ import { CalendarPage } from './pages/Calendar'
 import type { CalendarSearch } from './pages/Calendar'
 import { LoginPage } from './pages/Login'
 import { WantedPage } from './pages/Wanted'
+import { BingesPage, BingeRequestsBadge } from './pages/Binges'
 import type { MediaKind } from './api'
 import { getHealth, getStatus, getSignInInfo, getCurrentAccount } from './api'
 import {
@@ -144,11 +144,9 @@ function MobileShell(props: { overall: string; version: string; children: React.
           <div className="sheet-backdrop" onClick={() => setSheet(false)} />
           <div className="more-sheet" role="dialog" aria-label="More">
             <GlobalSearch />
-            <nav className="sheet-nav"><Link to="/requests">Requests</Link><Link to="/account">Account</Link>
+            <nav className="sheet-nav"><Link to="/requests">Requests<BingeRequestsBadge /></Link><Link to="/account">Account</Link>
               <Link to="/calendar" activeProps={{ className: 'active' }}>Calendar</Link>
-              <Link to="/dashboard" activeProps={{ className: 'active' }}>
-                Dashboard
-              </Link>
+              <Link to="/binges" activeProps={{ className: 'active' }}>Binges</Link>
               <Link to="/system" activeProps={{ className: 'active' }}>
                 System
                 {props.overall !== 'ok' && <span className={`dot dot-${props.overall}`} aria-label={props.overall} />}
@@ -216,19 +214,19 @@ function OwnerLayout() {
           <Link to="/discover" activeProps={{ className: 'active' }}>
             Discover
           </Link>
-          <Link to="/requests" activeProps={{className:'active'}}>Requests</Link>
+          <Link to="/requests" activeProps={{className:'active'}}>Requests<BingeRequestsBadge /></Link>
           <Link to="/account" activeProps={{className:'active'}}>Account</Link>
           <Link to="/wanted" activeProps={{ className: 'active' }}>
             Wanted
+          </Link>
+          <Link to="/binges" activeProps={{ className: 'active' }}>
+            Binges
           </Link>
           <Link to="/calendar" activeProps={{ className: 'active' }}>
             Calendar
           </Link>
           <Link to="/activity" activeProps={{ className: 'active' }}>
             Activity
-          </Link>
-          <Link to="/dashboard" activeProps={{ className: 'active' }}>
-            Dashboard
           </Link>
           <Link to="/system" activeProps={{ className: 'active' }}>
             System
@@ -261,12 +259,6 @@ const libraryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: LibraryPage,
-})
-
-const dashboardRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/dashboard',
-  component: Dashboard,
 })
 
 interface MediaDetailSearch {
@@ -328,6 +320,12 @@ const wantedRoute = createRoute({
   component: WantedPage,
 })
 
+const bingesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/binges',
+  component: BingesPage,
+})
+
 const calendarRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/calendar',
@@ -373,7 +371,6 @@ const accessRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   libraryRoute,
-  dashboardRoute,
   mediaDetailRoute,
   addRoute,
   discoverRoute,
@@ -382,6 +379,7 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   joinRoute,
   wantedRoute,
+  bingesRoute,
   calendarRoute,
   activityRoute,
   importsRoute,

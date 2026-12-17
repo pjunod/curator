@@ -1592,7 +1592,10 @@ paths:
   /indexers/test:
     post:
       operationId: testIndexer
-      summary: Test an indexer config (t=caps)
+      summary: Reachability test for an unsaved indexer config
+      description: >-
+        Sends a fresh t=caps request, which costs no API hits. Fails unless the
+        indexer answers with capabilities now; a cached snapshot does not count.
       requestBody:
         required: true
         content:
@@ -1608,6 +1611,67 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+
+  /indexers/search-test:
+    post:
+      operationId: testIndexerSearch
+      summary: Search test for an unsaved indexer config
+      description: >-
+        Runs one real search (t=search, the config's categories) and reports
+        what came back. A blank query asks for the latest releases. A config
+        with the endpoint and API key of a saved indexer is charged as that
+        indexer's search test.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerSearchTestInput" }
+      responses:
+        "200":
+          description: The indexer answered the search.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IndexerSearchTestResult" }
+        "400":
+          description: Search failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /indexers/{id}/search-test:
+    post:
+      operationId: testIndexerSearchById
+      summary: Search test for a saved indexer with its stored credentials
+      description: >-
+        Runs one real search with the saved config. Like a manual search, it
+        is charged to the indexer's interactive request allowance and refused
+        while a provider retry delay is running.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerSearchTestQuery" }
+      responses:
+        "200":
+          description: The indexer answered the search.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IndexerSearchTestResult" }
+        "400":
+          description: Search failed, or the request allowance or a retry delay refused it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /indexers/{id}:
     patch:
@@ -1655,7 +1719,7 @@ paths:
   /indexers/{id}/test:
     post:
       operationId: testIndexerById
-      summary: Test a saved indexer with its stored credentials
+      summary: Reachability test for a saved indexer with its stored credentials
       parameters:
         - name: id
           in: path
@@ -2037,6 +2101,163 @@ paths:
             application/json:
               schema: { type: object, additionalProperties: true }
 
+  /system/io:
+    get:
+      operationId: getSystemIO
+      summary: Shared disk I/O view (ADR 0032), advisory only
+      description: >
+        Curator's device map, its live claims and the NFS latency state it
+        observes per store. Field names are snake_case: this is the
+        cross-app contract peers (Cinema) read. With include=peers, each
+        configured peer's last report is added; a peer older than 60 s is
+        unknown and never blocks anything.
+      parameters:
+        - name: include
+          in: query
+          schema: { type: string, enum: [peers] }
+      responses:
+        "200":
+          description: Devices, claims and, on request, peers.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /system/stores:
+    get:
+      operationId: getStoreMap
+      summary: Every library store with its device, free-space floor and import limit
+      responses:
+        "200":
+          description: The cached store map; settings that are not set show their automatic value.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /activity/storage:
+    get:
+      operationId: listStorageActivity
+      summary: Offloads, imports in flight, moves and watch cleanups, with per-store capacity
+      parameters:
+        - name: root
+          in: query
+          description: Only operations on this store (its root folder id).
+          schema: { type: integer, format: int64 }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Live work first, then recent finished work.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /activity/storage/{id}/dismiss:
+    post:
+      operationId: dismissStorageOperation
+      summary: Hide a finished storage operation
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Dismissed. }
+        "404": { description: No such operation. }
+        "409": { description: The operation cannot be dismissed. }
+  /activity/storage/{id}/cancel:
+    post:
+      operationId: cancelStorageOperation
+      summary: Stop a storage operation that can be stopped
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Stop requested. }
+        "404": { description: No such operation. }
+        "409": { description: The operation cannot be stopped. }
+  /library/{id}/storage-activity:
+    get:
+      operationId: getItemStorageActivity
+      summary: Storage operations for one title
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: This title's offloads, imports, moves and watch cleanups.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /library/{id}/after-watching:
+    get:
+      operationId: getAfterWatching
+      summary: A show's after-watching rule and what it would do now
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: The rule (null keeps every episode), its plan and the known Cinema users.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+    put:
+      operationId: putAfterWatching
+      summary: Set a show's after-watching rule
+      description: >
+        Saving needs acknowledged=true: what the rule offloads is deleted
+        from this server like any offload.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: The saved rule and its plan.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400": { description: Invalid rule or acknowledgement missing. }
+        "404": { description: No such show. }
+    delete:
+      operationId: deleteAfterWatching
+      summary: Keep every episode of this show
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Rule removed. }
+  /library/{id}/after-watching/preview:
+    post:
+      operationId: previewAfterWatching
+      summary: Dry run of an unsaved after-watching rule
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: What the rule would offload right now; nothing changes.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400": { description: Invalid rule. }
+  /rootfolders/{id}/storage:
+    patch:
+      operationId: updateRootFolderStorage
+      summary: Set a store's device, free-space floor and import concurrency
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: The store as the map now sees it.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400": { description: Invalid settings. }
+        "404": { description: No such store. }
   /activity/selections:
     post:
       operationId: createActivitySelection
@@ -3376,7 +3597,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/OffloadOperation" }
         "400":
-          description: Invalid request (no requestId or fingerprint, no such scope).
+          description: Invalid request (no requestId or fingerprint, no such scope, or a requestId starting with `binge:`, which binge plan offloads reserve).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -4234,6 +4455,158 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /binge/plans:
+    get:
+      operationId: listBingePlans
+      summary: Every binge plan, open ones first (owner)
+      description: >
+        ADR 0033. Each plan carries its frozen policy, members with their
+        next episode and pause date, lead, trail, window in admission order
+        and the default budget estimate. A complete plan also carries
+        `episodes` (see GET /binge/plans/{id}), whose kept episodes say why
+        it is still open.
+      responses:
+        "200": { description: The plans. }
+    post:
+      operationId: createBingePlan
+      summary: Start a plan in Curator, approved by that act (owner, ADR 0033 §11)
+      description: >
+        Members are Cinema people Curator has seen in identified watch events
+        (GET /binge/people); the first is the requester. Each is `invited`,
+        not active: they count for nothing until their own `binge_join`
+        accepts, and until someone has, the plan is `dormant` with waiting
+        `invited` and no dormancy clock. The show is added to the library,
+        unmonitored, when Curator does not have it, before the plan is
+        created, so a show that cannot be added leaves no plan behind.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BingePlanStart' }
+      responses:
+        "200": { description: The approved plan. }
+        "400": { description: No members, an unknown person, or an invalid policy value. }
+        "409": { description: The show already has an open plan. }
+        "503": { description: The show could not be added to the library. }
+  /binge/defaults:
+    get:
+      operationId: getBingeDefaults
+      summary: What approving or starting a plan for a show would freeze (owner, ADR 0033 §11)
+      description: >
+        The settings and defaults shown before the owner commits: the root
+        folder and profile an approval would freeze (rootFolderId 0 when
+        neither the owner nor the show names one), pause days, lookahead,
+        keep-after, the expected episode size and the budget estimate (§6),
+        under the profile given or the default one. With `planId`, a
+        pending plan of that show, `reacquire` lists the episodes the owner
+        offloaded inside its members' windows, which approving it
+        re-acquires (§6); otherwise it is empty.
+      parameters:
+        - { name: tmdbId, in: query, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: profileId, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: planId, in: query, required: false, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        "200": { description: The defaults and estimate. }
+        "400": { description: No show, an unknown profile, or a plan for another show. }
+        "404": { description: No such plan. }
+  /binge/people:
+    get:
+      operationId: listBingePeople
+      summary: Cinema people seen in identified watch events (owner)
+      description: >
+        Who an owner-started plan can name: (user id, current name, last
+        seen) from the connected Cinema's identified watches. Empty without a
+        Cinema connection.
+      responses:
+        "200": { description: The people. }
+  /binge/plans/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      operationId: getBingePlan
+      summary: One binge plan (owner)
+      description: >
+        The plan as GET /binge/plans gives it, plus, for an open plan,
+        `episodes`, each regular episode's state as binge_status gives it
+        (contract §4.8, with `waiting_for` on a kept episode), and
+        `holders`, the count of non-member holds that still hold. When the
+        episode states cannot be read the plan comes without them.
+      responses:
+        "200": { description: The plan. }
+        "404": { description: No such plan. }
+    patch:
+      operationId: updateBingePlan
+      summary: Change an open plan's pause days or budget (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BingePlanUpdate' }
+      responses:
+        "200": { description: The updated plan. }
+        "400": { description: Pause days outside 7-90 or a budget that is not positive. }
+        "409": { description: The plan is over. }
+  /binge/plans/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: approveBingePlan
+      summary: Approve a pending plan, freezing its policy (owner, ADR 0033 §11)
+      description: >
+        A show Curator does not have is added first, unmonitored, so only the
+        plan will want its episodes.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BingePlanApproval' }
+      responses:
+        "200": { description: The approved plan. }
+        "409": { description: The plan is not pending, or the show already has an open plan. }
+        "503": { description: The show could not be added to the library. }
+  /binge/plans/{id}/decline:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: declineBingePlan
+      summary: Decline a pending plan with a reason Cinema shows (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BingePlanDecline' }
+      responses:
+        "200": { description: The declined plan. }
+        "409": { description: The plan is not pending. }
+  /binge/plans/{id}/end:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: endBingePlan
+      summary: End an open plan; its files stay as ordinary library files (owner)
+      responses:
+        "200": { description: The ended plan. }
+        "409": { description: The plan is already over. }
+  /binge/plans/{id}/members/{memberId}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      - { name: memberId, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: approveBingeMember
+      summary: Approve a pending join (owner, ADR 0033 §2)
+      responses:
+        "200": { description: The plan with the member active. }
+        "409": { description: The member is not a pending join, or the plan is over. }
+  /binge/plans/{id}/members/{memberId}/decline:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      - { name: memberId, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: declineBingeMember
+      summary: Decline a pending join (owner)
+      responses:
+        "200": { description: The plan with the join declined. }
+        "409": { description: The member is not a pending join, or the plan is over. }
+
   /webhooks/plurx:
     post:
       operationId: plurxWebhook
@@ -4246,7 +4619,12 @@ paths:
         `reacquire` is the one acting event: an admin in plurx asked for an
         offloaded title back, so Monarr clears offloaded inside the scope and
         searches (ADR 0028); `reacquire_status` reads where that stands. Both
-        answer `{matched, mediaItemId, state}`.
+        answer `{matched, mediaItemId, state}`. Binge plans (ADR 0033,
+        contract §4.8): `binge_start`, `binge_join`, `binge_leave`,
+        `binge_end`, `holder` and `binge_sync` answer the plan's `state`;
+        `binge_status` is a direct read of a show's plan, or of the asker's
+        plans (those they are invited to marked `invited: true`) and
+        `plan_shows` when no show ids are given.
       requestBody:
         required: true
         content:
@@ -4268,15 +4646,27 @@ paths:
                   mediaItemId: { type: integer, format: int64 }
                   state:
                     type: string
-                    enum: [searching, downloading, importing, on_disk, not_offloaded, offloading, offloaded, not_found]
                     description: >
-                      reacquire and reacquire_status only. `offloading`: an Offload of
-                      that scope is running (deleting or stopping), nothing came back
-                      yet. `offloaded`: still offloaded and the Re-acquire has not started
-                      (a status read, or the title was busy; ask again).
+                      reacquire and reacquire_status: searching, downloading, importing,
+                      on_disk, not_offloaded, offloading, offloaded or not_found.
+                      `offloading`: an Offload of that scope is running (deleting or
+                      stopping), nothing came back yet. `offloaded`: still offloaded and
+                      the Re-acquire has not started (a status read, or the title was
+                      busy; ask again). Plan events and binge_status (contract §4.8):
+                      the plan's state (pending_approval, active, caught_up, dormant,
+                      complete, ended, declined) or `none`. A reply to a binge event
+                      without `state` means a Curator without binge plans.
                   message: { type: string }
         "400":
           description: Unusable payload.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: >
+            The event names another Cinema, or a plan event's identity cannot
+            be verified (no Cinema connection, another issuer, or no user_id),
+            or binge_end comes from someone other than the requester.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -4395,6 +4785,19 @@ paths:
                 items:
                   $ref: "#/components/schemas/WantedItem"
 
+  /acquisition/searches:
+    get:
+      operationId: listOpenSearches
+      summary: Season searches that are queued or running
+      description: >
+        Activity's Searches view. Searching now first, then ones waiting,
+        then the queue in run order. At most 500.
+      responses:
+        "200":
+          description: Open season searches.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenSearchList" }
   /wanted/searches:
     get:
       operationId: listWantedSearches
@@ -5373,15 +5776,18 @@ components:
 
     SeriesMonitorMode:
       type: string
-      enum: [all, latest, future, new_seasons, first_season, none]
+      enum: [all, latest, future, new_seasons, first_season, none, binge]
       description: >
         Persistent series policy. Applying a mode resets existing selections.
         All selects everything; latest selects the latest and later seasons;
         future selects episodes airing today or later; new_seasons selects
         seasons after the last season started before today; first_season selects only
         the lowest regular season (season 1 when none is known yet) and later seasons
-        arrive unmonitored, ready to monitor or Re-acquire; none clears selections.
-        Specials start unmonitored. Refresh preserves manual selections.
+        arrive unmonitored, ready to monitor or Re-acquire; none clears selections;
+        binge (ADR 0033 §8) wants exactly the episodes the show's open binge plan
+        admits and nothing else, whatever the checkboxes say, and nothing at all
+        once the plan ends. Specials start unmonitored. Refresh preserves manual
+        selections.
 
     MonitorRequest:
       type: object
@@ -5549,6 +5955,10 @@ components:
           type: string
         inLibrary:
           type: boolean
+        libraryItemId:
+          type: integer
+          format: int64
+          description: The library title this result already is, when inLibrary (movies and series).
         bookTypes:
           type: array
           items: { $ref: "#/components/schemas/BookType" }
@@ -6178,6 +6588,47 @@ components:
           description: Local API-call allowance per rolling day; zero means unlimited. Provider retry delays still apply.
         enabled: { type: boolean, default: true }
 
+    IndexerSearchTestQuery:
+      type: object
+      properties:
+        query:
+          type: string
+          description: Search terms; blank asks for the latest releases.
+
+    IndexerSearchTestInput:
+      type: object
+      required: [indexer]
+      properties:
+        indexer: { $ref: "#/components/schemas/IndexerInput" }
+        query:
+          type: string
+          description: Search terms; blank asks for the latest releases.
+
+    IndexerSearchTestRelease:
+      type: object
+      required: [title, size]
+      properties:
+        title: { type: string }
+        size: { type: integer, format: int64 }
+        publishDate: { type: string, format: date-time }
+        seeders:
+          type: integer
+          description: Present only when the indexer reported seeders.
+
+    IndexerSearchTestResult:
+      type: object
+      required: [query, count, releases, durationMs]
+      properties:
+        query: { type: string, description: The terms searched; blank for latest releases. }
+        count:
+          type: integer
+          description: Releases that matched, as the indexer reported; when it reports no total, those on the one page returned.
+        releases:
+          type: array
+          description: The first few releases returned, as a sample.
+          items: { $ref: "#/components/schemas/IndexerSearchTestRelease" }
+        durationMs: { type: integer, format: int64 }
+
     Indexer:
       allOf:
         - $ref: "#/components/schemas/IndexerInput"
@@ -6557,6 +7008,7 @@ components:
         mediaItemId: { type: integer, format: int64 }
         copyId: { type: integer, format: int64, description: Target copy or edition; 0 = the primary. }
         removeOriginal: { type: boolean }
+        qualitySource: { $ref: "#/components/schemas/StatedSource" }
         files:
           type: array
           minItems: 1
@@ -6720,6 +7172,7 @@ components:
         title: { type: string }
         detail: { type: string }
         at: { type: integer, format: int64, description: Unix ms the client formats beside the title. }
+        nextAt: { type: integer, format: int64, description: Unix ms an open search next tries; the client shows "next try". }
 
     StatusStage:
       type: object
@@ -6729,6 +7182,7 @@ components:
         state: { type: string, enum: [done, active, waiting, failed, todo] }
         at: { type: integer, format: int64, description: Unix ms; absent when there is no time to show. }
         detail: { type: string }
+        nextAt: { type: integer, format: int64, description: Unix ms a waiting stage next tries; the client shows "next try". }
         actions:
           type: array
           description: Actions that apply to this stage.
@@ -6781,15 +7235,53 @@ components:
 
     StatusSeason:
       type: object
-      required: [season, episodes, inCinema, onDisk, active, summary]
+      required: [season, episodes, known, notMonitored, inCinema, onDisk, active, summary]
       properties:
         season: { type: integer }
         episodes: { type: integer }
+        known: { type: integer, description: Every episode the metadata lists; 0 means announced with none yet. }
+        notMonitored: { type: integer, description: Regular episodes that have aired with no file and are not offloaded or selected. }
         inCinema: { type: integer }
         onDisk: { type: integer }
         active: { type: boolean }
         summary: { type: string }
         download: { $ref: "#/components/schemas/StatusDownload" }
+        search: { $ref: "#/components/schemas/OpenSearch" }
+
+    OpenSearch:
+      type: object
+      description: >
+        A season search (comparison) that is queued or running. Read-only
+        projection of the job and its stored deferral reason (ADR 0024).
+      required: [jobId, mediaItemId, title, copyId, season, askedBy, state, reason, detail, answered, indexers, releases]
+      properties:
+        jobId: { type: integer, format: int64 }
+        mediaItemId: { type: integer, format: int64 }
+        title: { type: string }
+        copyId: { type: integer, format: int64 }
+        season: { type: integer }
+        askedBy: { type: string, enum: [you, automatic, backlog, retry] }
+        state: { type: string, enum: [comparing, waiting, queued] }
+        position: { type: integer, description: Place in line of a queued search, from 1. }
+        reason:
+          type: string
+          description: Stable code for why it is waiting; empty while comparing.
+          enum: ["", provider_backoff, allowance_spent, behind_comparison, capacity, active_downloads, indexer_retry, library_changed, restarting, regrab, promoted, next_epoch, other]
+        detail: { type: string, description: The reason in the panel's words. }
+        indexer: { type: string, description: The indexer being waited for, if any. }
+        answered: { type: integer, description: Indexers that have answered the season query. }
+        indexers: { type: integer }
+        releases: { type: integer, description: Releases seen so far. }
+        nextAt: { type: integer, format: int64, description: Unix ms it next tries; absent when not waiting on time. }
+        since: { type: integer, format: int64, description: Unix ms the search started. }
+
+    OpenSearchList:
+      type: object
+      required: [searches]
+      properties:
+        searches:
+          type: array
+          items: { $ref: "#/components/schemas/OpenSearch" }
 
     StatusEpisode:
       type: object
@@ -6842,6 +7334,11 @@ components:
             target that disappeared, changed reason, reached its re-grab cap,
             or was left by cancellation.
           enum: [unmonitored, downloading, no_longer_wanted, reason_changed, regrab_capped, cancelled, queued, compared_recently]
+        search:
+          $ref: "#/components/schemas/OpenSearch"
+        alreadyOpen:
+          type: boolean
+          description: The season search was already open before this press; the press joined it.
         seen:
           type: integer
           description: Distinct releases the indexers returned for this target.
@@ -6948,6 +7445,17 @@ components:
             one filesystem; copy, verify and remove across volumes).
             Standalone imports of loose files only; refused for a file inside
             a runner delivery.
+        qualitySource: { $ref: "#/components/schemas/StatedSource" }
+
+    StatedSource:
+      type: string
+      enum: [remux, bluray, webdl, webrip, hdtv, dvd]
+      description: >
+        The source a person states for files they import by hand, such as a
+        disc they ripped. Recorded as set by hand (provenance manual), which
+        a later re-measure keeps unless the file proves implausible.
+        Resolution is never stated; it is measured. Absent leaves the
+        source to the name, the release and the probe.
 
     ManualImportAccepted:
       type: object
@@ -7071,8 +7579,9 @@ components:
         event:
           type: string
           description: >
-            `watched` (the default), `reacquire`, or `reacquire_status`. An
-            event this build does not know is accepted and dropped.
+            `watched` (the default), `started`, `unwatched`, `skipped`,
+            `reacquire`, or `reacquire_status`. An event this build does not
+            know is accepted and dropped.
         kind:
           type: string
           enum: [movie, episode, show, season]
@@ -7091,13 +7600,140 @@ components:
         watched_at:
           type: integer
           format: int64
-          description: Unix seconds. Required for `watched`.
+          description: Unix seconds. Old Cinemas send this on `watched`; newer ones send `at`.
+        at:
+          type: integer
+          format: int64
+          description: Unix seconds the change happened (contract §4.8). Wins over watched_at.
+        seq:
+          type: integer
+          format: int64
+          description: >
+            Strictly increasing per (user_id, show). A watch event not newer
+            than the last applied to that person and episode is dropped with
+            `applied: false`.
+        issuer:
+          type: string
+          description: >
+            Cinema's issuer UUID. A watch event whose issuer is not the
+            connected Cinema, or that arrives with no Cinema connection
+            configured, cannot be verified and is kept by username only.
+        user_id:
+          type: string
+          description: >
+            The user's permanent wire UUID. People are keyed by
+            (issuer, user_id); without it the event comes from an old Cinema
+            and is kept by username.
+        source:
+          type: string
+          enum: [playback, mark]
+          description: On `watched`, how it happened.
         user:
           type: string
           description: >
-            The plurx username. Per the §11.1 decision the signal is per-user;
-            this is plurx's user, not a Monarr account, and Monarr does not
-            create one.
+            The Cinema username, for display. Per the §11.1 decision the
+            signal is per-user; this is Cinema's user, not a Curator account,
+            and Curator does not create one.
+        plan_id:
+          type: integer
+          format: int64
+          description: binge_join, binge_leave, binge_end and binge_sync name the plan.
+        admin:
+          type: boolean
+          description: >
+            Binge events and binge_status: Cinema asserts the sender is a
+            Cinema admin. Trusted as far as the identity is (Cinema holds the
+            API key) and only with a verified identity: an admin may end a
+            plan and sees members, positions and waiting_for.
+        from:
+          $ref: '#/components/schemas/BingeEpisodeRef'
+        invitations:
+          type: integer
+          description: binge_start only. How many invitations Cinema sent; never who.
+        invitation:
+          type: string
+          description: >
+            binge_join only. The invitation id being accepted. A person the
+            owner invited when starting the plan in Curator accepts by joining
+            without one.
+        holder_ref:
+          type: string
+          description: holder only. Cinema's HMAC of the plan and the user; names no one.
+        finished:
+          type: boolean
+          description: holder only. The non-member finished the episode.
+        members:
+          type: array
+          description: binge_sync only. One entry per member.
+          items: { $ref: '#/components/schemas/BingeSyncMember' }
+
+    BingeEpisodeRef:
+      type: object
+      required: [season, episode]
+      properties:
+        season: { type: integer }
+        episode: { type: integer }
+
+    BingeSyncMember:
+      type: object
+      required: [user_id, seq]
+      properties:
+        user_id: { type: string }
+        seq: { type: integer, format: int64 }
+        from: { $ref: '#/components/schemas/BingeEpisodeRef' }
+        watched:
+          type: array
+          items: { type: array, items: { type: integer } }
+        skipped:
+          type: array
+          items: { type: array, items: { type: integer } }
+        in_progress:
+          type: array
+          items: { type: array, items: { type: integer } }
+
+    BingePlanUpdate:
+      type: object
+      properties:
+        pauseDays: { type: integer, minimum: 7, maximum: 90 }
+        budgetBytes: { type: integer, format: int64, minimum: 1 }
+
+    BingePlanApproval:
+      type: object
+      properties:
+        rootFolderId: { type: integer, format: int64, minimum: 0 }
+        profileId: { type: integer, format: int64, minimum: 0 }
+        budgetBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 0 or absent takes the estimate (budgetEstimate on the plan).
+        pauseDays: { type: integer, minimum: 7, maximum: 90 }
+
+    BingePlanStart:
+      type: object
+      required: [tmdbId, members]
+      properties:
+        tmdbId: { type: integer, format: int64, minimum: 1 }
+        members:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [userId]
+            properties:
+              userId: { type: string }
+              name: { type: string }
+              from: { $ref: '#/components/schemas/BingeEpisodeRef' }
+        rootFolderId: { type: integer, format: int64, minimum: 0 }
+        profileId: { type: integer, format: int64, minimum: 0 }
+        budgetBytes: { type: integer, format: int64, minimum: 0 }
+        pauseDays: { type: integer, minimum: 7, maximum: 90 }
+
+    BingePlanDecline:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
 
     PipelineSummary:
       type: object
@@ -7272,7 +7908,7 @@ components:
         remoteRequestId: { type: string, description: Cinema's request id after it queued the scan. }
         remoteState:
           type: string
-          description: queued, running, done or failed, as Cinema last reported the request.
+          description: queued, running, done or failed for a request, or outside_roots when the host declined to scan the path.
         waitingOn:
           type: string
           description: What Cinema says the queued request is waiting on (full_scan:<library>, heavy_lane:<holder>, root_unreadable:<path>, queue_position:<n>).
@@ -7751,6 +8387,12 @@ components:
             The in-memory importer state. `queued` means the job was accepted
             and is waiting for one of the bounded import workers; `running`
             means a worker owns it. Absent means no importer owns this row.
+        importWait:
+          type: string
+          description: >
+            Why a queued import has not started: its store is below its
+            free-space floor, or its disk is saturated or at its import
+            limit (ADR 0032). Absent when nothing is holding it.
         importControl: { $ref: "#/components/schemas/ImportAttemptStatus" }
         importRetryAttempts: { type: integer, minimum: 0 }
         importBlockedSince: { type: string, format: date-time }

@@ -73,10 +73,153 @@ type ActivitySelection struct {
 	CreatedAt int64
 }
 
+type AfterWatchingRule struct {
+	MediaItemID    int64
+	Mode           string
+	Keep           int64
+	Watchers       string
+	ChosenUsers    string
+	WaitDays       int64
+	AcknowledgedAt int64
+	CreatedAt      int64
+	UpdatedAt      int64
+}
+
+type AfterWatchingRun struct {
+	ID          int64
+	MediaItemID int64
+	State       string
+	Mode        string
+	WaitDays    int64
+	Targets     int64
+	Detail      string
+	StartedAt   int64
+	UpdatedAt   int64
+	DismissedAt int64
+}
+
 type AppMetum struct {
 	Key       string
 	Value     string
 	UpdatedAt int64
+}
+
+type BingeDownloadOrigin struct {
+	DownloadID     int64
+	Generation     string
+	PlanID         int64
+	TargetID       sql.NullInt64
+	Season         int64
+	Episode        int64
+	CreatedAt      int64
+	RunnerPriority sql.NullInt64
+}
+
+type BingeHold struct {
+	PlanID    int64
+	HolderRef string
+	Season    int64
+	Episode   int64
+	Finished  int64
+	LastAt    int64
+}
+
+type BingeMember struct {
+	ID             int64
+	PlanID         int64
+	Issuer         string
+	UserID         string
+	DisplayName    string
+	FromSeason     int64
+	FromEpisode    int64
+	State          string
+	JoinedBy       string
+	Invitation     string
+	LastActivityAt int64
+	ClockMs        int64
+	ClockTickedAt  int64
+	JoinedAt       int64
+	PausedAt       int64
+	LeftAt         int64
+	UpdatedAt      int64
+}
+
+type BingePlan struct {
+	ID                   int64
+	MediaItemID          sql.NullInt64
+	TmdbID               int64
+	State                string
+	Waiting              string
+	WaitingFor           string
+	Issuer               string
+	ConnectionGeneration int64
+	RequesterUserID      string
+	RequesterName        string
+	Invitations          int64
+	InvitationsUsed      int64
+	RootFolderID         int64
+	ProfileID            int64
+	Lookahead            int64
+	KeepAfter            int64
+	WaitPlaybackSecs     int64
+	WaitMarkSecs         int64
+	PauseDays            int64
+	SkipDays             int64
+	BudgetBytes          int64
+	ApprovedBy           string
+	ApprovedAt           int64
+	DormantSince         int64
+	AcceptedAt           int64
+	DormantPrompt        int64
+	AddedShow            int64
+	EndedAt              int64
+	EndReason            string
+	DeclinedReason       string
+	CreatedAt            int64
+	UpdatedAt            int64
+	EndedBy              string
+}
+
+type BingeReacquire struct {
+	PlanID  int64
+	Season  int64
+	Episode int64
+}
+
+type BingeSync struct {
+	PlanID      int64
+	UserID      string
+	Seq         int64
+	FromSeason  int64
+	FromEpisode int64
+	Watched     string
+	Skipped     string
+	InProgress  string
+	SnapshotAt  int64
+	ReceivedAt  int64
+}
+
+type BingeTarget struct {
+	ID                 int64
+	PlanID             int64
+	MediaItemID        int64
+	Season             int64
+	Episode            int64
+	State              string
+	Attempts           int64
+	NextAt             int64
+	DownloadID         sql.NullInt64
+	DownloadGeneration string
+	EpisodeSearched    int64
+	Waiting            string
+	MaxBytes           int64
+	Acquired           int64
+	LastError          string
+	ExpectedBytes      int64
+	Revision           int64
+	CreatedAt          int64
+	UpdatedAt          int64
+	Priority           int64
 }
 
 type Blocklist struct {
@@ -86,6 +229,11 @@ type Blocklist struct {
 	Indexer      string
 	Reason       string
 	CreatedAt    int64
+}
+
+type CinemaConfirmSweep struct {
+	MediaItemID int64
+	SweptAt     int64
 }
 
 type CinemaConnection struct {
@@ -645,6 +793,7 @@ type MediaFile struct {
 	SourceIndexerID         int64
 	SourceFileGeneration    string
 	HdrTier                 string
+	BingePlanID             sql.NullInt64
 }
 
 type MediaFileEpisode struct {
@@ -777,21 +926,22 @@ type NotifierDelivery struct {
 }
 
 type OffloadOperation struct {
-	OperationID string
-	RequestID   string
-	Fingerprint string
-	State       string
-	MediaItemID int64
-	Scope       string
-	Plan        string
-	Result      string
-	FilesTotal  int64
-	BytesTotal  int64
-	BytesFreed  int64
-	LastError   string
-	CreatedAt   int64
-	UpdatedAt   int64
-	DismissedAt int64
+	OperationID        string
+	RequestID          string
+	Fingerprint        string
+	State              string
+	MediaItemID        int64
+	Scope              string
+	Plan               string
+	Result             string
+	FilesTotal         int64
+	BytesTotal         int64
+	BytesFreed         int64
+	LastError          string
+	CreatedAt          int64
+	UpdatedAt          int64
+	DismissedAt        int64
+	AfterWatchingRunID int64
 }
 
 type OffloadOperationFile struct {
@@ -820,14 +970,30 @@ type PipelineTiming struct {
 	Note       string
 }
 
-type PlurxWatched struct {
-	ID          int64
+type PlurxWatchSeq struct {
+	Issuer      string
+	UserID      string
 	MediaItemID int64
-	Username    string
-	Season      int64
-	Episode     int64
-	WatchedAt   int64
-	CreatedAt   int64
+	Seq         int64
+}
+
+type PlurxWatched struct {
+	ID             int64
+	MediaItemID    int64
+	Issuer         string
+	UserID         string
+	LegacyUsername string
+	Username       string
+	Season         int64
+	Episode        int64
+	StartedAt      int64
+	WatchedAt      int64
+	UnwatchedAt    int64
+	SkippedAt      int64
+	WatchSource    string
+	LastSeq        int64
+	CreatedAt      int64
+	UpdatedAt      int64
 }
 
 type Publication struct {
@@ -1033,11 +1199,24 @@ type ReplacementStorageIdentityPin struct {
 	PinnedAt            int64
 }
 
+type RetainedPrimaryFile struct {
+	MediaItemID           int64
+	MediaFileID           int64
+	EpisodeID             int64
+	FileGeneration        string
+	RemovedFileID         int64
+	RemovedFileGeneration string
+}
+
 type RootFolder struct {
-	ID      int64
-	Path    string
-	AddedAt int64
-	Kind    string
+	ID                int64
+	Path              string
+	AddedAt           int64
+	Kind              string
+	DeviceID          string
+	DeviceKind        string
+	FreeFloorBytes    sql.NullInt64
+	ImportConcurrency sql.NullInt64
 }
 
 type RunnerClientInstance struct {

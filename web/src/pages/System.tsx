@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { useLocation } from '@tanstack/react-router'
-import { SystemStorage } from './SystemStorage'
 import '../Activity.css'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { BusEvent } from '../api'
@@ -199,14 +197,11 @@ function useEventStream(): { events: BusEvent[]; connected: boolean } {
 }
 
 export function SystemPage() {
-  const location = useLocation()
-  const [tab, setTab] = useState<'diagnostics' | 'storage'>(location.hash.replace(/^#/, '') === 'storage' ? 'storage' : 'diagnostics')
-  useEffect(() => { setTab(location.hash.replace(/^#/, '') === 'storage' ? 'storage' : 'diagnostics') }, [location.hash])
   const qc = useQueryClient()
   const health = useQuery({ queryKey: ['health'], queryFn: getHealth, refetchInterval: 30_000 })
   const completed = useQuery({
     queryKey: ['completed-inventory'], queryFn: getCompletedInventory,
-    enabled: tab === 'diagnostics' && !!health.data?.checks.some(check => check.name === 'completed-folders' && check.status === 'warning' && check.message?.includes('entries need attention')),
+    enabled: !!health.data?.checks.some(check => check.name === 'completed-folders' && check.status === 'warning' && check.message?.includes('entries need attention')),
     refetchInterval: 30_000,
   })
   const tasks = useQuery({ queryKey: ['tasks'], queryFn: getTasks, refetchInterval: 5_000 })
@@ -227,9 +222,6 @@ export function SystemPage() {
         <h1>System</h1>
       </header>
 
-      <nav className="system-tabs" aria-label="System sections"><button aria-pressed={tab === 'diagnostics'} onClick={() => setTab('diagnostics')}>Diagnostics</button><button aria-pressed={tab === 'storage'} onClick={() => setTab('storage')}>Storage</button></nav>
-      {tab === 'storage' && <SystemStorage />}
-      <div hidden={tab !== 'diagnostics'}>
       <ConnectionsCard />
 
       <section className="panel">
@@ -256,7 +248,7 @@ export function SystemPage() {
                     <div key={entry.path}>{entry.receipts?.length ? entry.receipts.map(receipt =>
                       <a key={receipt.downloadId} href={`/activity?job=${receipt.downloadId}#attention`}>{receipt.title}</a>) : entry.path}
                       {' · '}{fmtBytes(entry.bytes)} · {entry.reason}</div>))}
-                  <a href="/system#storage">Review storage</a>
+                  <a href="/settings#library-folders">Manage storage folders</a>
                 </>}</td>
                 <td className="muted">{fmtRelative(c.checkedAt)}</td>
               </tr>
@@ -366,7 +358,6 @@ export function SystemPage() {
           </ul>
         )}
       </section>
-      </div>
     </>
   )
 }

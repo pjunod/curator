@@ -383,6 +383,8 @@ export interface SearchResult {
   overview: string
   posterPath: string
   inLibrary: boolean
+  /** The library title this result already is (movies and series). */
+  libraryItemId?: number
   /** Book editions already present for this Open Library work. */
   bookTypes?: BookType[]
 }
@@ -790,6 +792,15 @@ export interface Quality {
   display: string
 }
 
+const EBOOK_SOURCES = new Set(['pdf', 'mobi', 'azw3', 'epub'])
+const AUDIOBOOK_SOURCES = new Set(['mp3', 'wma', 'aac', 'ogg', 'opus', 'm4a', 'm4b', 'flac', 'wav'])
+/** The book medium a profile's target source belongs to; undefined for video. */
+export const bookTypeForSource = (source: string): BookType | undefined => {
+  if (EBOOK_SOURCES.has(source)) return 'ebook'
+  if (AUDIOBOOK_SOURCES.has(source)) return 'audiobook'
+  return undefined
+}
+
 /**
  * A profile is a target, an optional floor, and an upgrades switch (ADR 0014).
  * `sentence` is rendered by the server so every surface describes a profile
@@ -958,6 +969,24 @@ export interface Indexer extends IndexerInput {
   id: number
 }
 
+/** One release from an indexer search test, as a sample of what came back. */
+export interface IndexerSearchTestRelease {
+  title: string
+  size: number
+  publishDate?: string
+  /** Present only when the indexer reported seeders. */
+  seeders?: number
+}
+
+/** What an indexer search test found: the count and the first few releases. */
+export interface IndexerSearchTestResult {
+  /** The terms searched; blank means the latest releases. */
+  query: string
+  count: number
+  releases: IndexerSearchTestRelease[]
+  durationMs: number
+}
+
 export interface PathMapping {
   remote: string // path prefix as the download client reports it
   local: string // the same location as Curator sees it
@@ -1098,6 +1127,8 @@ export interface QueueItem {
   importPath?: string
   /** Whether the bounded Curator importer is waiting for a worker or owns one. */
   importState?: 'queued' | 'running'
+  /** Why a queued import has not started: a store floor, a saturated disk or its import limit (ADR 0032). */
+  importWait?: string
   importRetryAttempts?: number
   importBlockedSince?: string
   importRetryAt?: string
@@ -1208,10 +1239,23 @@ export interface ScannedPublication {
 
 export interface EpisodeTarget { path: string; season: number; episodes: number[] }
 
+/** Sources a person may state for files they import by hand (a disc they
+ *  ripped, say). Resolution is never stated: Curator measures it. */
+export const STATED_SOURCES = [
+  { value: 'remux', label: 'Remux (lossless disc copy)' },
+  { value: 'bluray', label: 'Blu-ray (re-encoded)' },
+  { value: 'webdl', label: 'WEB-DL' },
+  { value: 'webrip', label: 'WEBRip' },
+  { value: 'hdtv', label: 'HDTV' },
+  { value: 'dvd', label: 'DVD' },
+] as const
+export type StatedSource = (typeof STATED_SOURCES)[number]['value']
+
 export interface ImportPlanRequest {
   mediaItemId: number
   copyId?: number
   removeOriginal?: boolean
+  qualitySource?: StatedSource
   files: { path: string; season?: number; episodes?: number[] }[]
 }
 
@@ -1247,6 +1291,8 @@ export interface ManualImportRequest {
   reviewLegacyFiles?: CompletedFileSelection[]
   /** A series file's chosen episode(s), per selected path. */
   episodeTargets?: EpisodeTarget[]
+  /** The source the person states for these files; recorded as set by hand. */
+  qualitySource?: StatedSource
   /** Remove each loose source once its library copy is placed. */
   removeOriginal?: boolean
 }
@@ -1268,6 +1314,12 @@ export const updateIndexerBudget = (id: number, dailyRequestCap: number) => send
 export const addIndexer = (i: IndexerInput) => send<Indexer>('POST', '/indexers', i)
 export const testIndexer = (i: IndexerInput) => send('POST', '/indexers/test', i)
 export const testIndexerById = (id: number) => send('POST', `/indexers/${id}/test`)
+/** Search test for an unsaved config: one real search, uncharged (no saved row). */
+export const testIndexerSearch = (indexer: IndexerInput, query: string) =>
+  send<IndexerSearchTestResult>('POST', '/indexers/search-test', { indexer, query })
+/** Search test for a saved indexer, charged to its interactive allowance. */
+export const testIndexerSearchById = (id: number, query: string) =>
+  send<IndexerSearchTestResult>('POST', `/indexers/${id}/search-test`, { query })
 export const testDownloadClientById = (id: number) => send('POST', `/downloadclients/${id}/test`)
 export const deleteIndexer = (id: number) => send('DELETE', `/indexers/${id}`)
 export const getDownloadClients = () => get<DownloadClientConfig[]>('/downloadclients')
@@ -1851,6 +1903,37 @@ export function composeHostPort(host: string, port: string): string {
   return `${scheme}${hostPart}:${p}${rest}`
 }
 
+export type OpenSearchAskedBy = 'you' | 'automatic' | 'backlog' | 'retry'
+export type OpenSearchState = 'comparing' | 'waiting' | 'queued'
+
+/** A season search (comparison) that is queued or running. */
+export interface OpenSearch {
+  jobId: number
+  mediaItemId: number
+  title: string
+  copyId: number
+  season: number
+  askedBy: OpenSearchAskedBy
+  state: OpenSearchState
+  position?: number
+  /** Stable code for why it is waiting; empty while comparing. */
+  reason: string
+  /** The reason in the panel's words. */
+  detail: string
+  indexer?: string
+  answered: number
+  indexers: number
+  releases: number
+  /** Unix ms it next tries. */
+  nextAt?: number
+  /** Unix ms the search started. */
+  since?: number
+}
+
+export interface OpenSearchList {
+  searches: OpenSearch[]
+}
+
 export interface AutoSearchTarget {
   wantableId: string
   label: string
@@ -1862,6 +1945,10 @@ export interface AutoSearchTarget {
   error?: string
   // Indexers that could not be fully searched, as "name: reason".
   incomplete?: string[]
+  /** The season's open search, when it has one. */
+  search?: OpenSearch
+  /** The season search was already open before this press. */
+  alreadyOpen?: boolean
 }
 
 export interface AutoSearchResult {
@@ -1869,6 +1956,7 @@ export interface AutoSearchResult {
   targets: AutoSearchTarget[]
 }
 
+export const getOpenSearches = () => get<OpenSearchList>('/acquisition/searches')
 export const autoSearchItem = (id: number) =>
   send<AutoSearchResult>('POST', `/library/${id}/autosearch`)
 export const refreshLibraryItem = (id: number, match?: { previousTmdbId: number; tmdbId: number }) =>
@@ -2356,6 +2444,8 @@ export interface StatusStage {
   state: StatusState
   at?: number
   detail?: string
+  /** Unix ms a waiting stage next tries. */
+  nextAt?: number
   actions?: StatusAction[]
 }
 
@@ -2398,11 +2488,16 @@ export interface StatusAttempt {
 export interface StatusSeason {
   season: number
   episodes: number
+  /** Every episode the metadata lists; 0 = announced with none yet. */
+  known: number
+  /** Aired, no file, not offloaded, and not selected: nothing will acquire these. */
+  notMonitored: number
   inCinema: number
   onDisk: number
   active: boolean
   summary: string
   download?: StatusDownload
+  search?: OpenSearch
 }
 
 export interface StatusEpisode {
@@ -2425,7 +2520,7 @@ export interface ItemStatus {
   generatedAt: number
   active: boolean
   done: boolean
-  headline: { state: StatusState; title: string; detail?: string; at?: number }
+  headline: { state: StatusState; title: string; detail?: string; at?: number; nextAt?: number }
   stages?: StatusStage[]
   download?: StatusDownload
   cinema?: StatusCinema
@@ -2535,3 +2630,108 @@ export const startCinemaSignIn=()=>send<{url:string}>('POST','/auth/cinema/start
 
 export const getHouseholdSeeds=(q='',offset=0)=>get<{items:HouseholdTitle[];hasMore:boolean}>(`/household/discovery/seeds?q=${encodeURIComponent(q)}&offset=${offset}`)
 export const getHouseholdShelf=(kind:'movie'|'series',tmdbId:number,shelf:'related'|'collection')=>get<{title:string;items:HouseholdTitle[]}>(`/household/discovery/shelf?kind=${kind}&tmdbId=${tmdbId}&shelf=${shelf}`)
+
+// ---- Binge plans (ADR 0033): the owner's screens ----
+
+export interface BingeEp { season: number; episode: number }
+export type BingePlanState = 'pending_approval' | 'active' | 'caught_up' | 'dormant' | 'complete' | 'ended' | 'declined'
+export type BingeMemberState = 'pending' | 'active' | 'paused' | 'left' | 'declined' | 'invited'
+export interface BingeMember {
+  id: number
+  planId: number
+  userId: string
+  name: string
+  fromSeason: number
+  fromEpisode: number
+  state: BingeMemberState
+  /** requester | invitation | approved | request (a pending join) */
+  joinedBy: string
+  lastActivity: string
+  next: BingeEp | null
+  pausesAt: string | null
+}
+/** One regular episode's state, as binge_status gives it (contract §4.8). */
+export interface BingeEpisode {
+  season: number
+  episode: number
+  state: 'ready' | 'kept' | 'downloading' | 'offloaded' | 'searching' | 'waiting_space' | 'not_aired' | 'not_in_window' | string
+  reason?: string
+  progress?: number
+  air_date?: string
+  waiting_for?: string[]
+}
+export interface BingePlan {
+  id: number
+  mediaItemId: number
+  tmdbId: number
+  title: string
+  state: BingePlanState
+  waiting: string
+  /** Cinema user ids the episode after the trail waits for (waiting: group). */
+  waitingFor?: string[]
+  requesterUserId: string
+  requesterName: string
+  invitations: number
+  invitationsUsed: number
+  rootFolderId: number
+  profileId: number
+  lookahead: number
+  keepAfter: number
+  pauseDays: number
+  skipDays: number
+  budgetBytes: number
+  approvedBy?: string
+  approvedAt: string
+  dormantSince: string
+  dormantPrompt: boolean
+  acceptedAt: string
+  addedShow: boolean
+  endedAt: string
+  endReason?: string
+  endedBy?: string
+  declinedReason?: string
+  createdAt: string
+  updatedAt: string
+  members: BingeMember[] | null
+  lead: BingeEp | null
+  trail: BingeEp | null
+  window: BingeEp[]
+  budgetEstimate: number
+  usageBytes: number
+  reacquire: BingeEp[]
+  /** An open plan's own read (and the list's complete plans) only. */
+  episodes?: BingeEpisode[]
+  holders: number
+}
+export interface BingePerson { userId: string; name: string; lastSeen: string }
+export interface BingeDefaults {
+  mediaItemId: number
+  rootFolderId: number
+  profileId: number
+  pauseDays: number
+  lookahead: number
+  keepAfter: number
+  episodeBytes: number
+  budgetEstimate: number
+  /** With a pending plan's id: the owner-offloaded episodes approving re-acquires. */
+  reacquire: BingeEp[]
+}
+export interface BingePolicy { rootFolderId?: number; profileId?: number; budgetBytes?: number; pauseDays?: number }
+export interface BingeStart extends BingePolicy {
+  tmdbId: number
+  members: { userId: string; name?: string; from?: BingeEp }[]
+}
+
+export const listBingePlans = () => get<BingePlan[]>('/binge/plans')
+export const getBingePlan = (id: number) => get<BingePlan>(`/binge/plans/${id}`)
+export const listBingePeople = () => get<BingePerson[]>('/binge/people')
+export const getBingeDefaults = (tmdbId: number, profileId = 0, planId = 0) =>
+  get<BingeDefaults>(`/binge/defaults?tmdbId=${tmdbId}${profileId > 0 ? `&profileId=${profileId}` : ''}${planId > 0 ? `&planId=${planId}` : ''}`)
+export const createBingePlan = (body: BingeStart) => send<BingePlan>('POST', '/binge/plans', body)
+export const approveBingePlan = (id: number, body: BingePolicy) => send<BingePlan>('POST', `/binge/plans/${id}/approve`, body)
+export const declineBingePlan = (id: number, reason: string) => send<BingePlan>('POST', `/binge/plans/${id}/decline`, { reason })
+export const endBingePlan = (id: number) => send<BingePlan>('POST', `/binge/plans/${id}/end`)
+export const updateBingePlan = (id: number, patch: { pauseDays?: number; budgetBytes?: number }) =>
+  send<BingePlan>('PATCH', `/binge/plans/${id}`, patch)
+export const decideBingeMember = (id: number, memberId: number, approve: boolean) =>
+  send<BingePlan>('POST', `/binge/plans/${id}/members/${memberId}/${approve ? 'approve' : 'decline'}`)

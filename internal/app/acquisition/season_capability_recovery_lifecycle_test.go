@@ -146,9 +146,81 @@ func TestSeasonDiscoveryRecoversPersistedUnsupportedCapabilityScopeAfterRestart(
 	}
 }
 
-func TestSeasonDiscoveryCheckpointsReadyProviderWhileAnotherWaits(t *testing.T) {
+// One indexer backing off no longer holds a season comparison: once another
+// has answered, the decision is made on what came back, the waiting indexer
+// is excluded, the admission slot is let go, and the follow-up wakes when the
+// excluded indexer can be asked again.
+func TestSeasonComparisonDecidesWithoutABackedOffIndexer(t *testing.T) {
 	ctx := context.Background()
 	client := &fakeClient{}
+	svc, db, retryAt := twoIndexerSeason(t, client, time.Hour)
+
+	job, err := db.ClaimJob(ctx, "provider-readiness", nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = svc.handleSeasonSearch(ctx, job)
+	var deferred *sqlite.BudgetDeferred
+	if !errors.As(err, &deferred) || deferred.Reason != "new discovery epoch after genuine incomplete comparison" {
+		t.Fatalf("season result = %v, want a decision and a follow-up epoch", err)
+	}
+	if d := deferred.At.Sub(retryAt); d < -time.Minute || d > time.Minute {
+		t.Fatalf("follow-up at %v, want when the backed-off indexer returns (%v)", deferred.At, retryAt)
+	}
+	if len(client.added) != 1 {
+		t.Fatalf("grabs = %v, want the ready indexer's release grabbed now", client.added)
+	}
+	job, err = db.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checkpoint seasonCheckpoint
+	if err := json.Unmarshal([]byte(job.Payload), &checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	if !checkpoint.Started.IsZero() {
+		t.Fatalf("comparison still started after deciding: %+v", checkpoint)
+	}
+}
+
+// What still waits: nobody has answered yet, or a wait within the grace. A
+// spent request allowance is excluded like a back-off.
+func TestSeasonComparisonStillWaitsWhenItCannotDecide(t *testing.T) {
+	now := time.Now()
+	answered := discoveryScope{IndexerID: 1, Complete: true}
+	cutShort := discoveryScope{IndexerID: 1, Complete: true, Reasons: []string{"advertised pages exceed bounded query"}}
+	backoff := &sqlite.BudgetDeferred{At: now.Add(time.Hour), Reason: "provider retry delay"}
+	cases := []struct {
+		name   string
+		scopes []discoveryScope
+		wait   scopeWait
+		want   bool
+	}{
+		{"another answered, long back-off", []discoveryScope{answered, {IndexerID: 2}}, scopeWait{at: backoff.At, err: backoff}, true},
+		{"nobody answered", []discoveryScope{{IndexerID: 1, Degraded: true, Complete: true}, {IndexerID: 2}}, scopeWait{at: backoff.At, err: backoff}, false},
+		{"only a cut-short answer", []discoveryScope{cutShort, {IndexerID: 2}}, scopeWait{at: backoff.At, err: backoff}, false},
+		{"only the waiting indexer answered", []discoveryScope{answered, {IndexerID: 1, EpisodeID: 7}}, scopeWait{at: backoff.At, err: backoff}, false},
+		{"back-off within the grace", []discoveryScope{answered, {IndexerID: 2}}, scopeWait{at: now.Add(time.Minute), err: backoff}, false},
+		{"own allowance spent", []discoveryScope{answered, {IndexerID: 2}}, scopeWait{at: backoff.At, err: &sqlite.BudgetDeferred{At: backoff.At, Reason: "indexer search request allowance exhausted"}}, true},
+	}
+	for _, c := range cases {
+		p := seasonCheckpoint{Scopes: c.scopes}
+		got := excludeStalledScopes(&p, map[int]scopeWait{1: c.wait}, now)
+		if got != c.want {
+			t.Fatalf("%s: decided = %v, want %v", c.name, got, c.want)
+		}
+		if got && (!p.Scopes[1].Degraded || !p.Scopes[1].ExcludedUntil.Equal(backoff.At)) {
+			t.Fatalf("%s: stalled scope = %+v, want excluded with its wake time", c.name, p.Scopes[1])
+		}
+		if !got && !p.Scopes[len(p.Scopes)-1].ExcludedUntil.IsZero() {
+			t.Fatalf("%s: scope excluded without deciding: %+v", c.name, p.Scopes)
+		}
+	}
+}
+
+func twoIndexerSeason(t *testing.T, client *fakeClient, backoff time.Duration) (*Service, *sqlite.DB, time.Time) {
+	t.Helper()
+	ctx := context.Background()
 	svc, db, itemID := setup(t, nil, client)
 	providers, err := db.ListIndexers(ctx)
 	if err != nil || len(providers) != 1 {
@@ -161,7 +233,7 @@ func TestSeasonDiscoveryCheckpointsReadyProviderWhileAnotherWaits(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	retryAt := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+	retryAt := time.Now().Add(backoff).Truncate(time.Millisecond)
 	if err := db.SetIndexerRetryAt(ctx, blocked, retryAt); err != nil {
 		t.Fatal(err)
 	}
@@ -174,36 +246,26 @@ func TestSeasonDiscoveryCheckpointsReadyProviderWhileAnotherWaits(t *testing.T) 
 			Indexer: cfg.Name, IndexerID: cfg.ID, Protocol: "torrent", Size: 1000,
 		}}}
 	}
-
 	if err := svc.enqueueSeason(ctx, itemID, 0, 1, "test", true); err != nil {
 		t.Fatal(err)
 	}
-	job, err := db.ClaimJob(ctx, "provider-readiness", nil, time.Hour)
-	if err != nil {
-		t.Fatal(err)
+	return svc, db, retryAt
+}
+
+// The follow-up wakes early only for an indexer left out while backing off;
+// one degraded by ordinary failures (with a stale RetryAt) keeps the day.
+func TestNextEpochWakeOnlyForBackoffExclusions(t *testing.T) {
+	now := time.Now()
+	failed := discoveryScope{IndexerID: 2, Degraded: true, Complete: true, RetryAt: now.Add(time.Minute)}
+	if got := nextEpochWake([]discoveryScope{failed}, now); !got.Equal(now.Add(24 * time.Hour)) {
+		t.Fatalf("failure-degraded wake = %v, want a day", got.Sub(now))
 	}
-	err = svc.handleSeasonSearch(ctx, job)
-	var deferred *sqlite.BudgetDeferred
-	if !errors.As(err, &deferred) || !deferred.At.Equal(retryAt) {
-		t.Fatalf("season deferral = %v, want retry at %v", err, retryAt)
+	soon := discoveryScope{IndexerID: 2, Degraded: true, Complete: true, ExcludedUntil: now.Add(10 * time.Minute)}
+	if got := nextEpochWake([]discoveryScope{soon}, now); !got.Equal(now.Add(time.Hour)) {
+		t.Fatalf("near back-off wake = %v, want the one-hour floor", got.Sub(now))
 	}
-	job, err = db.GetJob(ctx, job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var checkpoint seasonCheckpoint
-	if err := json.Unmarshal([]byte(job.Payload), &checkpoint); err != nil {
-		t.Fatal(err)
-	}
-	completed := map[int64]bool{}
-	for _, scope := range checkpoint.Scopes {
-		completed[scope.IndexerID] = scope.Complete
-	}
-	if len(completed) != 2 || completed[blocked] || !completed[ready] ||
-		len(checkpoint.Releases) != 1 || checkpoint.Releases[0].IndexerID != ready {
-		t.Fatalf("ready provider results not checkpointed: %+v", checkpoint)
-	}
-	if checkpoint.Stage != "season" || len(client.added) != 0 {
-		t.Fatalf("incomplete season comparison advanced: stage=%s grabs=%v", checkpoint.Stage, client.added)
+	later := discoveryScope{IndexerID: 2, Degraded: true, Complete: true, ExcludedUntil: now.Add(3 * time.Hour)}
+	if got := nextEpochWake([]discoveryScope{failed, later}, now); !got.Equal(later.ExcludedUntil) {
+		t.Fatalf("back-off wake = %v, want when it returns", got.Sub(now))
 	}
 }

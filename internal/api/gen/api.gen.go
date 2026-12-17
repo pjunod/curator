@@ -1031,6 +1031,102 @@ func (e OffloadRequestScope) Valid() bool {
 	}
 }
 
+// Defines values for OpenSearchAskedBy.
+const (
+	Automatic OpenSearchAskedBy = "automatic"
+	Backlog   OpenSearchAskedBy = "backlog"
+	Retry     OpenSearchAskedBy = "retry"
+	You       OpenSearchAskedBy = "you"
+)
+
+// Valid indicates whether the value is a known member of the OpenSearchAskedBy enum.
+func (e OpenSearchAskedBy) Valid() bool {
+	switch e {
+	case Automatic:
+		return true
+	case Backlog:
+		return true
+	case Retry:
+		return true
+	case You:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OpenSearchReason.
+const (
+	OpenSearchReasonActiveDownloads  OpenSearchReason = "active_downloads"
+	OpenSearchReasonAllowanceSpent   OpenSearchReason = "allowance_spent"
+	OpenSearchReasonBehindComparison OpenSearchReason = "behind_comparison"
+	OpenSearchReasonCapacity         OpenSearchReason = "capacity"
+	OpenSearchReasonEmpty            OpenSearchReason = ""
+	OpenSearchReasonIndexerRetry     OpenSearchReason = "indexer_retry"
+	OpenSearchReasonLibraryChanged   OpenSearchReason = "library_changed"
+	OpenSearchReasonNextEpoch        OpenSearchReason = "next_epoch"
+	OpenSearchReasonOther            OpenSearchReason = "other"
+	OpenSearchReasonPromoted         OpenSearchReason = "promoted"
+	OpenSearchReasonProviderBackoff  OpenSearchReason = "provider_backoff"
+	OpenSearchReasonRegrab           OpenSearchReason = "regrab"
+	OpenSearchReasonRestarting       OpenSearchReason = "restarting"
+)
+
+// Valid indicates whether the value is a known member of the OpenSearchReason enum.
+func (e OpenSearchReason) Valid() bool {
+	switch e {
+	case OpenSearchReasonActiveDownloads:
+		return true
+	case OpenSearchReasonAllowanceSpent:
+		return true
+	case OpenSearchReasonBehindComparison:
+		return true
+	case OpenSearchReasonCapacity:
+		return true
+	case OpenSearchReasonEmpty:
+		return true
+	case OpenSearchReasonIndexerRetry:
+		return true
+	case OpenSearchReasonLibraryChanged:
+		return true
+	case OpenSearchReasonNextEpoch:
+		return true
+	case OpenSearchReasonOther:
+		return true
+	case OpenSearchReasonPromoted:
+		return true
+	case OpenSearchReasonProviderBackoff:
+		return true
+	case OpenSearchReasonRegrab:
+		return true
+	case OpenSearchReasonRestarting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OpenSearchState.
+const (
+	OpenSearchStateComparing OpenSearchState = "comparing"
+	OpenSearchStateQueued    OpenSearchState = "queued"
+	OpenSearchStateWaiting   OpenSearchState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the OpenSearchState enum.
+func (e OpenSearchState) Valid() bool {
+	switch e {
+	case OpenSearchStateComparing:
+		return true
+	case OpenSearchStateQueued:
+		return true
+	case OpenSearchStateWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PipelineTimingKind.
 const (
 	FailureToNextGrab     PipelineTimingKind = "failure_to_next_grab"
@@ -1070,6 +1166,24 @@ func (e PlurxWatchedEventKind) Valid() bool {
 	case PlurxWatchedEventKindSeason:
 		return true
 	case PlurxWatchedEventKindShow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlurxWatchedEventSource.
+const (
+	Mark     PlurxWatchedEventSource = "mark"
+	Playback PlurxWatchedEventSource = "playback"
+)
+
+// Valid indicates whether the value is a known member of the PlurxWatchedEventSource enum.
+func (e PlurxWatchedEventSource) Valid() bool {
+	switch e {
+	case Mark:
+		return true
+	case Playback:
 		return true
 	default:
 		return false
@@ -1673,6 +1787,7 @@ func (e ScanStatusState) Valid() bool {
 // Defines values for SeriesMonitorMode.
 const (
 	SeriesMonitorModeAll         SeriesMonitorMode = "all"
+	SeriesMonitorModeBinge       SeriesMonitorMode = "binge"
 	SeriesMonitorModeFirstSeason SeriesMonitorMode = "first_season"
 	SeriesMonitorModeFuture      SeriesMonitorMode = "future"
 	SeriesMonitorModeLatest      SeriesMonitorMode = "latest"
@@ -1685,6 +1800,8 @@ func (e SeriesMonitorMode) Valid() bool {
 	switch e {
 	case SeriesMonitorModeAll:
 		return true
+	case SeriesMonitorModeBinge:
+		return true
 	case SeriesMonitorModeFirstSeason:
 		return true
 	case SeriesMonitorModeFuture:
@@ -1694,6 +1811,36 @@ func (e SeriesMonitorMode) Valid() bool {
 	case SeriesMonitorModeNewSeasons:
 		return true
 	case SeriesMonitorModeNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StatedSource.
+const (
+	Bluray StatedSource = "bluray"
+	Dvd    StatedSource = "dvd"
+	Hdtv   StatedSource = "hdtv"
+	Remux  StatedSource = "remux"
+	Webdl  StatedSource = "webdl"
+	Webrip StatedSource = "webrip"
+)
+
+// Valid indicates whether the value is a known member of the StatedSource enum.
+func (e StatedSource) Valid() bool {
+	switch e {
+	case Bluray:
+		return true
+	case Dvd:
+		return true
+	case Hdtv:
+		return true
+	case Remux:
+		return true
+	case Webdl:
+		return true
+	case Webrip:
 		return true
 	default:
 		return false
@@ -2435,36 +2582,15 @@ func (e ResolveImportReviewJSONBodyAction) Valid() bool {
 	}
 }
 
-// Defines values for PlurxWebhook200JSONResponseBodyState.
+// Defines values for GetSystemIOParamsInclude.
 const (
-	PlurxWebhook200JSONResponseBodyStateDownloading  PlurxWebhook200JSONResponseBodyState = "downloading"
-	PlurxWebhook200JSONResponseBodyStateImporting    PlurxWebhook200JSONResponseBodyState = "importing"
-	PlurxWebhook200JSONResponseBodyStateNotFound     PlurxWebhook200JSONResponseBodyState = "not_found"
-	PlurxWebhook200JSONResponseBodyStateNotOffloaded PlurxWebhook200JSONResponseBodyState = "not_offloaded"
-	PlurxWebhook200JSONResponseBodyStateOffloaded    PlurxWebhook200JSONResponseBodyState = "offloaded"
-	PlurxWebhook200JSONResponseBodyStateOffloading   PlurxWebhook200JSONResponseBodyState = "offloading"
-	PlurxWebhook200JSONResponseBodyStateOnDisk       PlurxWebhook200JSONResponseBodyState = "on_disk"
-	PlurxWebhook200JSONResponseBodyStateSearching    PlurxWebhook200JSONResponseBodyState = "searching"
+	Peers GetSystemIOParamsInclude = "peers"
 )
 
-// Valid indicates whether the value is a known member of the PlurxWebhook200JSONResponseBodyState enum.
-func (e PlurxWebhook200JSONResponseBodyState) Valid() bool {
+// Valid indicates whether the value is a known member of the GetSystemIOParamsInclude enum.
+func (e GetSystemIOParamsInclude) Valid() bool {
 	switch e {
-	case PlurxWebhook200JSONResponseBodyStateDownloading:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateImporting:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateNotFound:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateNotOffloaded:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateOffloaded:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateOffloading:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateOnDisk:
-		return true
-	case PlurxWebhook200JSONResponseBodyStateSearching:
+	case Peers:
 		return true
 	default:
 		return false
@@ -2507,7 +2633,7 @@ type AddMediaRequest struct {
 	ImdbId *string   `json:"imdbId,omitempty"`
 	Kind   MediaKind `json:"kind"`
 
-	// Monitor Persistent series policy. Applying a mode resets existing selections. All selects everything; latest selects the latest and later seasons; future selects episodes airing today or later; new_seasons selects seasons after the last season started before today; first_season selects only the lowest regular season (season 1 when none is known yet) and later seasons arrive unmonitored, ready to monitor or Re-acquire; none clears selections. Specials start unmonitored. Refresh preserves manual selections.
+	// Monitor Persistent series policy. Applying a mode resets existing selections. All selects everything; latest selects the latest and later seasons; future selects episodes airing today or later; new_seasons selects seasons after the last season started before today; first_season selects only the lowest regular season (season 1 when none is known yet) and later seasons arrive unmonitored, ready to monitor or Re-acquire; none clears selections; binge (ADR 0033 §8) wants exactly the episodes the show's open binge plan admits and nothing else, whatever the checkboxes say, and nothing at all once the plan ends. Specials start unmonitored. Refresh preserves manual selections.
 	Monitor   *SeriesMonitorMode `json:"monitor,omitempty"`
 	Monitored *bool              `json:"monitored,omitempty"`
 
@@ -2569,6 +2695,9 @@ type AutoSearchTarget struct {
 	// Accepted Of the matched, how many the quality profile would take.
 	Accepted int `json:"accepted"`
 
+	// AlreadyOpen The season search was already open before this press; the press joined it.
+	AlreadyOpen *bool `json:"alreadyOpen,omitempty"`
+
 	// Error Why the search or the grab failed.
 	Error *string `json:"error,omitempty"`
 
@@ -2583,6 +2712,9 @@ type AutoSearchTarget struct {
 
 	// Matched Of those, how many the matcher tied to this target.
 	Matched int `json:"matched"`
+
+	// Search A season search (comparison) that is queued or running. Read-only projection of the job and its stored deferral reason (ADR 0024).
+	Search *OpenSearch `json:"search,omitempty"`
 
 	// Seen Distinct releases the indexers returned for this target.
 	Seen int `json:"seen"`
@@ -2636,6 +2768,56 @@ type BackupInfo struct {
 	CreatedAt time.Time `json:"createdAt"`
 	Name      string    `json:"name"`
 	SizeBytes int64     `json:"sizeBytes"`
+}
+
+// BingeEpisodeRef defines model for BingeEpisodeRef.
+type BingeEpisodeRef struct {
+	Episode int `json:"episode"`
+	Season  int `json:"season"`
+}
+
+// BingePlanApproval defines model for BingePlanApproval.
+type BingePlanApproval struct {
+	// BudgetBytes 0 or absent takes the estimate (budgetEstimate on the plan).
+	BudgetBytes  *int64 `json:"budgetBytes,omitempty"`
+	PauseDays    *int   `json:"pauseDays,omitempty"`
+	ProfileId    *int64 `json:"profileId,omitempty"`
+	RootFolderId *int64 `json:"rootFolderId,omitempty"`
+}
+
+// BingePlanDecline defines model for BingePlanDecline.
+type BingePlanDecline struct {
+	Reason string `json:"reason"`
+}
+
+// BingePlanStart defines model for BingePlanStart.
+type BingePlanStart struct {
+	BudgetBytes *int64 `json:"budgetBytes,omitempty"`
+	Members     []struct {
+		From   *BingeEpisodeRef `json:"from,omitempty"`
+		Name   *string          `json:"name,omitempty"`
+		UserId string           `json:"userId"`
+	} `json:"members"`
+	PauseDays    *int   `json:"pauseDays,omitempty"`
+	ProfileId    *int64 `json:"profileId,omitempty"`
+	RootFolderId *int64 `json:"rootFolderId,omitempty"`
+	TmdbId       int64  `json:"tmdbId"`
+}
+
+// BingePlanUpdate defines model for BingePlanUpdate.
+type BingePlanUpdate struct {
+	BudgetBytes *int64 `json:"budgetBytes,omitempty"`
+	PauseDays   *int   `json:"pauseDays,omitempty"`
+}
+
+// BingeSyncMember defines model for BingeSyncMember.
+type BingeSyncMember struct {
+	From       *BingeEpisodeRef `json:"from,omitempty"`
+	InProgress *[][]int         `json:"in_progress,omitempty"`
+	Seq        int64            `json:"seq"`
+	Skipped    *[][]int         `json:"skipped,omitempty"`
+	UserId     string           `json:"user_id"`
+	Watched    *[][]int         `json:"watched,omitempty"`
 }
 
 // BlocklistEntry defines model for BlocklistEntry.
@@ -2902,7 +3084,7 @@ type Delivery struct {
 	// RemoteRequestId Cinema's request id after it queued the scan.
 	RemoteRequestId *string `json:"remoteRequestId,omitempty"`
 
-	// RemoteState queued, running, done or failed, as Cinema last reported the request.
+	// RemoteState queued, running, done or failed for a request, or outside_roots when the host declined to scan the path.
 	RemoteState *string `json:"remoteState,omitempty"`
 
 	// RequestKey The request key the current attempt is sent with, "<transfer>/<generation>/<dir-hash>/<attempt>".
@@ -3458,8 +3640,11 @@ type ImportPlanRequest struct {
 		Path     string `json:"path"`
 		Season   *int   `json:"season,omitempty"`
 	} `json:"files"`
-	MediaItemId    int64 `json:"mediaItemId"`
-	RemoveOriginal *bool `json:"removeOriginal,omitempty"`
+	MediaItemId int64 `json:"mediaItemId"`
+
+	// QualitySource The source a person states for files they import by hand, such as a disc they ripped. Recorded as set by hand (provenance manual), which a later re-measure keeps unless the file proves implausible. Resolution is never stated; it is measured. Absent leaves the source to the name, the release and the probe.
+	QualitySource  *StatedSource `json:"qualitySource,omitempty"`
+	RemoveOriginal *bool         `json:"removeOriginal,omitempty"`
 }
 
 // Indexer defines model for Indexer.
@@ -3494,6 +3679,43 @@ type IndexerInput struct {
 
 // IndexerInputProtocol defines model for IndexerInput.Protocol.
 type IndexerInputProtocol string
+
+// IndexerSearchTestInput defines model for IndexerSearchTestInput.
+type IndexerSearchTestInput struct {
+	Indexer IndexerInput `json:"indexer"`
+
+	// Query Search terms; blank asks for the latest releases.
+	Query *string `json:"query,omitempty"`
+}
+
+// IndexerSearchTestQuery defines model for IndexerSearchTestQuery.
+type IndexerSearchTestQuery struct {
+	// Query Search terms; blank asks for the latest releases.
+	Query *string `json:"query,omitempty"`
+}
+
+// IndexerSearchTestRelease defines model for IndexerSearchTestRelease.
+type IndexerSearchTestRelease struct {
+	PublishDate *time.Time `json:"publishDate,omitempty"`
+
+	// Seeders Present only when the indexer reported seeders.
+	Seeders *int   `json:"seeders,omitempty"`
+	Size    int64  `json:"size"`
+	Title   string `json:"title"`
+}
+
+// IndexerSearchTestResult defines model for IndexerSearchTestResult.
+type IndexerSearchTestResult struct {
+	// Count Releases that matched, as the indexer reported; when it reports no total, those on the one page returned.
+	Count      int   `json:"count"`
+	DurationMs int64 `json:"durationMs"`
+
+	// Query The terms searched; blank for latest releases.
+	Query string `json:"query"`
+
+	// Releases The first few releases returned, as a sample.
+	Releases []IndexerSearchTestRelease `json:"releases"`
+}
 
 // ItemStatus defines model for ItemStatus.
 type ItemStatus struct {
@@ -3603,6 +3825,9 @@ type ManualImportRequest struct {
 
 	// Paths Exact files selected from the scan. Every path must be a media file under path. Absent imports the whole path for backwards compatibility; an explicit selection must contain a file.
 	Paths *[]string `json:"paths,omitempty"`
+
+	// QualitySource The source a person states for files they import by hand, such as a disc they ripped. Recorded as set by hand (provenance manual), which a later re-measure keeps unless the file proves implausible. Resolution is never stated; it is measured. Absent leaves the source to the name, the release and the probe.
+	QualitySource *StatedSource `json:"qualitySource,omitempty"`
 
 	// RemoveOriginal Remove each source once its library copy is placed (a rename on one filesystem; copy, verify and remove across volumes). Standalone imports of loose files only; refused for a file inside a runner delivery.
 	RemoveOriginal *bool `json:"removeOriginal,omitempty"`
@@ -3766,7 +3991,7 @@ type MediaItemDetail struct {
 	Ids             ExternalIds            `json:"ids"`
 	Kind            MediaKind              `json:"kind"`
 
-	// Monitor Persistent series policy. Applying a mode resets existing selections. All selects everything; latest selects the latest and later seasons; future selects episodes airing today or later; new_seasons selects seasons after the last season started before today; first_season selects only the lowest regular season (season 1 when none is known yet) and later seasons arrive unmonitored, ready to monitor or Re-acquire; none clears selections. Specials start unmonitored. Refresh preserves manual selections.
+	// Monitor Persistent series policy. Applying a mode resets existing selections. All selects everything; latest selects the latest and later seasons; future selects episodes airing today or later; new_seasons selects seasons after the last season started before today; first_season selects only the lowest regular season (season 1 when none is known yet) and later seasons arrive unmonitored, ready to monitor or Re-acquire; none clears selections; binge (ADR 0033 §8) wants exactly the episodes the show's open binge plan admits and nothing else, whatever the checkboxes say, and nothing at all once the plan ends. Specials start unmonitored. Refresh preserves manual selections.
 	Monitor   *SeriesMonitorMode `json:"monitor,omitempty"`
 	Monitored bool               `json:"monitored"`
 
@@ -4123,6 +4348,55 @@ type OffloadRequest struct {
 // OffloadRequestScope item is the whole movie or show.
 type OffloadRequestScope string
 
+// OpenSearch A season search (comparison) that is queued or running. Read-only projection of the job and its stored deferral reason (ADR 0024).
+type OpenSearch struct {
+	// Answered Indexers that have answered the season query.
+	Answered int               `json:"answered"`
+	AskedBy  OpenSearchAskedBy `json:"askedBy"`
+	CopyId   int64             `json:"copyId"`
+
+	// Detail The reason in the panel's words.
+	Detail string `json:"detail"`
+
+	// Indexer The indexer being waited for
+	Indexer     *string `json:"indexer,omitempty"`
+	Indexers    int     `json:"indexers"`
+	JobId       int64   `json:"jobId"`
+	MediaItemId int64   `json:"mediaItemId"`
+
+	// NextAt Unix ms it next tries; absent when not waiting on time.
+	NextAt *int64 `json:"nextAt,omitempty"`
+
+	// Position Place in line of a queued search
+	Position *int `json:"position,omitempty"`
+
+	// Reason Stable code for why it is waiting; empty while comparing.
+	Reason OpenSearchReason `json:"reason"`
+
+	// Releases Releases seen so far.
+	Releases int `json:"releases"`
+	Season   int `json:"season"`
+
+	// Since Unix ms the search started.
+	Since *int64          `json:"since,omitempty"`
+	State OpenSearchState `json:"state"`
+	Title string          `json:"title"`
+}
+
+// OpenSearchAskedBy defines model for OpenSearch.AskedBy.
+type OpenSearchAskedBy string
+
+// OpenSearchReason Stable code for why it is waiting; empty while comparing.
+type OpenSearchReason string
+
+// OpenSearchState defines model for OpenSearch.State.
+type OpenSearchState string
+
+// OpenSearchList defines model for OpenSearchList.
+type OpenSearchList struct {
+	Searches []OpenSearch `json:"searches"`
+}
+
 // OperatorIssue defines model for OperatorIssue.
 type OperatorIssue struct {
 	Id     int64  `json:"id"`
@@ -4183,28 +4457,67 @@ type PlacementSuggestion struct {
 
 // PlurxWatchedEvent defines model for PlurxWatchedEvent.
 type PlurxWatchedEvent struct {
-	Episode *int `json:"episode,omitempty"`
+	// Admin Binge events and binge_status: Cinema asserts the sender is a Cinema admin. Trusted as far as the identity is (Cinema holds the API key) and only with a verified identity: an admin may end a plan and sees members, positions and waiting_for.
+	Admin *bool `json:"admin,omitempty"`
 
-	// Event `watched` (the default), `reacquire`, or `reacquire_status`. An event this build does not know is accepted and dropped.
-	Event string  `json:"event"`
-	Imdb  *string `json:"imdb,omitempty"`
+	// At Unix seconds the change happened (contract §4.8). Wins over watched_at.
+	At      *int64 `json:"at,omitempty"`
+	Episode *int   `json:"episode,omitempty"`
+
+	// Event `watched` (the default), `started`, `unwatched`, `skipped`, `reacquire`, or `reacquire_status`. An event this build does not know is accepted and dropped.
+	Event string `json:"event"`
+
+	// Finished holder only. The non-member finished the episode.
+	Finished *bool            `json:"finished,omitempty"`
+	From     *BingeEpisodeRef `json:"from,omitempty"`
+
+	// HolderRef holder only. Cinema's HMAC of the plan and the user; names no one.
+	HolderRef *string `json:"holder_ref,omitempty"`
+	Imdb      *string `json:"imdb,omitempty"`
+
+	// Invitation binge_join only. The invitation id being accepted. A person the owner invited when starting the plan in Curator accepts by joining without one.
+	Invitation *string `json:"invitation,omitempty"`
+
+	// Invitations binge_start only. How many invitations Cinema sent; never who.
+	Invitations *int `json:"invitations,omitempty"`
+
+	// Issuer Cinema's issuer UUID. A watch event whose issuer is not the connected Cinema, or that arrives with no Cinema connection configured, cannot be verified and is kept by username only.
+	Issuer *string `json:"issuer,omitempty"`
 
 	// Kind watched: movie or episode. reacquire / reacquire_status: movie, show, season or episode (ids as for watched: movie tmdb/imdb; show, season and episode use the SHOW's tmdb plus season and episode).
-	Kind   PlurxWatchedEventKind `json:"kind"`
-	Season *int                  `json:"season,omitempty"`
+	Kind PlurxWatchedEventKind `json:"kind"`
+
+	// Members binge_sync only. One entry per member.
+	Members *[]BingeSyncMember `json:"members,omitempty"`
+
+	// PlanId binge_join, binge_leave, binge_end and binge_sync name the plan.
+	PlanId *int64 `json:"plan_id,omitempty"`
+	Season *int   `json:"season,omitempty"`
+
+	// Seq Strictly increasing per (user_id, show). A watch event not newer than the last applied to that person and episode is dropped with `applied: false`.
+	Seq *int64 `json:"seq,omitempty"`
+
+	// Source On `watched`, how it happened.
+	Source *PlurxWatchedEventSource `json:"source,omitempty"`
 
 	// Tmdb For an episode, season or show this is the SHOW's id, not the episode's.
 	Tmdb *int64 `json:"tmdb,omitempty"`
 
-	// User The plurx username. Per the §11.1 decision the signal is per-user; this is plurx's user, not a Monarr account, and Monarr does not create one.
+	// User The Cinema username, for display. Per the §11.1 decision the signal is per-user; this is Cinema's user, not a Curator account, and Curator does not create one.
 	User *string `json:"user,omitempty"`
 
-	// WatchedAt Unix seconds. Required for `watched`.
+	// UserId The user's permanent wire UUID. People are keyed by (issuer, user_id); without it the event comes from an old Cinema and is kept by username.
+	UserId *string `json:"user_id,omitempty"`
+
+	// WatchedAt Unix seconds. Old Cinemas send this on `watched`; newer ones send `at`.
 	WatchedAt *int64 `json:"watched_at,omitempty"`
 }
 
 // PlurxWatchedEventKind watched: movie or episode. reacquire / reacquire_status: movie, show, season or episode (ids as for watched: movie tmdb/imdb; show, season and episode use the SHOW's tmdb plus season and episode).
 type PlurxWatchedEventKind string
+
+// PlurxWatchedEventSource On `watched`, how it happened.
+type PlurxWatchedEventSource string
 
 // PreflightPolicy How a profile measures releases before grabbing them (ADR 0031). It applies whenever the profile has an HDR order or refusal list.
 type PreflightPolicy struct {
@@ -4393,8 +4706,11 @@ type QueueItem struct {
 
 	// ImportState The in-memory importer state. `queued` means the job was accepted and is waiting for one of the bounded import workers; `running` means a worker owns it. Absent means no importer owns this row.
 	ImportState *QueueItemImportState `json:"importState,omitempty"`
-	Match       *MatchEvidence        `json:"match,omitempty"`
-	MediaItemId int64                 `json:"mediaItemId"`
+
+	// ImportWait Why a queued import has not started: its store is below its free-space floor, or its disk is saturated or at its import limit (ADR 0032). Absent when nothing is holding it.
+	ImportWait  *string        `json:"importWait,omitempty"`
+	Match       *MatchEvidence `json:"match,omitempty"`
+	MediaItemId int64          `json:"mediaItemId"`
 
 	// ParkedReason Why a legacy (non-Runner) client's row, or a season episode held in custody, is reserved. Runner rows are never parked (pipeline contract v2).
 	ParkedReason *string `json:"parkedReason,omitempty"`
@@ -5154,6 +5470,9 @@ type SearchResult struct {
 	InLibrary       bool      `json:"inLibrary"`
 	Kind            MediaKind `json:"kind"`
 
+	// LibraryItemId The library title this result already is, when inLibrary (movies and series).
+	LibraryItemId *int64 `json:"libraryItemId,omitempty"`
+
 	// Olid Present for book results (ADR 0006).
 	Olid       *string `json:"olid,omitempty"`
 	Overview   string  `json:"overview"`
@@ -5188,7 +5507,7 @@ type SeasonInfo struct {
 	Offloaded *bool `json:"offloaded,omitempty"`
 }
 
-// SeriesMonitorMode Persistent series policy. Applying a mode resets existing selections. All selects everything; latest selects the latest and later seasons; future selects episodes airing today or later; new_seasons selects seasons after the last season started before today; first_season selects only the lowest regular season (season 1 when none is known yet) and later seasons arrive unmonitored, ready to monitor or Re-acquire; none clears selections. Specials start unmonitored. Refresh preserves manual selections.
+// SeriesMonitorMode Persistent series policy. Applying a mode resets existing selections. All selects everything; latest selects the latest and later seasons; future selects episodes airing today or later; new_seasons selects seasons after the last season started before today; first_season selects only the lowest regular season (season 1 when none is known yet) and later seasons arrive unmonitored, ready to monitor or Re-acquire; none clears selections; binge (ADR 0033 §8) wants exactly the episodes the show's open binge plan admits and nothing else, whatever the checkboxes say, and nothing at all once the plan ends. Specials start unmonitored. Refresh preserves manual selections.
 type SeriesMonitorMode string
 
 // Settings defines model for Settings.
@@ -5254,6 +5573,9 @@ type SettingsUpdate struct {
 	// TraktClientId Optional — a free Trakt app client id, which adds five rows to Discover (ADR 0015). "" clears it. Import lists keep their own per-list id and are unaffected either way.
 	TraktClientId *string `json:"traktClientId,omitempty"`
 }
+
+// StatedSource The source a person states for files they import by hand, such as a disc they ripped. Recorded as set by hand (provenance manual), which a later re-measure keeps unless the file proves implausible. Resolution is never stated; it is measured. Absent leaves the source to the name, the release and the probe.
+type StatedSource string
 
 // StatusAttempt defines model for StatusAttempt.
 type StatusAttempt struct {
@@ -5326,8 +5648,11 @@ type StatusEpisode struct {
 // StatusHeadline defines model for StatusHeadline.
 type StatusHeadline struct {
 	// At Unix ms the client formats beside the title.
-	At     *int64              `json:"at,omitempty"`
-	Detail *string             `json:"detail,omitempty"`
+	At     *int64  `json:"at,omitempty"`
+	Detail *string `json:"detail,omitempty"`
+
+	// NextAt Unix ms an open search next tries; the client shows "next try".
+	NextAt *int64              `json:"nextAt,omitempty"`
 	State  StatusHeadlineState `json:"state"`
 	Title  string              `json:"title"`
 }
@@ -5429,9 +5754,18 @@ type StatusSeason struct {
 	Download *StatusDownload `json:"download,omitempty"`
 	Episodes int             `json:"episodes"`
 	InCinema int             `json:"inCinema"`
-	OnDisk   int             `json:"onDisk"`
-	Season   int             `json:"season"`
-	Summary  string          `json:"summary"`
+
+	// Known Every episode the metadata lists; 0 means announced with none yet.
+	Known int `json:"known"`
+
+	// NotMonitored Regular episodes that have aired with no file and are not offloaded or selected.
+	NotMonitored int `json:"notMonitored"`
+	OnDisk       int `json:"onDisk"`
+
+	// Search A season search (comparison) that is queued or running. Read-only projection of the job and its stored deferral reason (ADR 0024).
+	Search  *OpenSearch `json:"search,omitempty"`
+	Season  int         `json:"season"`
+	Summary string      `json:"summary"`
 }
 
 // StatusStage defines model for StatusStage.
@@ -5440,9 +5774,12 @@ type StatusStage struct {
 	Actions *[]StatusStageActions `json:"actions,omitempty"`
 
 	// At Unix ms; absent when there is no time to show.
-	At     *int64           `json:"at,omitempty"`
-	Detail *string          `json:"detail,omitempty"`
-	Key    StatusStageKey   `json:"key"`
+	At     *int64         `json:"at,omitempty"`
+	Detail *string        `json:"detail,omitempty"`
+	Key    StatusStageKey `json:"key"`
+
+	// NextAt Unix ms a waiting stage next tries; the client shows "next try".
+	NextAt *int64           `json:"nextAt,omitempty"`
 	State  StatusStageState `json:"state"`
 }
 
@@ -5568,7 +5905,7 @@ type UpdateMediaItemRequest struct {
 	// InheritDownloadPriority Clear the per-item override and inherit from the quality profile.
 	InheritDownloadPriority *bool `json:"inheritDownloadPriority,omitempty"`
 
-	// Monitor Persistent series policy. Applying a mode resets existing selections. All selects everything; latest selects the latest and later seasons; future selects episodes airing today or later; new_seasons selects seasons after the last season started before today; first_season selects only the lowest regular season (season 1 when none is known yet) and later seasons arrive unmonitored, ready to monitor or Re-acquire; none clears selections. Specials start unmonitored. Refresh preserves manual selections.
+	// Monitor Persistent series policy. Applying a mode resets existing selections. All selects everything; latest selects the latest and later seasons; future selects episodes airing today or later; new_seasons selects seasons after the last season started before today; first_season selects only the lowest regular season (season 1 when none is known yet) and later seasons arrive unmonitored, ready to monitor or Re-acquire; none clears selections; binge (ADR 0033 §8) wants exactly the episodes the show's open binge plan admits and nothing else, whatever the checkboxes say, and nothing at all once the plan ends. Specials start unmonitored. Refresh preserves manual selections.
 	Monitor   *SeriesMonitorMode `json:"monitor,omitempty"`
 	Monitored *bool              `json:"monitored,omitempty"`
 
@@ -5725,6 +6062,13 @@ type CreateActivityActionJSONBody map[string]interface{}
 // CreateActivitySelectionJSONBody defines parameters for CreateActivitySelection.
 type CreateActivitySelectionJSONBody map[string]interface{}
 
+// ListStorageActivityParams defines parameters for ListStorageActivity.
+type ListStorageActivityParams struct {
+	// Root Only operations on this store (its root folder id).
+	Root   *int64  `form:"root,omitempty" json:"root,omitempty"`
+	Search *string `form:"search,omitempty" json:"search,omitempty"`
+}
+
 // UpdateOwnAccountJSONBody defines parameters for UpdateOwnAccount.
 type UpdateOwnAccountJSONBody = map[string]interface{}
 
@@ -5747,6 +6091,13 @@ type CreateAccountSessionJSONBody struct {
 	Device   *string `json:"device,omitempty"`
 	Password string  `json:"password"`
 	Username string  `json:"username"`
+}
+
+// GetBingeDefaultsParams defines parameters for GetBingeDefaults.
+type GetBingeDefaultsParams struct {
+	TmdbId    int64  `form:"tmdbId" json:"tmdbId"`
+	ProfileId *int64 `form:"profileId,omitempty" json:"profileId,omitempty"`
+	PlanId    *int64 `form:"planId,omitempty" json:"planId,omitempty"`
 }
 
 // GetCalendarParams defines parameters for GetCalendar.
@@ -5994,6 +6345,12 @@ type GetScanReportParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// PutAfterWatchingJSONBody defines parameters for PutAfterWatching.
+type PutAfterWatchingJSONBody map[string]interface{}
+
+// PreviewAfterWatchingJSONBody defines parameters for PreviewAfterWatching.
+type PreviewAfterWatchingJSONBody map[string]interface{}
+
 // RemoveLibraryFileParams defines parameters for RemoveLibraryFile.
 type RemoveLibraryFileParams struct {
 	// FromDisk Delete the bytes too, not just the library record.
@@ -6141,6 +6498,9 @@ type UpdateRootFolderJSONBody struct {
 	Kind RootKind `json:"kind"`
 }
 
+// UpdateRootFolderStorageJSONBody defines parameters for UpdateRootFolderStorage.
+type UpdateRootFolderStorageJSONBody map[string]interface{}
+
 // ConfirmLibraryVolumeJSONBody defines parameters for ConfirmLibraryVolume.
 type ConfirmLibraryVolumeJSONBody struct {
 	Acknowledged bool   `json:"acknowledged"`
@@ -6159,14 +6519,19 @@ type BeginDeploymentDrainJSONBody struct {
 	OwnerToken string `json:"ownerToken"`
 }
 
+// GetSystemIOParams defines parameters for GetSystemIO.
+type GetSystemIOParams struct {
+	Include *GetSystemIOParamsInclude `form:"include,omitempty" json:"include,omitempty"`
+}
+
+// GetSystemIOParamsInclude defines parameters for GetSystemIO.
+type GetSystemIOParamsInclude string
+
 // ListWantedSearchResultsParams defines parameters for ListWantedSearchResults.
 type ListWantedSearchResultsParams struct {
 	Limit  *int `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
-
-// PlurxWebhook200JSONResponseBodyState defines parameters for PlurxWebhook.
-type PlurxWebhook200JSONResponseBodyState string
 
 // CreateActivityActionJSONRequestBody defines body for CreateActivityAction for application/json ContentType.
 type CreateActivityActionJSONRequestBody CreateActivityActionJSONBody
@@ -6185,6 +6550,18 @@ type LoginJSONRequestBody LoginJSONBody
 
 // CreateAccountSessionJSONRequestBody defines body for CreateAccountSession for application/json ContentType.
 type CreateAccountSessionJSONRequestBody CreateAccountSessionJSONBody
+
+// CreateBingePlanJSONRequestBody defines body for CreateBingePlan for application/json ContentType.
+type CreateBingePlanJSONRequestBody = BingePlanStart
+
+// UpdateBingePlanJSONRequestBody defines body for UpdateBingePlan for application/json ContentType.
+type UpdateBingePlanJSONRequestBody = BingePlanUpdate
+
+// ApproveBingePlanJSONRequestBody defines body for ApproveBingePlan for application/json ContentType.
+type ApproveBingePlanJSONRequestBody = BingePlanApproval
+
+// DeclineBingePlanJSONRequestBody defines body for DeclineBingePlan for application/json ContentType.
+type DeclineBingePlanJSONRequestBody = BingePlanDecline
 
 // AddCustomFormatJSONRequestBody defines body for AddCustomFormat for application/json ContentType.
 type AddCustomFormatJSONRequestBody = CustomFormatInput
@@ -6261,11 +6638,17 @@ type AddImportListJSONRequestBody = ImportListInput
 // AddIndexerJSONRequestBody defines body for AddIndexer for application/json ContentType.
 type AddIndexerJSONRequestBody = IndexerInput
 
+// TestIndexerSearchJSONRequestBody defines body for TestIndexerSearch for application/json ContentType.
+type TestIndexerSearchJSONRequestBody = IndexerSearchTestInput
+
 // TestIndexerJSONRequestBody defines body for TestIndexer for application/json ContentType.
 type TestIndexerJSONRequestBody = IndexerInput
 
 // UpdateIndexerBudgetJSONRequestBody defines body for UpdateIndexerBudget for application/json ContentType.
 type UpdateIndexerBudgetJSONRequestBody UpdateIndexerBudgetJSONBody
+
+// TestIndexerSearchByIdJSONRequestBody defines body for TestIndexerSearchById for application/json ContentType.
+type TestIndexerSearchByIdJSONRequestBody = IndexerSearchTestQuery
 
 // AddLibraryItemJSONRequestBody defines body for AddLibraryItem for application/json ContentType.
 type AddLibraryItemJSONRequestBody = AddMediaRequest
@@ -6287,6 +6670,12 @@ type IgnoreDirJSONRequestBody IgnoreDirJSONBody
 
 // UpdateLibraryItemJSONRequestBody defines body for UpdateLibraryItem for application/json ContentType.
 type UpdateLibraryItemJSONRequestBody = UpdateMediaItemRequest
+
+// PutAfterWatchingJSONRequestBody defines body for PutAfterWatching for application/json ContentType.
+type PutAfterWatchingJSONRequestBody PutAfterWatchingJSONBody
+
+// PreviewAfterWatchingJSONRequestBody defines body for PreviewAfterWatching for application/json ContentType.
+type PreviewAfterWatchingJSONRequestBody PreviewAfterWatchingJSONBody
 
 // AddLibraryAliasJSONRequestBody defines body for AddLibraryAlias for application/json ContentType.
 type AddLibraryAliasJSONRequestBody = AddAliasRequest
@@ -6378,6 +6767,9 @@ type AddRootFolderJSONRequestBody AddRootFolderJSONBody
 // UpdateRootFolderJSONRequestBody defines body for UpdateRootFolder for application/json ContentType.
 type UpdateRootFolderJSONRequestBody UpdateRootFolderJSONBody
 
+// UpdateRootFolderStorageJSONRequestBody defines body for UpdateRootFolderStorage for application/json ContentType.
+type UpdateRootFolderStorageJSONRequestBody UpdateRootFolderStorageJSONBody
+
 // ConfirmLibraryVolumeJSONRequestBody defines body for ConfirmLibraryVolume for application/json ContentType.
 type ConfirmLibraryVolumeJSONRequestBody ConfirmLibraryVolumeJSONBody
 
@@ -6398,6 +6790,9 @@ type PlurxWebhookJSONRequestBody = PlurxWatchedEvent
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListOpenSearches Season searches that are queued or running
+	// (GET /acquisition/searches)
+	ListOpenSearches(w http.ResponseWriter, r *http.Request)
 	// ListActivity Unified download and retained import activity
 	// (GET /activity)
 	ListActivity(w http.ResponseWriter, r *http.Request, params ListActivityParams)
@@ -6413,6 +6808,15 @@ type ServerInterface interface {
 	// CreateActivitySelection Freeze matching attention identities across every page
 	// (POST /activity/selections)
 	CreateActivitySelection(w http.ResponseWriter, r *http.Request)
+	// ListStorageActivity Offloads, imports in flight, moves and watch cleanups, with per-store capacity
+	// (GET /activity/storage)
+	ListStorageActivity(w http.ResponseWriter, r *http.Request, params ListStorageActivityParams)
+	// CancelStorageOperation Stop a storage operation that can be stopped
+	// (POST /activity/storage/{id}/cancel)
+	CancelStorageOperation(w http.ResponseWriter, r *http.Request, id string)
+	// DismissStorageOperation Hide a finished storage operation
+	// (POST /activity/storage/{id}/dismiss)
+	DismissStorageOperation(w http.ResponseWriter, r *http.Request, id string)
 	// UpdateOwnAccount Update the current local account after password confirmation
 	// (PUT /auth/account)
 	UpdateOwnAccount(w http.ResponseWriter, r *http.Request)
@@ -6464,6 +6868,39 @@ type ServerInterface interface {
 	// CreateAccountSession Sign in locally and issue a separately revocable native device token
 	// (POST /auth/sessions)
 	CreateAccountSession(w http.ResponseWriter, r *http.Request)
+	// GetBingeDefaults What approving or starting a plan for a show would freeze (owner, ADR 0033 §11)
+	// (GET /binge/defaults)
+	GetBingeDefaults(w http.ResponseWriter, r *http.Request, params GetBingeDefaultsParams)
+	// ListBingePeople Cinema people seen in identified watch events (owner)
+	// (GET /binge/people)
+	ListBingePeople(w http.ResponseWriter, r *http.Request)
+	// ListBingePlans Every binge plan, open ones first (owner)
+	// (GET /binge/plans)
+	ListBingePlans(w http.ResponseWriter, r *http.Request)
+	// CreateBingePlan Start a plan in Curator, approved by that act (owner, ADR 0033 §11)
+	// (POST /binge/plans)
+	CreateBingePlan(w http.ResponseWriter, r *http.Request)
+	// GetBingePlan One binge plan (owner)
+	// (GET /binge/plans/{id})
+	GetBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// UpdateBingePlan Change an open plan's pause days or budget (owner)
+	// (PATCH /binge/plans/{id})
+	UpdateBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// ApproveBingePlan Approve a pending plan, freezing its policy (owner, ADR 0033 §11)
+	// (POST /binge/plans/{id}/approve)
+	ApproveBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// DeclineBingePlan Decline a pending plan with a reason Cinema shows (owner)
+	// (POST /binge/plans/{id}/decline)
+	DeclineBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// EndBingePlan End an open plan; its files stay as ordinary library files (owner)
+	// (POST /binge/plans/{id}/end)
+	EndBingePlan(w http.ResponseWriter, r *http.Request, id int64)
+	// ApproveBingeMember Approve a pending join (owner, ADR 0033 §2)
+	// (POST /binge/plans/{id}/members/{memberId}/approve)
+	ApproveBingeMember(w http.ResponseWriter, r *http.Request, id int64, memberId int64)
+	// DeclineBingeMember Decline a pending join (owner)
+	// (POST /binge/plans/{id}/members/{memberId}/decline)
+	DeclineBingeMember(w http.ResponseWriter, r *http.Request, id int64, memberId int64)
 	// ListBlocklist Failed releases that will never be re-grabbed
 	// (GET /blocklist)
 	ListBlocklist(w http.ResponseWriter, r *http.Request)
@@ -6677,7 +7114,10 @@ type ServerInterface interface {
 	// AddIndexer Add an indexer
 	// (POST /indexers)
 	AddIndexer(w http.ResponseWriter, r *http.Request)
-	// TestIndexer Test an indexer config (t=caps)
+	// TestIndexerSearch Search test for an unsaved indexer config
+	// (POST /indexers/search-test)
+	TestIndexerSearch(w http.ResponseWriter, r *http.Request)
+	// TestIndexer Reachability test for an unsaved indexer config
 	// (POST /indexers/test)
 	TestIndexer(w http.ResponseWriter, r *http.Request)
 	// DeleteIndexer Remove an indexer
@@ -6686,7 +7126,10 @@ type ServerInterface interface {
 	// UpdateIndexerBudget Set the saved indexer's rolling daily request cap
 	// (PATCH /indexers/{id})
 	UpdateIndexerBudget(w http.ResponseWriter, r *http.Request, id int64)
-	// TestIndexerById Test a saved indexer with its stored credentials
+	// TestIndexerSearchById Search test for a saved indexer with its stored credentials
+	// (POST /indexers/{id}/search-test)
+	TestIndexerSearchById(w http.ResponseWriter, r *http.Request, id int64)
+	// TestIndexerById Reachability test for a saved indexer with its stored credentials
 	// (POST /indexers/{id}/test)
 	TestIndexerById(w http.ResponseWriter, r *http.Request, id int64)
 	// ListLanguages List the audio languages a profile can require
@@ -6746,6 +7189,18 @@ type ServerInterface interface {
 	// UpdateLibraryItem Edit an item's monitoring, quality profile, or location
 	// (PATCH /library/{id})
 	UpdateLibraryItem(w http.ResponseWriter, r *http.Request, id int64)
+	// DeleteAfterWatching Keep every episode of this show
+	// (DELETE /library/{id}/after-watching)
+	DeleteAfterWatching(w http.ResponseWriter, r *http.Request, id int64)
+	// GetAfterWatching A show's after-watching rule and what it would do now
+	// (GET /library/{id}/after-watching)
+	GetAfterWatching(w http.ResponseWriter, r *http.Request, id int64)
+	// PutAfterWatching Set a show's after-watching rule
+	// (PUT /library/{id}/after-watching)
+	PutAfterWatching(w http.ResponseWriter, r *http.Request, id int64)
+	// PreviewAfterWatching Dry run of an unsaved after-watching rule
+	// (POST /library/{id}/after-watching/preview)
+	PreviewAfterWatching(w http.ResponseWriter, r *http.Request, id int64)
 	// AddLibraryAlias Add an operator-maintained title alias
 	// (POST /library/{id}/aliases)
 	AddLibraryAlias(w http.ResponseWriter, r *http.Request, id int64)
@@ -6836,6 +7291,9 @@ type ServerInterface interface {
 	// ConfirmLibraryItemInCinema Ask cinema to confirm this item's files
 	// (POST /library/{id}/status/confirm)
 	ConfirmLibraryItemInCinema(w http.ResponseWriter, r *http.Request, id int64, params ConfirmLibraryItemInCinemaParams)
+	// GetItemStorageActivity Storage operations for one title
+	// (GET /library/{id}/storage-activity)
+	GetItemStorageActivity(w http.ResponseWriter, r *http.Request, id int64)
 	// LookupAvailability Read catalogue and observed primary-copy availability for exact identities.
 	// (POST /metadata/availability)
 	LookupAvailability(w http.ResponseWriter, r *http.Request)
@@ -6977,6 +7435,9 @@ type ServerInterface interface {
 	// UpdateRootFolder Retype a root folder (items already in it are untouched)
 	// (PATCH /rootfolders/{id})
 	UpdateRootFolder(w http.ResponseWriter, r *http.Request, id int64)
+	// UpdateRootFolderStorage Set a store's device, free-space floor and import concurrency
+	// (PATCH /rootfolders/{id}/storage)
+	UpdateRootFolderStorage(w http.ResponseWriter, r *http.Request, id int64)
 	// PreviewLibraryVolume Owner review of the exact library volume binding, without mutations.
 	// (GET /rootfolders/{id}/volume)
 	PreviewLibraryVolume(w http.ResponseWriter, r *http.Request, id int64)
@@ -7004,6 +7465,9 @@ type ServerInterface interface {
 	// BeginDeploymentDrain Pause new work and drain already admitted operations
 	// (POST /system/deployment-drain)
 	BeginDeploymentDrain(w http.ResponseWriter, r *http.Request)
+	// GetSystemIO Shared disk I/O view (ADR 0032), advisory only
+	// (GET /system/io)
+	GetSystemIO(w http.ResponseWriter, r *http.Request, params GetSystemIOParams)
 	// PipelineSummary How long the pipeline's seams take, and whether anything is overdue
 	// (GET /system/pipeline)
 	PipelineSummary(w http.ResponseWriter, r *http.Request)
@@ -7013,6 +7477,9 @@ type ServerInterface interface {
 	// GetStorageObservations Read cached capacity and cleanup facts from each storage owner
 	// (GET /system/storage-observations)
 	GetStorageObservations(w http.ResponseWriter, r *http.Request)
+	// GetStoreMap Every library store with its device, free-space floor and import limit
+	// (GET /system/stores)
+	GetStoreMap(w http.ResponseWriter, r *http.Request)
 	// ListTasks Scheduler task states
 	// (GET /system/tasks)
 	ListTasks(w http.ResponseWriter, r *http.Request)
@@ -7053,6 +7520,20 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListOpenSearches operation middleware
+func (siw *ServerInterfaceWrapper) ListOpenSearches(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOpenSearches(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListActivity operation middleware
 func (siw *ServerInterfaceWrapper) ListActivity(w http.ResponseWriter, r *http.Request) {
@@ -7210,6 +7691,104 @@ func (siw *ServerInterfaceWrapper) CreateActivitySelection(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateActivitySelection(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListStorageActivity operation middleware
+func (siw *ServerInterfaceWrapper) ListStorageActivity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListStorageActivityParams
+
+	// ------------- Optional query parameter "root" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "root", r.URL.Query(), &params.Root, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "root"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "root", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListStorageActivity(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelStorageOperation operation middleware
+func (siw *ServerInterfaceWrapper) CancelStorageOperation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelStorageOperation(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DismissStorageOperation operation middleware
+func (siw *ServerInterfaceWrapper) DismissStorageOperation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissStorageOperation(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7448,6 +8027,307 @@ func (siw *ServerInterfaceWrapper) CreateAccountSession(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateAccountSession(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBingeDefaults operation middleware
+func (siw *ServerInterfaceWrapper) GetBingeDefaults(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetBingeDefaultsParams
+
+	// ------------- Required query parameter "tmdbId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "tmdbId", r.URL.Query(), &params.TmdbId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tmdbId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tmdbId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "profileId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "profileId", r.URL.Query(), &params.ProfileId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "profileId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profileId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "planId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "planId", r.URL.Query(), &params.PlanId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "planId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "planId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBingeDefaults(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBingePeople operation middleware
+func (siw *ServerInterfaceWrapper) ListBingePeople(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBingePeople(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBingePlans operation middleware
+func (siw *ServerInterfaceWrapper) ListBingePlans(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBingePlans(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) CreateBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBingePlan(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) GetBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) UpdateBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) ApproveBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclineBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) DeclineBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclineBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndBingePlan operation middleware
+func (siw *ServerInterfaceWrapper) EndBingePlan(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndBingePlan(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveBingeMember operation middleware
+func (siw *ServerInterfaceWrapper) ApproveBingeMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "memberId" -------------
+	var memberId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "memberId", r.PathValue("memberId"), &memberId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "memberId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveBingeMember(w, r, id, memberId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclineBingeMember operation middleware
+func (siw *ServerInterfaceWrapper) DeclineBingeMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "memberId" -------------
+	var memberId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "memberId", r.PathValue("memberId"), &memberId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "memberId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclineBingeMember(w, r, id, memberId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9184,6 +10064,20 @@ func (siw *ServerInterfaceWrapper) AddIndexer(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// TestIndexerSearch operation middleware
+func (siw *ServerInterfaceWrapper) TestIndexerSearch(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestIndexerSearch(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // TestIndexer operation middleware
 func (siw *ServerInterfaceWrapper) TestIndexer(w http.ResponseWriter, r *http.Request) {
 
@@ -9241,6 +10135,32 @@ func (siw *ServerInterfaceWrapper) UpdateIndexerBudget(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateIndexerBudget(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestIndexerSearchById operation middleware
+func (siw *ServerInterfaceWrapper) TestIndexerSearchById(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestIndexerSearchById(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9684,6 +10604,110 @@ func (siw *ServerInterfaceWrapper) UpdateLibraryItem(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateLibraryItem(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteAfterWatching operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAfterWatching(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAfterWatching(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAfterWatching operation middleware
+func (siw *ServerInterfaceWrapper) GetAfterWatching(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAfterWatching(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAfterWatching operation middleware
+func (siw *ServerInterfaceWrapper) PutAfterWatching(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAfterWatching(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAfterWatching operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAfterWatching(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAfterWatching(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10661,6 +11685,32 @@ func (siw *ServerInterfaceWrapper) ConfirmLibraryItemInCinema(w http.ResponseWri
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ConfirmLibraryItemInCinema(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetItemStorageActivity operation middleware
+func (siw *ServerInterfaceWrapper) GetItemStorageActivity(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetItemStorageActivity(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11880,6 +12930,32 @@ func (siw *ServerInterfaceWrapper) UpdateRootFolder(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateRootFolderStorage operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRootFolderStorage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRootFolderStorage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PreviewLibraryVolume operation middleware
 func (siw *ServerInterfaceWrapper) PreviewLibraryVolume(w http.ResponseWriter, r *http.Request) {
 
@@ -12030,6 +13106,39 @@ func (siw *ServerInterfaceWrapper) BeginDeploymentDrain(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// GetSystemIO operation middleware
+func (siw *ServerInterfaceWrapper) GetSystemIO(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetSystemIOParams
+
+	// ------------- Optional query parameter "include" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include", r.URL.Query(), &params.Include, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "include"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSystemIO(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PipelineSummary operation middleware
 func (siw *ServerInterfaceWrapper) PipelineSummary(w http.ResponseWriter, r *http.Request) {
 
@@ -12063,6 +13172,20 @@ func (siw *ServerInterfaceWrapper) GetStorageObservations(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetStorageObservations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetStoreMap operation middleware
+func (siw *ServerInterfaceWrapper) GetStoreMap(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetStoreMap(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12480,6 +13603,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/indexers", wrapper.ListIndexers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers", wrapper.AddIndexer)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers/test", wrapper.TestIndexer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers/search-test", wrapper.TestIndexerSearch)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers/{id}/search-test", wrapper.TestIndexerSearchById)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/indexers/{id}", wrapper.DeleteIndexer)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/indexers/{id}", wrapper.UpdateIndexerBudget)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/indexers/{id}/test", wrapper.TestIndexerById)
@@ -12498,6 +13623,17 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/history", wrapper.ListHistory)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/activity", wrapper.ListActivity)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/storage-observations", wrapper.GetStorageObservations)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/io", wrapper.GetSystemIO)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/stores", wrapper.GetStoreMap)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/activity/storage", wrapper.ListStorageActivity)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/storage/{id}/dismiss", wrapper.DismissStorageOperation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/storage/{id}/cancel", wrapper.CancelStorageOperation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/library/{id}/storage-activity", wrapper.GetItemStorageActivity)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/library/{id}/after-watching", wrapper.DeleteAfterWatching)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/library/{id}/after-watching", wrapper.GetAfterWatching)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/library/{id}/after-watching", wrapper.PutAfterWatching)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/library/{id}/after-watching/preview", wrapper.PreviewAfterWatching)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/rootfolders/{id}/storage", wrapper.UpdateRootFolderStorage)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/selections", wrapper.CreateActivitySelection)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/activity/actions", wrapper.CreateActivityAction)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/activity/operations/{id}", wrapper.GetActivityOperation)
@@ -12609,6 +13745,17 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/notifiers/{id}/deliveries", wrapper.ListDeliveries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/notifiers/{id}/deliveries/retry", wrapper.RetryFailedDeliveries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/notifiers/{id}/deliveries/{deliveryId}/retry", wrapper.RetryDelivery)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans", wrapper.ListBingePlans)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans", wrapper.CreateBingePlan)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/defaults", wrapper.GetBingeDefaults)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/people", wrapper.ListBingePeople)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans/{id}", wrapper.GetBingePlan)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/binge/plans/{id}", wrapper.UpdateBingePlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/approve", wrapper.ApproveBingePlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/decline", wrapper.DeclineBingePlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/end", wrapper.EndBingePlan)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/members/{memberId}/approve", wrapper.ApproveBingeMember)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/members/{memberId}/decline", wrapper.DeclineBingeMember)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/webhooks/plurx", wrapper.PlurxWebhook)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/transfers", wrapper.ListTransfers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/pipeline", wrapper.PipelineSummary)
@@ -12616,6 +13763,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/backups", wrapper.ListBackups)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/calendar", wrapper.GetCalendar)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/wanted", wrapper.ListWanted)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/acquisition/searches", wrapper.ListOpenSearches)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/wanted/searches", wrapper.ListWantedSearches)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/wanted/searches", wrapper.CreateWantedSearch)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/wanted/searches/{runId}", wrapper.GetWantedSearch)

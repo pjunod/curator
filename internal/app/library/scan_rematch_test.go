@@ -77,7 +77,7 @@ func TestScanItemYieldsToAMoveThatStartedMidScan(t *testing.T) {
 		VALUES('rm-late','r','f','planned',?,?,'{}',1,1)`, item.ID, item.ID+1); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.scanItem(ctx, item, nil); !errors.Is(err, errRematchStarted) {
+	if _, _, err := svc.scanItem(ctx, item, scanPrimaryRequired); !errors.Is(err, errRematchStarted) {
 		t.Fatalf("scanItem err = %v, want it to yield to the move", err)
 	}
 	if got, _ := svc.Get(ctx, item.ID); len(got.Files) != 1 {

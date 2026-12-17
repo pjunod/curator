@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -97,6 +98,35 @@ type VideoInfo struct {
 	// configuration record or RPU the probe could read — HDR still says "dv"
 	// then, but nothing more is known.
 	DoVi *DoViInfo `json:"dovi,omitempty"`
+
+	// containerTransfer is set when the container stated the transfer
+	// characteristics itself (Matroska Colour, MP4 'colr' nclx). The
+	// container then wins; only without it is the HEVC SPS VUI read.
+	containerTransfer bool
+}
+
+// addTransfer records an H.273 transfer_characteristics value: PQ is HDR10,
+// HLG is HLG, anything else adds nothing.
+func (v *VideoInfo) addTransfer(transfer int) {
+	switch transfer {
+	case transferPQ:
+		v.HDR = append(v.HDR, HDR10)
+	case transferHLG:
+		v.HDR = append(v.HDR, HLG)
+	}
+}
+
+// streamTransfer reads the transfer from the HEVC SPS VUI in an hvcC record
+// when the container did not state one. UHD Blu-ray remuxes muxed without a
+// Matroska Colour element are HDR10 only in their bitstream; reading the
+// container alone measured them as SDR.
+func (v *VideoInfo) streamTransfer(hvcc []byte) {
+	if v.Codec != "hevc" || v.containerTransfer || len(hvcc) == 0 {
+		return
+	}
+	if t, ok := dovi.HVCCTransfer(hvcc); ok {
+		v.addTransfer(t)
+	}
 }
 
 // DoViInfo is the measured Dolby Vision record: the decoder configuration
@@ -233,7 +263,8 @@ type Info struct {
 //
 //	1  ADR 0013: container, codecs, dimensions, HDR transfer, audio
 //	2  ADR 0031: Dolby Vision record and first RPU, HDR10+ (HEVC only)
-const ProberRevision = 2
+//	3  HDR10/HLG from the HEVC SPS VUI when the container states no transfer
+const ProberRevision = 3
 
 // Outdated reports whether the current prober would measure more than this
 // record holds. Each revision names the files it adds facts for, so a
@@ -242,8 +273,14 @@ func (i Info) Outdated() bool {
 	if i.ProberRevision >= ProberRevision {
 		return false
 	}
-	// Revision 2 reads the first HEVC access unit; nothing else gained.
-	return i.Video != nil && i.Video.Codec == "hevc"
+	if i.Video == nil || i.Video.Codec != "hevc" {
+		return false // revisions 2 and 3 only read HEVC bitstream structures
+	}
+	if i.ProberRevision < 2 {
+		return true // revision 2 reads the first HEVC access unit
+	}
+	// Revision 3 can only add a transfer to a record that found none.
+	return !slices.Contains(i.Video.HDR, HDR10) && !slices.Contains(i.Video.HDR, HLG)
 }
 
 // HDRTier reduces the measurement to the shared HDR vocabulary (ADR 0031).

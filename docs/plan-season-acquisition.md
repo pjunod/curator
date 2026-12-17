@@ -477,8 +477,10 @@ partial policy with that explicit reason. Do not manufacture partial searches
 by opening more feasible jobs than can finish. Provider failures, advertised
 truncation, and RetryAt delays remain genuine partial-search causes. If manual
 borrowing or an unexpected latency overrun defeats a prior reservation, pause
-and refresh/requeue the affected complete comparison; do not automatically
-convert the scheduler's interruption into permission to dispatch singles.
+and refresh/requeue the affected complete comparison. Amended 2026-12-08 (ADR
+0024 addendum, owner's decision): once another indexer has answered the season
+query in full, an indexer whose allowance ran out is excluded and the
+comparison decides on what came back, as for a provider back-off.
 
 Use season-wide planning for mixed missing/upgrade scopes, but spend individual
 fallback on holes first. Opportunistic upgrades in returned season results
@@ -542,8 +544,11 @@ then constrain admission:
   guarantee as normal complete planning. Do not submit singles already proven
   redundant by a fully justified selected pack.
 
-A 429 sets the indexer's next eligible time from `RetryAt` and yields discovery
-until then. This requires an actual scheduler change: current `Queue.finish`
+A 429 sets the indexer's next eligible time from `RetryAt`. Once another
+indexer has answered the season query, the comparison decides without the
+waiting one (it is excluded as degraded, keeping its `RetryAt`); it yields
+discovery only while no indexer has answered, or for a wait under two
+minutes (ADR 0024 addendum, 0.58.3). This requires an actual scheduler change: current `Queue.finish`
 only computes its own backoff. Introduce a typed deferred-until result that
 schedules at the later time without burning the transient retry budget while
 waiting. Ordinary transient errors retain the three-attempt queue policy.

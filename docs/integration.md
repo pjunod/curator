@@ -181,9 +181,27 @@ carry: job params (§3), a real event stream (§2), and capacity reporting.
 
 **Wire.** `POST /api/v1/jobs` to add · `GET /api/v1/jobs` for the queue ·
 `GET /api/v1/history?since_seq=&limit=100` (the ordered reader, §4) · `GET /api/v1/deliveries?after=&include_accepted=true` (publication facts, §5) · `GET /request-admissions/<token>` (the receipt lookup, §4) · `POST /api/v1/jobs/{id}/actions/delete` ·
-`GET /api/v1/status` for the probe. Auth is a single `Authorization` header:
+`GET /api/v1/status` for the probe · `GET /api/v1/jobs/{id}` and
+`PUT /api/v1/jobs/{id}/priority` for binge plan priority (below). Auth is a single `Authorization` header:
 Bearer when the client has a password and no username, HTTP Basic otherwise.
 Every request carries `X-Nzbd-Client: monarr/<version>`.
+
+**Binge plan priority** ([ADR 0033](adr/0033-binge-plans.md) §9). A binge
+plan's grabs are added at priority **100** for an episode an active member
+watches next and **50** for the rest of the window and backfill — never 900,
+because force runs through Runner's pause and quota and a person's pause must
+win. As members watch, Curator moves the plan's jobs still in Runner's queue
+(on each watch, join or hold, and once a minute) with
+`PUT /api/v1/jobs/{id}/priority`, and puts them back to the show's ordinary
+priority when the window moves past them or the plan ends. It records the
+priority it last set on each job and changes a job only when the wanted
+priority differs and Runner still reports that value: a priority you change by
+hand in Runner is never overwritten, and Curator leaves that job alone from
+then on. A failed call is logged (`binge: could not change a plan grab's
+Runner priority`) and retried on the next pass. Other download client types
+(including nzbd through the NZBGet shim) keep the priority a grab was added
+with. To check, compare a plan grab's `priority` in `GET /api/v1/jobs` with
+the episode's place in the plan.
 
 **Where you configure it.** Settings → **Download clients** → type
 `nzbd (native)`. Fields: `Name`, `Host`, `Port` (default 6789),
@@ -375,7 +393,10 @@ other client keeps the established path and records its failures the same way.
   authority, and the placement proves each file it copies against it in the
   copy stream (nothing is read back; a same-filesystem placement is a hard
   link). When the publication was copied across volumes a linked file is
-  hashed once, so every placed byte is verified once.
+  hashed once, so every placed byte is verified once. The library file an
+  upgrade replaces is not read either when Curator placed it and it is
+  still that object (its recorded size, inode and mtime); only a file with
+  no record, or one changed since, is hashed.
 - **Which attempt wins a destination** is Curator's own record
   (`wantable_attempts`: the download it last chose for each wantable), never
   generation ids or arrival time. A file from another attempt is
@@ -425,7 +446,10 @@ second generation and the historical directories all take the same path.
 
 - **States**: `discovered → importing → imported | import_failed` (and
   `removed` once every file is gone). Six hours from the first import start
-  is `import_failed{stalled}`, and the want is grabbed again. A directory with no manifest yet waits and is
+  is `import_failed{stalled}`, and the want is grabbed again. Time Curator
+  was not working the import (it shut down or drained mid-copy) does not count:
+  the import resumes with a fresh six hours and reuses the stage it finished.
+  A stage whose download has no publication left to import is swept. A directory with no manifest yet waits and is
   checked again each poll.
 - **The manifest** is `.runner-manifest.json` in the directory, written last as
   the commit marker (a directory without it is not a publication). The digest is
@@ -660,9 +684,9 @@ Contract section 4; the outbox is `internal/app/notify`, the HTTP exchange is
   `5s → 30s → 2m → 5m → 15m → 1h`, then hourly, without end for anything
   transient (the same helper, with its own rungs, spaces Runner submission,
   manual admission and the blocked-import retry: `30s → 1m → 2m → 5m`, then
-  every 5 minutes). Permanent only on `401`/`403` on the POST,
-  `400`, and `422 path_outside_roots` (or an older Cinema's 422 that lists
-  its `roots`). A sub-delivery still not visible 30 minutes after it was
+  every 5 minutes). POST errors `401`, `403`, and `400` fail permanently.
+  A `422 path_outside_roots`, or an older Cinema's 422 with a roots list,
+  settles as skipped. A pending sub-delivery 30 minutes after it was
   written is shown as a **warning** with Cinema's `waiting_on`, never failed.
 - **An older Cinema** ignores the new fields, answers 202, and refuses the
   status read to a `scan:trigger` key (403): the row is done, reading
@@ -716,12 +740,11 @@ The events column reads `on import (targeted scan)`.
 per-row **Test** → `✓ delivered`, `✓ <note>` or `✗ <msg>`.
 
 **How to read the Test.** It POSTs `{"probe_paths": [<every library root>]}`
-and no `path`. Cinema answers which roots it can `stat`; a root it cannot see
-fails the Test with both sides named:
-`✗ cinema cannot see 1 of 2 library root(s): Curator /data/media/movies ↔
-cinema: not under any of its library roots (/media/movies, /media/tv)`. Fix
-the mount mapping before the first import rather than finding it one import
-at a time. Nothing is scanned.
+and no `path`. Cinema answers which roots it can read. A successful test
+reports any missing coverage, including which paths are outside the host's
+configured roots and which are currently unreadable. The test starts no
+scan. Cinema checks its current libraries for each scan request, so delivery
+skips out-of-scope directories and retries temporarily unreadable paths.
 
 An older Cinema requires `path`, and its JSON extractor rejects the body with
 its own 422 (no `roots` in it). The Test then falls back to the legacy probe —
@@ -761,7 +784,8 @@ Cinema scans afresh.
 | `ok` | the result: `queued (cinema does not report results)` from an older Cinema, `scanned → plurx item 1201` from a row written by an earlier release, or `delivered` |
 | `pending` | `queued in cinema, waiting on full_scan:3, retrying in 5m` (Cinema's exact `waiting_on`), `warning: expected <path> not placed (<cinema's reason>), retrying in 1h`, `attempt N failed: <error>, retrying in Xm`, or `queued` |
 | `warning` | the same, still not visible 30 minutes after the import — surfaced, still retried |
-| `failed` | the last error: a rejected key, a 400, a directory outside Cinema's roots |
+| `skipped` | the path is outside this host's current library roots |
+| `failed` | the last error, such as a rejected key or a 400 |
 
 `×N` appears beside the pill when attempts exceeded one. The API row carries
 `directory`, `attempt`, `requestKey`, `remoteRequestId`, `remoteState`,
@@ -775,10 +799,9 @@ curl -sS -H "X-Api-Key: $KEY" "$MONARR/api/v1/notifiers/<id>/deliveries" | pytho
 
 **How to read it.** `pending` with a climbing attempt count is plurx being
 down or the share unmounted — it will drain itself, however long that takes.
-`failed` does not retry on its own: Monarr classifies permanent failures (a
-rejected key, a 400, `422 path_outside_roots`) separately from retryable ones
-(429, `503 path_unreadable`, a 5xx, a timeout), because retrying a wrong API
-key every hour forever is not resilience, it is noise. A failed row is
+`failed` identifies a permanent refusal such as a rejected key or a 400.
+`skipped` means Cinema declined the scan because the path is outside its
+current library roots. A failed row is
 retried when somebody asks — **Retry** on the row, **Retry all failed** for
 the notifier, or `POST /api/v1/notifiers/<id>/deliveries/<deliveryId>/retry`
 and `POST /api/v1/notifiers/<id>/deliveries/retry` — which puts it back to
@@ -858,13 +881,46 @@ Three properties are deliberate:
   retries failures, and there is nothing to retry about a film Monarr was never
   asked to manage.
 - **One acting event.** `watched` is recorded, shown, and read by the upgrade
-  ordering; it deletes nothing. The single event that makes Monarr act is
-  `reacquire` (below): an admin in plurx asked for an offloaded title back.
-  It only ever brings files back; no cleanup policy, no unmonitoring and no
-  auto-delete path exists, and Offload is started from Monarr's own UI.
+  ordering; no event deletes anything by itself. The single event that makes
+  Monarr act at once is `reacquire` (below): an admin in plurx asked for an
+  offloaded title back, and it only ever brings files back. Watch state does
+  feed two automatic offloaders, both running as ordinary Offloads visible in
+  Storage: a show's after-watching rule (ADR 0032, owner-enabled per show)
+  and binge plans behind their group (ADR 0033 §5, since 0.64.0).
 
 For an episode, `tmdb` is the **show's** id — an episode's own id does not
 identify the series it belongs to.
+
+**Who watched (0.60.2).** A newer Cinema also sends `issuer`, `user_id`, `at`
+and `seq` on every event, plus `started`, `unwatched` and `source`
+(`playback` or `mark`) on `watched` ([contract §4.8](PIPELINE_CONTRACT.md)).
+Curator then keys people by `(issuer, user_id)`, so a renamed Cinema user stays
+one person, and mark-unwatched stops a watch counting. The issuer must be the
+connected Cinema; a watch whose issuer cannot be verified (no Cinema
+connection, or a different issuer) is kept by username, as an old Cinema's is,
+and logged. A `seq` not newer than the last applied to that person and episode
+is dropped and answered `{"matched":true,"applied":false}`.
+
+**Binge plans (0.61.0).** `binge_start`, `binge_join`, `binge_leave`,
+`binge_end`, `holder`, `binge_sync` and the `binge_status` read
+([contract §4.8](PIPELINE_CONTRACT.md), [ADR 0033](adr/0033-binge-plans.md))
+are answered with the plan's `state`. Unlike a watch, a plan event whose
+identity cannot be verified against the connected Cinema is refused with
+`403`: members are Cinema identities and never match by name. The owner
+decides plans at `/api/v1/binge/plans`, and can start one there for
+Cinema people seen in identified watches (`/api/v1/binge/people`), who are
+invited and accept by sending `binge_join`. Since 0.63.0 an approved plan
+acquires the episodes in its window, within its budget, and `binge_status`
+reports every episode's state. Since 0.64.0 it offloads its own files behind
+the group, only where a `binge_sync` snapshot under an hour old for every
+required member agrees with the applied events; until one does the episode
+is `kept` with reason `sync`, so nothing goes while Cinema is unreachable.
+While a plan is open the show's after-watching rule skips its files.
+Since 0.65.0 `/api/v1/binge/defaults?tmdbId=` answers what an approval or a
+start would freeze (root, profile, pause days) and the budget estimate
+before the owner commits (with `planId`, the owner-offloaded episodes
+approving re-acquires), and `GET /api/v1/binge/plans/{id}` carries an open
+plan's `episodes` (as `binge_status` gives them) and `holders`.
 
 ### `reacquire` and `reacquire_status` (0.49.0)
 
@@ -1116,8 +1172,11 @@ notifier not configured at all.
 - **Never invents provider ids for books.** Book imports reach Cinema with an
   exact path and `hint:"book"`; Cinema's Books library identifies them from
   disk rather than pretending TMDB knows publications.
-- **Never deletes anything on watch state.** No cleanup policy, no
-  unmonitoring, no auto-delete path exists — not disabled, not built.
+- **Never deletes on a watch event alone.** Watch state deletes only
+  through an ordinary Offload (history, fences, Cinema's `offload` delivery,
+  undone by Re-acquire), started by a person, a show's after-watching rule
+  (ADR 0032) or a binge plan behind its group (ADR 0033 §5); there is no
+  other deletion path.
 - **Never matches on titles across a seam.** Ids only, in both directions.
 - **Never masks a secret only in the UI.** API keys are redacted in logs and
   in every error string that could carry a URL with credentials in it.

@@ -21,8 +21,6 @@ const PAGES: Destination[] = [
   { label: 'Wanted', sub: 'page', to: '/wanted', keywords: 'wanted missing cutoff upgrade backlog' },
   { label: 'Calendar', sub: 'page', to: '/calendar', keywords: 'calendar schedule air dates releases' },
   { label: 'Activity', sub: 'page', to: '/activity', keywords: 'activity queue downloads imports copying retry failed history files library blocklist' },
-  { label: 'Dashboard', sub: 'page', to: '/dashboard', keywords: 'dashboard status overview stats' },
-  { label: 'Storage tools', sub: 'system', to: '/system', hash: 'storage', keywords: 'storage completed folders disk scan manual import historical delivery files cleanup' },
   { label: 'System', sub: 'page', to: '/system', keywords: 'system tasks backups logs health version' },
   { label: 'Settings', sub: 'page', to: '/settings', keywords: 'settings configuration' },
   { label: 'Access', sub: 'page', to: '/access', keywords: 'access users login security api key mobile pairing qr code' },

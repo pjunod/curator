@@ -48,8 +48,15 @@ type Dispatcher struct {
 	running map[int64]bool
 	lanes   map[int64]int
 	wg      sync.WaitGroup
-	// featuresRead marks notifiers whose features this session re-read.
-	featuresRead map[int64]time.Time
+	// featuresRead holds the capabilities this session actually confirmed.
+	featuresRead map[int64]confirmedFeatures
+	deliveryWake chan struct{}
+}
+
+type confirmedFeatures struct {
+	at       time.Time
+	url      string
+	features []string
 }
 
 // WithRegistry reports deliveries on the in-flight data-plane view.
@@ -64,7 +71,7 @@ func New(db *sqlite.DB, b *bus.Bus, log *slog.Logger, f Factory) *Dispatcher {
 		log = slog.Default()
 	}
 	return &Dispatcher{db: db, bus: b, log: log, new: f, now: time.Now, sendTimeout: sendTimeout,
-		running: map[int64]bool{}, lanes: map[int64]int{}}
+		running: map[int64]bool{}, lanes: map[int64]int{}, deliveryWake: make(chan struct{}, 1)}
 }
 
 // Run subscribes and dispatches until ctx ends. Call in a goroutine.

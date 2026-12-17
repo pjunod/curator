@@ -114,7 +114,7 @@ Open `http://<host>:7676`. Three things make the app functional, all under
    Add one per collection type. A healthy root shows green with free space.
 3. **An indexer and a download client** — see
    [settings.md](settings.md#indexers). Use the **Test** buttons before
-   adding.
+   adding; an indexer has two, **Test reachability** and **Test search**.
 
 The **System** page shows health checks; anything missing from the list
 above appears there as a warning.
@@ -129,6 +129,19 @@ uses a wide top navigation deck. The color catalogue matches plurx: Classic,
 Terminal, noirr, Amber, Giallo, Silver, Void, VHS, Paper, and Tide, each with
 light and dark appearances where the design supports both. Void and VHS stay
 dark by design.
+
+**Marquee** is a trial of the suite's shared design, offered as both a layout
+and a color scheme; choose either or both, and choose anything else to switch
+back. The Marquee layout keeps every destination in its usual order and
+changes only the container: a sidebar with icons on wide windows, an icon
+rail with short labels from 840 to 1199 px (search and Display sit in a strip
+above the page), a bottom bar carrying every destination from 768 to 839 px
+(search and Display stay in the strip), and the phone bar with **More** below
+768 px. Under 840 px its buttons and fields are at least 44 px tall and wide
+tables scroll inside their card. On an item
+page it shows the pipeline as a stepper card above a card for the current
+step, with earlier attempts as a table. The Marquee color scheme is neutral
+grey-blue with a teal accent, in light and dark.
 
 The choice is remembered per browser. Switching layouts restyles the current
 page in place, so open forms, fetched data, and the current route remain where
@@ -286,6 +299,8 @@ The native add sheet preselects the first root folder that accepts the title's
 media kind. You can choose another compatible root, but you cannot add the
 title until one is selected; there is no implied server-default root because
 an omitted destination would leave the item with nowhere to import downloads.
+Each root is labelled by its full path, so roots that end in the same folder
+name (`/mnt/a/tv`, `/mnt/b/tv`) stay distinguishable.
 
 **How to read a row.** Every row carries one line saying what it actually
 measures, because the words do not mean the same thing everywhere: TMDB's
@@ -392,10 +407,26 @@ and root folders, configuring indexers, clients, and notifiers, or managing
 login, pairing, and API keys under Access.
 
 **More → Display** keeps four independent preferences on this device.
-**Layout** offers Classic, Plex, and Theater; Classic preserves the previous
-native navigation, Plex emphasizes the bottom bar on phones and pins a rail on
-tablets, and Theater moves navigation into a top deck. **Color scheme** offers
-the same ten schemes as the web UI. **Appearance** defaults to Auto, follows
+**Layout** offers Classic, Plex, Theater, and Marquee; Classic preserves the
+previous native navigation, Plex emphasizes the bottom bar on phones and pins a
+rail on tablets, and Theater moves navigation into a top deck. **Color scheme**
+offers the same schemes as the web UI, including Marquee.
+
+**Marquee** is a trial design you can switch to and back from at any time;
+choosing another layout or color scheme restores it exactly, with no restart.
+The Marquee layout puts the five destinations, in the same order, in a
+floating pill bar at the bottom of the phone (the selected one is raised and
+tinted teal) and in a side rail on screens 720 points and wider. Activity rows
+and the title page's **Where it stands** panel show status as an icon, a word
+and a colour — Queued, Running, Paused, Completed, Stalled, or Failed — with the
+row's own detail after it (for example *Running · downloading*); a Runner hold
+reads Paused, and a hold past Runner's deadline reads Stalled. The title page
+draws its stages as a stepper: done steps are an outlined check, the current
+step a filled teal dot, later steps an empty circle. Cards, buttons and badges
+use Marquee's shapes, and compact buttons grow to the 44-point touch size. The
+Marquee color scheme is a blue-tinted neutral with a teal accent, in light and
+dark; it follows **Appearance** like the other two-mode schemes. Layout and
+color scheme stay independent, so either can be used without the other. **Appearance** defaults to Auto, follows
 the device's light or dark setting, and uses dark when the device reports no
 preference; Void and VHS stay dark. **Item size** changes Library tiles and
 Discover results between Small, Medium, and Large, with Medium preserving the
@@ -415,7 +446,7 @@ The UI is a PWA: open `http://<host>:7676` on your phone and install it —
 *Add to Home screen* (or the install prompt). It launches full-screen
 with its own icon, and below tablet width the whole app switches to a
 phone layout: bottom tabs for Library / Wanted / Calendar / Activity,
-with a **More** sheet holding Dashboard, System, Settings, Add, the
+with a **More** sheet holding System, Settings, Add, the
 global search, and the Display controls. The selected Plex and Theater
 layouts also adapt the phone navigation. The calendar becomes the agenda —
 the same rich list the desktop view offers, full width: poster, episode,
@@ -466,6 +497,8 @@ existing collection and run **Scan disk** (Library page):
   minutes after the scan rather than blocking it.
 - Folders nobody claims are listed as **unmatched**, each with a
   **Match…** button that pre-fills the add search.
+  The folder review list follows the latest scan: a folder you delete or
+  rename drops off it at the next scan, even if it was waiting for review.
 - Unavailable folders are reported only for entries with recorded media.
   Titles awaiting their first download are not problems. File records are
   retained while a whole folder is unavailable, preserving the evidence for
@@ -484,6 +517,8 @@ removed. Close the window to keep using the app; **Scanning…** reopens the
 active scan without queueing another. You can leave the page and return to
 check it because its status is saved with the job. Matching unmatched folders
 and measuring files continue as separate jobs.
+If a copy folder is inaccessible, the scan keeps its existing file records
+and continues updating the title's other readable folders.
 
 Scans also run on a 12-hour schedule.
 
@@ -596,8 +631,13 @@ immediately.
 
 ## The item page
 
-Click anything in the library to get its page. The fact grid answers the
-usual questions at a glance:
+Click anything in the library to get its page. A series title carries the
+years it aired: `(2016 – present)` while it is still running, `(2014 – 2019)`
+once it has ended, or a single year when it aired within one. The end year is
+the last regular episode that has aired (specials don't count); a series with
+no known status shows its first year only, rather than guessing.
+
+The fact grid answers the usual questions at a glance:
 
 - **Location** — the item's folder as a highlighted path chip (assigned
   at add time; created on first import).
@@ -658,6 +698,25 @@ back. You can still pick the release yourself from interactive search),
 which sends a scan request naming the item's current files so cinema's
 answer confirms them — the way to check an item imported before this record
 existed; asking again refreshes the same request rather than adding one.
+Curator also asks by itself: files with no scan request on record (older
+imports, adopted folders) get one from a background sweep, a few items every
+15 minutes, so the panel fills in without a click. Files outside the
+connected Cinema libraries, or in a folder of more than 64 files, still need
+the button.
+
+While a season search is open the Searched stage says what it is doing —
+comparing releases, waiting for an indexer that asked Curator to slow down
+(with its next try), or queued behind another season search — instead of
+"not searched", and the season line says the same. Activity → Searches lists
+every open season search with who asked, why it waits, how many indexers
+have answered, and the next try. The list fills the page and scrolls with
+it, however many searches are open. A season search no longer waits for an
+indexer that is backing off, or whose request allowance ran out, once another
+indexer has answered: it decides on what came back and looks again when that
+indexer returns. One that must wait longer than a few minutes (every indexer
+backing off, say) no longer holds up other seasons: the next season search
+starts meanwhile, and the waiting one picks up where it left off when it is
+its turn again.
 Every action shows its result in the panel. Once something is on disk, a later
 search that finds nothing (or is skipped) shows as detail on **Searched**, not
 as a step backwards, and a failed upgrade grab is listed under earlier attempts
@@ -679,7 +738,8 @@ same panel from the same endpoint (`GET /library/{id}/status`).
 
 **Seasons** and **Files** start collapsed and show their totals in the section
 header. Expand Seasons to use the existing season/episode monitoring and search
-controls. Each section keeps your choice while the item refreshes; visiting
+controls; every season inside it also starts collapsed, so open the one you
+want. Each section keeps your choice while the item refreshes; visiting
 another item starts its sections collapsed again.
 
 Actions up top:
@@ -787,6 +847,42 @@ followed until it finishes: its state, why it failed if it did, and what
 Remove original removed or kept. A long copy shows **Stop** (the import's
 own cancellation: the source stays where it was, and the row can be
 retried from Activity).
+
+### Importing files you made yourself
+
+A disc you ripped, or any file Curator never grabbed, goes in through
+**Import files…** on the Library page — for a title that is not in your
+library yet as well as one that is.
+
+1. **Choose the title.** Pick Movie or Series and search; titles in your
+   library are listed first, then the provider's (a TMDB id such as
+   `tmdb:550` works too). A title that is not in your library yet is
+   added **unmonitored, with no search** — you already have the files —
+   under the root folder you pick.
+2. **Choose files, then confirm**, exactly as
+   [Import file… from the item page](#import-file-from-the-item-page): a
+   series file whose name has no episode (`title_t00.mkv`) is given one in
+   the confirm step.
+3. **Source.** The confirm step offers **Source** (Remux, Blu-ray, WEB-DL,
+   WEBRip, HDTV, DVD) for video. A rip's name rarely says what it is; what
+   you choose names the file and is recorded as *set by hand*, which a
+   later **Re-measure files** keeps. Only a file that proves implausible
+   loses it. Resolution is always measured from the file, never chosen,
+   and a name without one is read from the file before the destination
+   is shown. The same Source control is on every item's **Import file…**.
+
+The import ends like any other: Curator names and places the file and
+tells your media server (Cinema) the title's ids, so Cinema matches it
+exactly instead of guessing from the file name.
+
+If you close the import without starting it, Curator removes the title it
+added in step 1. If you copy files directly into a library folder, use
+**Scan disk**. Curator also checks a folder when you approve its adoption.
+When either action links new files, Curator queues exact-file probes grouped
+by directory for your Cinema connections that notify on import. Curator sends
+known title IDs and retries if Cinema is temporarily unavailable. If a Cinema
+version lacks exact-file probes, the delivery log shows a warning and that
+server can pick up the files in its own scan.
 
 ### Re-match and Move to…
 
@@ -915,6 +1011,38 @@ browser (and per phone), defaults to Everything, and an offloaded card carries
 an *offloaded* pill. Cinema's own search always includes offloaded titles. Settings → Connections shows each Cinema notifier’s advertised `offload`
 support beside its Test button, including when it was read. This is advisory.
 
+### After watching: keep only the latest watched episodes
+
+A show's page has an **After watching** panel. **Keep every episode** is the
+default. **Keep only the latest watched episodes** keeps the last *N* watched
+**episodes** (or **seasons**) and offloads older watched ones on its own,
+every hour, as ordinary offloads you can follow in Activity · Storage and
+undo with Re-acquire.
+
+- *Episodes*: watched episodes older than the last N, in air order. A file
+  holding several episodes goes only once all of them qualify.
+- *Seasons*: a season counts once every regular episode in it is watched.
+  The last N finished seasons and the season you are in stay.
+- **Counts as watched when**: *Anyone watches it*, *Everyone in the
+  household has watched it* (every Cinema account seen watching this show;
+  the panel names them and who it is still waiting on) or *Chosen people…*.
+- **Wait before removing**: days after the watch that counts.
+- The last *N* are counted among what is still on disk: an episode or
+  season offloaded already is not one of them.
+- Never removed: an unwatched episode, season 0 (specials), or an episode
+  whose file arrived after the watch (a re-acquired episode has to be
+  watched again).
+- Skipped while a binge plan is open: the files the plan downloaded. The
+  plan offloads those itself (below); when it ends they are ordinary files
+  and this rule takes them again. A season holding one is not offloaded as
+  a season until then.
+
+The sentence beside **Preview episodes** says what the rule removes right
+now; the preview lists it. Turning the rule on asks you to confirm that
+offloading deletes the files. A run waits while its disk is importing or
+playing, and stops for review if a Cinema would drop the show's watch
+history.
+
 ## The Files table, and getting rid of a bad file
 
 Expand **Files** to see 25 files per page. **Files per page** offers 25, 50,
@@ -1015,15 +1143,11 @@ newly observed history row cannot silently authorize deletion.
 
 ### Completed folders — accounting survives an empty queue
 
-System → Storage shows the last observed capacity and accessibility of Library
-and download folders. Capacity comes from an observation of the root volume and is unavailable
-when there is no valid measurement. A hard-linked file can remain on the volume
-after its download path is removed, so job cleanup does not promise that a
-given number of bytes will become free.
-
-The automatic cleanup panel shows whether cleanup is running and the last
-recorded run or error. Follow **Jobs needing attention** for blocked work or
-**Job history** for job outcomes. **Manage storage folders** opens Settings.
+Settings → Library folders shows the library and download folders. A
+hard-linked file can remain on the volume after its download path is removed,
+so job cleanup does not promise that a given number of bytes will become free.
+When the System health check reports completed-folder entries that need
+attention, it lists them and links to **Manage storage folders**.
 If a download mount has changed, use **Review replacement storage** only for
 an intentional change. See [storage replacement](#review-intentional-replacement-of-download-storage).
 
@@ -1144,6 +1268,125 @@ checkboxes; **Keep selections** leaves them alone. Specials start unselected.
 | New seasons | Seasons after the last season that began before today, plus later seasons. |
 | First season only | Selects the first season (the lowest above 0, or season 1 until one exists). Later seasons arrive unmonitored; each offers **Monitor and search** when you get there. |
 | Manual selection | Clears existing selections; new seasons remain unselected. Use season and episode checkboxes to choose what to acquire. |
+| Binge plan | Set by a binge plan that added the show ([ADR 0033](adr/0033-binge-plans.md)); not offered when adding a series. The show wants exactly the episodes its plan admits, whatever the checkboxes say, and gets no quality upgrades. After the plan ends it wants nothing until you choose another mode. |
+
+**Binge plans (0.63.0).** An approved binge plan acquires the episodes its
+group is about to watch: each member's next episode first, then the rest of
+the window (Lookahead episodes past the leader) while the plan's files and
+downloads, plus the next episode's expected size, fit its budget. At the
+store's free-space floor it admits nothing. Exact episode releases are
+searched first; a season pack is tried only after a full search found no
+episode release, and only if it fits what is left of the budget (otherwise
+the plan waits with `pack_over_budget`). A failed download is blocklisted
+and retried with growing waits (5 minutes up to 6 hours); it never needs
+review. Episodes the window moves past stop being searched, but a download
+already running finishes. A show the plan adds starts in the Binge plan
+mode; a show you already had keeps its mode, and the plan only fills the
+window's missing episodes. Episodes you offloaded yourself are brought back
+only if they were listed when you approved the plan (or a join); episodes
+the plan downloaded and later offloaded come back on their own. Ending a
+plan cancels its downloads that have not finished and its offloads that
+have not started, and its files become ordinary library files.
+
+**Runner priority (0.66.0).** With an nzbd (native) download client, a
+plan's downloads go to Runner at priority 100 for an episode a member watches
+next and 50 for the rest of the window, never force, so pausing Runner still
+pauses them. As members watch, Curator moves the plan's queued downloads to
+match and returns them to the show's ordinary priority when the window moves
+past them or the plan ends. A priority you change by hand in Runner is never
+overwritten. Other download clients keep the priority a download was added
+with.
+
+**Behind the group (0.64.0).** An active, caught-up or complete plan
+offloads the episodes its group has finished with, as ordinary offloads
+you can follow in Activity · Storage and undo with Re-acquire. An episode
+goes only when all of these hold:
+
+- the plan downloaded every file of it (a file you already had, or one an
+  upgrade or your Re-acquire replaced, is never the plan's to delete);
+- every active member it waits for has watched it, and it is at least
+  Keep after episodes behind the trail;
+- an hour has passed since a *mark watched* (a playback watch has no
+  wait);
+- no member is rewatching it and no one outside the plan is watching it
+  (for up to 21 days after their last progress);
+- Cinema's latest snapshot for every member it waits for is under an hour
+  old and agrees. Without one, Cinema shows the episode as kept, reason
+  `sync`, so nothing is deleted while Cinema is unreachable;
+- every other episode on its file qualifies too.
+
+Each offload is of one episode (or the episodes sharing its file) and
+removes, with the video, the subtitles and other sidecar files named after
+it, as any episode Offload does.
+
+A plan's offload can wait in the queue. Right before it deletes anything,
+Curator checks the plan again: if someone started rewatching the episode,
+marked it unwatched, or someone outside the plan started watching it, the
+offload is cancelled with nothing deleted. One that fails is tried again
+later; one you stop is left stopped.
+
+A pending or dormant plan offloads nothing. A complete plan ends once its
+last offload has finished. If Cinema cannot keep watch history for
+offloaded titles, plans offload nothing (episodes show as kept,
+`offload_unavailable`). A complete plan then checks with Cinema once more
+and, if Cinema confirms it, ends with the reason *offload unavailable*,
+leaving its files to the show's own after-watching rule; if Cinema cannot
+be reached, it keeps waiting.
+
+**The binge screens (0.65.0).** **Binges** in the navigation (under More
+on a phone) lists every plan, **Open** or **Ended** (declined plans count
+as ended). Each plan shows its show, its state, why it waits, its members,
+its usage against its budget and when it was started:
+
+- *Waiting* says why nothing more is admitted: your approval, space (the
+  budget), the store's free-space floor, a season pack over the budget, a
+  library that refused the import, invited people who have not accepted,
+  or the group. *Waiting for the group* names the members the episode after
+  the trail still waits for; the lead moves on once they catch up, pause
+  or leave.
+- Members are listed as *Sam · from S1 E1*. An invited person (the owner
+  named them, they have not accepted in Cinema) is marked **Invited, not
+  yet accepted** and counts for nothing yet; a join that needs you is
+  marked **Asked to join**.
+- A complete plan that still keeps watched episodes says why: Cinema's
+  snapshot is missing or stale (`sync`), or Cinema would drop the watch
+  history on an offload (`offload_unavailable`). A plan dormant for 30
+  days says so; it ends on its own after 90 days dormant. An ended plan
+  says why it ended: you, its requester, a Cinema admin, everyone left, 90
+  days dormant, complete, or complete without offloading.
+
+Plans waiting for you (pending approval, or with joins to decide) also
+appear at the top of **Requests**, and the Requests link in the navigation
+shows how many.
+
+**Review…** on a pending plan opens its approval: who asked, each member's
+first episode, and the settings the approval freezes, filled in with the
+defaults before you commit: the root folder (the show's, or your first
+series folder), the quality profile, the pause days and the budget with
+the estimate it came from (about one episode's size × Lookahead + Keep
+after + 2). If approving would bring back episodes you offloaded that fall
+in a member's window, it says which before you commit. Change any of the
+settings, then **Approve**; or **Decline…** with a reason Cinema shows. If
+the plan was decided elsewhere meanwhile, the review says so and stops
+offering a decision. A join that is not an accepted invitation can be
+approved or declined there, or later from **Review joins…**.
+
+**Start a binge…** (on the list, or on a show's page) starts a plan
+yourself: pick the show, the Cinema people Curator has seen watching
+(the first you pick is the requester), each person's first episode, and
+the same settings. The plan is approved by starting it, but each person is
+invited, not added: nothing is acquired until someone accepts in Cinema.
+
+A series page has a **Binge plan** panel. With an open plan it shows the
+lead, the trail, the window, how many people outside the plan are holding
+episodes, the budget used, each member's position, and every episode's
+state (ready, kept and why, downloading with progress, searching, waiting
+for space, offloaded, outside the window, not aired), marking the trail,
+the lead and whose next episode each is, and which offloaded episodes the
+approval re-acquires. **Budget and pause…** changes those two (saving one
+leaves the other as it was); **End plan…** ends it (downloads not yet imported are
+cancelled, its files stay as ordinary library files). Without an open plan
+the panel says how the last one ended and offers **Start a binge…**.
 
 Refresh preserves existing checkboxes. New episodes inherit the season's
 selection, constrained by the Future episodes date when applicable. Episodes
@@ -1152,7 +1395,19 @@ known date on or before today. Pausing a series does not change its policy:
 seasons discovered while paused are ready when you resume.
 
 Existing libraries keep their current checkboxes after upgrading and default
-to All episodes for newly discovered seasons. To repair an already unchecked
+to All episodes for newly discovered seasons. A series adopted from disk uses
+New seasons: what had aired when it was adopted stays as the folder holds it,
+and seasons that begin later are acquired. A season already airing when the
+show was adopted counts as aired, so its remaining episodes are not selected;
+tick it to finish it. Upgrading to 0.57.0 moves series adopted earlier to New
+seasons once (those still on All episodes whose pre-adoption episodes were all
+unchecked, and those adopted with Manual selection that nobody changed
+since), and selects their later seasons that have no files and are not
+offloaded. Nothing is unchecked, but a later season you unchecked by hand on
+such a series, with no files, is selected again. When a season the series'
+mode selects is unchecked and has aired episodes missing, the status panel
+says so, the Seasons list offers **Monitor and search**, and **Auto search**
+names it instead of reporting no eligible targets. To repair an already unchecked
 season, select it or apply All episodes / Latest and future seasons in Edit,
 then use **Auto search**. Metadata refresh runs every 12 hours; **Refresh
 metadata** fetches newly announced seasons immediately. RSS checks releases
@@ -1350,6 +1605,29 @@ to retry a job, delete its owned files, or read its log.
 and their events after 30 days by default. Set it to `0` to retain them.
 Pending work, unresolved deletion and durable cleanup obligations survive
 the history sweep.
+
+### Storage and Disks in Activity
+
+**Storage** lists everything changing what is on the library stores:
+offloads, watch cleanups, imports writing to a store or waiting on one,
+re-match moves and source cleanups, each with its progress, store and title.
+A card above shows each store's free space and state (*Saturated*,
+*Strained*, *Below 500 GB floor*, *Idle*), with its full path under its name.
+A store is named by its folder; when two stores share a folder name, each
+name takes as much of the path as it needs to differ (`disk1/movies`,
+`disk2/movies`), so adding a store can lengthen an existing store's name.
+Filter by title or store; finished
+rows can be **Dismiss**ed, a queued move **Cancel**led. A title's page shows
+its own rows under **Storage activity**, with **Re-acquire** on an offload.
+
+**Disks** shows each device: its stores, NFS latency state, free space and
+who is using it right now, Curator and each connected Cinema. A Cinema that
+has not answered for a minute shows as *unknown* and holds nothing back. The
+view is advisory: the only thing it changes is that offloads and watch
+cleanups wait while their disk is importing or playing.
+
+An import that waits says why on its row: its store is below its free-space
+floor, or its disk is saturated or at its import limit.
 
 ## Activity, calendar, wanted
 
@@ -1690,14 +1968,14 @@ on the notifier row shows each directory and what plurx said about it —
 plurx, `queued in cinema, waiting on full_scan:3` while plurx is busy, or
 `warning: expected <file> not placed (<plurx's reason>)`. A directory still
 not visible half an hour after the import is marked **warning**; it is still
-being retried. Only a refusal that retrying cannot fix (a rejected key, a
-directory outside plurx's library roots) ends as **failed**; fix the cause,
-then **Retry** on the row, or **Retry all failed** for the lot. An older plurx
-that does not report results shows `queued (cinema does not report results)`.
+being retried. A directory outside the host's current libraries shows
+**skipped**. A rejected key shows **failed**. After updating the key, select
+**Retry** on the row or **Retry all failed**. An older plurx that does not
+report results shows `queued (cinema does not report results)`.
 
-**Test** on a plurx notifier checks that plurx can see every library root
-(Settings → Library) and names any it cannot, Curator's path beside plurx's
-roots, before the first import finds it.
+**Test** on a plurx notifier checks the connection and reports how many roots
+from Settings → Library the host can see. Each Cinema host can cover a
+different set of libraries. Library changes apply to subsequent deliveries.
 
 ## Troubleshooting quick hits
 
@@ -1705,7 +1983,9 @@ roots, before the first import finds it.
   download client reported. Fix the container mounts so both see the same
   path, or set a **remote path mapping** on the client (Settings →
   Download clients — see `docs/settings.md`).
-- **Search finds nothing** — check the indexer Test passes. With categories
+- **Search finds nothing** — check the indexer's **Test reachability**
+  passes, then run **Test search** for the title: it shows what the indexer
+  returns for those terms before any profile filtering. With categories
   left empty, Monarr routes ebooks to 7000/7020 and audiobooks to 3030;
   explicitly configured indexer categories still override those defaults.
 - **Everything rejected** — read the rejection reasons; usually the
@@ -1868,11 +2148,12 @@ review fences when you select a parent or child of the recorded payload folder.
 
 ### Review intentional replacement of download storage
 
-System → Storage → Download storage shows the expected and observed mount when storage
-changes. Returning the expected mount recovers automatically. For an intentional
-replacement, open **Review replacement storage** to compare both identities and the
-counts of existing payloads and pre-change requests, including work still in
-flight. Refresh the review if custody changes before acceptance.
+Settings → Library folders lists any download folder whose drive no longer
+matches the recorded one under **Changed download drives**. Returning the
+expected mount recovers automatically. For an intentional replacement, open
+**Review replacement storage** to compare both identities and the counts of
+existing payloads and pre-change requests, including work still in flight.
+Refresh the review if custody changes before acceptance.
 
 **Accept replacement storage** verifies future work in that root. Existing
 payload paths and acquisition generations stay fenced for fresh review in that
@@ -2006,7 +2287,7 @@ The server keeps processing accepted actions after you close the app.
 
 Choose **Move selected to History (keep files)** to clear stopped jobs from
 Needs attention. History keeps the job log. A blocked deletion keeps its
-cleanup record and can be retried from History. System drops its held and overdue import warnings. After the next completed-folder scan, System → Storage shows the retained download and links back to the job. Moving a job to History
+cleanup record and can be retried from History. System drops its held and overdue import warnings. Moving a job to History
 changes its visibility. Use **Delete selected** to request file removal.
 
 If an import stopped because its destination filled up, free space and use

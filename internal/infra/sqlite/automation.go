@@ -310,6 +310,9 @@ type OutboxWrite struct {
 	// Hold writes the row not due: it is released when the operation that
 	// wrote it says so (an Offload's request waits until the files are gone).
 	Hold bool
+	// NotBefore allows an absence-probing delivery to survive interruption
+	// while giving its filesystem operation time to finish.
+	NotBefore time.Time
 }
 
 // holdUntil is next_at of a held sub-delivery: far enough that the dispatcher
@@ -416,6 +419,16 @@ type DeliveryTiming struct {
 // just become visible closes its transfer's import_to_cinema_visible timing
 // when no other sub-delivery of the same import is still pending.
 func (d *DB) SettleDelivery(ctx context.Context, del Delivery, timing DeliveryTiming) error {
+	return d.settleDelivery(ctx, nil, del, timing)
+}
+
+var ErrDeliveryChanged = errors.New("delivery changed while the attempt was running")
+
+func (d *DB) SettleDeliveryAttempt(ctx context.Context, starting, settled Delivery, timing DeliveryTiming) error {
+	return d.settleDelivery(ctx, &starting, settled, timing)
+}
+
+func (d *DB) settleDelivery(ctx context.Context, starting *Delivery, del Delivery, timing DeliveryTiming) error {
 	items := "[]"
 	if len(del.ItemIDs) > 0 {
 		raw, err := json.Marshal(del.ItemIDs)
@@ -437,6 +450,18 @@ func (d *DB) SettleDelivery(ctx context.Context, del Delivery, timing DeliveryTi
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if starting != nil {
+		var pending bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notifier_deliveries
+			WHERE id=? AND status='pending' AND attempt=? AND attempts=?)`,
+			del.ID, starting.Attempt, starting.Attempts).Scan(&pending)
+		if err != nil {
+			return err
+		}
+		if !pending {
+			return ErrDeliveryChanged
+		}
+	}
 	now := time.Now().UnixMilli()
 	if err := d.Write.WithTx(tx).SettleDelivery(ctx, sqlitegen.SettleDeliveryParams{
 		Attempts: del.Attempts, LastError: del.LastError, Result: del.Result,
@@ -454,16 +479,24 @@ func (d *DB) SettleDelivery(ctx context.Context, del Delivery, timing DeliveryTi
 			TimingImportToCinemaVisible, timing.Transfer); err != nil {
 			return err
 		}
-	case del.VisibleAt > 0:
-		var pending int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM notifier_deliveries
-			WHERE download_id=? AND publication_id=? AND idempotency_key!='' AND status='pending' AND id!=?`,
-			del.DownloadID, del.PublicationID, del.ID).Scan(&pending); err != nil {
+	case del.VisibleAt > 0 || del.RemoteState == ports.ScanOutsideRoots:
+		// An out-of-scope host does not determine visibility. It may be the
+		// last to settle, so use the latest confirmation from an applicable host.
+		var pending, visibleAt int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(CASE WHEN status='pending' THEN 1 END), COALESCE(MAX(visible_at),0)
+			FROM notifier_deliveries WHERE download_id=? AND publication_id=? AND idempotency_key!=''`,
+			del.DownloadID, del.PublicationID).Scan(&pending, &visibleAt); err != nil {
 			return err
 		}
-		if pending == 0 {
+		if pending == 0 && visibleAt > 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE pipeline_timings SET ended_at=MAX(?,started_at) WHERE kind=? AND transfer=? AND ended_at=0`,
-				del.VisibleAt, TimingImportToCinemaVisible, timing.Transfer); err != nil {
+				visibleAt, TimingImportToCinemaVisible, timing.Transfer); err != nil {
+				return err
+			}
+		}
+		if pending == 0 && visibleAt == 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM pipeline_timings WHERE kind=? AND transfer=? AND ended_at=0`,
+				TimingImportToCinemaVisible, timing.Transfer); err != nil {
 				return err
 			}
 		}
@@ -748,6 +781,9 @@ func (d *DB) BulkUpdateItem(ctx context.Context, id int64, monitored *bool, prof
 func nextAt(o OutboxWrite, now int64) int64 {
 	if o.Hold {
 		return holdUntil
+	}
+	if !o.NotBefore.IsZero() {
+		return max(o.NotBefore.UnixMilli(), now)
 	}
 	return now
 }

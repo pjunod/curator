@@ -39,8 +39,10 @@ import (
 // Factories let cmd/monarr wire real adapters while tests inject fakes —
 // the app layer depends on ports only.
 type (
-	IndexerFactory func(ports.IndexerConfig) ports.Indexer
-	ClientFactory  func(ports.ClientConfig) ports.DownloadClient
+	// ActivityChanged tells viewers to re-read their Activity snapshot.
+	ActivityChanged struct{}
+	IndexerFactory  func(ports.IndexerConfig) ports.Indexer
+	ClientFactory   func(ports.ClientConfig) ports.DownloadClient
 )
 
 // Errors surfaced to the API layer.
@@ -141,6 +143,8 @@ func (ImportCompleted) EventType() string { return "import.completed" }
 // EventType implements bus.Event.
 func (ImportFailed) EventType() string { return "import.failed" }
 
+func (ActivityChanged) EventType() string { return "activity.changed" }
+
 // Service wires storage, adapters (via factories), and the bus.
 type Service struct {
 	completedMu       sync.Mutex
@@ -157,6 +161,10 @@ type Service struct {
 	rematchCtx        context.Context               // the importers' lifetime, once started
 	offloadVolumes    map[string][]string           // active Offloads and their volumes (guarded by rematchMu)
 	offloadDeferred   map[string]struct{}           // unfinished attempts until the next worker tick (guarded by rematchMu)
+	offloadWaits      offloadWaits                  // titles a queued Offload is waiting on, woken on release
+	stores            storeMap                      // the store and device map (storemap.go, ADR 0032)
+	bingeGate         atomic.Pointer[bingeGateBox]  // the plan service's last word on a plan offload (binge_offload.go)
+	bingePriorityMu   sync.Mutex                    // one Runner priority pass at a time (binge_priority.go)
 	db                *sqlite.DB
 	bus               *bus.Bus
 	log               *slog.Logger
@@ -190,6 +198,8 @@ type Service struct {
 	// Live state of each push subscription, for the UI.
 	linksMu sync.Mutex
 	links   map[int64]*linkState
+	// Timer and reconnect can both read and advance the same feed cursor.
+	queueRefreshMu sync.Mutex
 
 	// When each client last actually gave us something, and what it said if
 	// it did not. A client can pass its Test while nothing has come through
@@ -203,6 +213,7 @@ type Service struct {
 	importerFields
 	admission      ports.WorkAdmission
 	householdCheck func(context.Context, int64) error
+	rescanItem     func(context.Context, int64) error
 
 	// timings records how long the pipeline's seams take (pipeline M0); nil
 	// records nothing. factMismatches counts runner statuses that carried a
@@ -237,7 +248,9 @@ func New(db *sqlite.DB, b *bus.Bus, log *slog.Logger, ni IndexerFactory, nc Clie
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{db: db, bus: b, log: log, newIndexer: ni, newClient: nc, searchTimeout: 30 * time.Second}
+	s := &Service{db: db, bus: b, log: log, newIndexer: ni, newClient: nc, searchTimeout: 30 * time.Second}
+	s.reservations.released = func(item int64) { s.titleFreed(item, false, true) }
+	return s
 }
 
 // noteContact records the outcome of one exchange with a client.
@@ -327,6 +340,26 @@ type episodeState struct {
 	HDR      hdr.Tier
 }
 
+// onEpisode copies everything measured about one episode's files onto its
+// wantable. It is the only way an episode wantable learns what is on disk,
+// and movieOnDisk is its movie twin: every axis a decision reads (quality,
+// source trust, audio languages, HDR) travels in one place, so an axis added
+// to the state cannot be dropped by one of several hand-copied literals. That
+// is how ADR 0031's HDR tier reached the Wanted list's episodes but not
+// targetCopy, and every movie and every searched episode read as HDR unknown
+// — which counts as met — so a Dolby Vision release never upgraded HDR10.
+func (st episodeState) onEpisode(w domain.EpisodeWantable) domain.EpisodeWantable {
+	w.Have, w.Files, w.Verified, w.Audio, w.HDR = st.Have, st.HasFile, st.Verified, st.Audio, st.HDR
+	return w
+}
+
+// movieOnDisk copies what one copy of a movie has on disk onto its wantable;
+// see onEpisode.
+func movieOnDisk(state sqlite.CopyDiskState, w domain.MovieWantable) domain.MovieWantable {
+	w.Have, w.Files, w.Verified, w.Audio, w.HDR = state.Best, state.HasFiles, state.SourceVerified, state.Audio, state.HDR
+	return w
+}
+
 func mediaIdentity(item domain.MediaItem) domain.MediaIdentity {
 	return domain.MediaIdentity{
 		IDs: item.IDs, Title: item.Title, Year: item.Year,
@@ -379,6 +412,26 @@ func (s *Service) episodeStates(ctx context.Context, item domain.MediaItem, copy
 	return out, nil
 }
 
+// wantedEpisodeStates considers retained additional files only when their
+// primary episode is empty. Import and replacement placement continue to use
+// the physical copy's inventory.
+func (s *Service) wantedEpisodeStates(ctx context.Context, item domain.MediaItem, copyID int64) (map[int64]episodeState, error) {
+	states, err := s.episodeStates(ctx, item, copyID)
+	if err != nil || copyID != 0 {
+		return states, err
+	}
+	retained, err := s.db.RetainedPrimaryFiles(ctx, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range retained {
+		if !states[file.EpisodeID].HasFile {
+			states[file.EpisodeID] = episodeState{HasFile: true}
+		}
+	}
+	return states, nil
+}
+
 // Target resolves the wantable being searched/grabbed: movie, one episode,
 // or a season pack — for the primary copy.
 func (s *Service) target(ctx context.Context, item domain.MediaItem, season, episode int) (domain.Wantable, error) {
@@ -388,6 +441,10 @@ func (s *Service) target(ctx context.Context, item domain.MediaItem, season, epi
 // targetCopy is target for one specific media copy (nil = primary): the
 // copy's profile and the copy's own file set drive the decision.
 func (s *Service) targetCopy(ctx context.Context, item domain.MediaItem, season, episode int, cp *domain.MediaCopy) (domain.Wantable, error) {
+	return s.resolveCopyTarget(ctx, item, season, episode, cp, true)
+}
+
+func (s *Service) resolveCopyTarget(ctx context.Context, item domain.MediaItem, season, episode int, cp *domain.MediaCopy, includeRetained bool) (domain.Wantable, error) {
 	var copyID, profileID int64 = 0, item.QualityProfileID
 	copyName := ""
 	if cp != nil {
@@ -422,21 +479,33 @@ func (s *Service) targetCopy(ctx context.Context, item domain.MediaItem, season,
 				Audio: state.Audio, BookType: bookType, Copy: copyID, CopyName: copyName,
 			}, nil
 		}
+		if includeRetained && copyID == 0 && !state.HasFiles {
+			retained, err := s.db.RetainedPrimaryFiles(ctx, item.ID)
+			if err != nil {
+				return nil, err
+			}
+			// A retained version provides playback. Its quality belongs to its
+			// own copy, so do not use it to trigger a primary upgrade.
+			state.HasFiles = len(retained) != 0
+		}
 		// An offloaded movie is not wanted, for every copy: Offload (ADR 0028)
 		// folds into this one computation so no search path needs its own check.
 		mon := item.Monitored && !item.Offloaded()
 		if cp != nil {
 			mon = mon && cp.Monitored
 		}
-		return domain.MovieWantable{
+		return movieOnDisk(state, domain.MovieWantable{
 			Item: item.ID, Profile: profileID, Mon: mon,
 			Title: item.Title, Year: item.Year, Identity: mediaIdentity(item),
-			Have: state.Best, Files: state.HasFiles, Verified: state.SourceVerified,
-			Audio: state.Audio, Copy: copyID, CopyName: copyName,
-		}, nil
+			Copy: copyID, CopyName: copyName,
+		}), nil
 	}
 
-	epStates, err := s.episodeStates(ctx, item, copyID)
+	episodeStates := s.episodeStates
+	if includeRetained {
+		episodeStates = s.wantedEpisodeStates
+	}
+	epStates, err := episodeStates(ctx, item, copyID)
 	if err != nil {
 		return nil, err
 	}
@@ -450,16 +519,26 @@ func (s *Service) targetCopy(ctx context.Context, item domain.MediaItem, season,
 		return nil, fmt.Errorf("season %d: %w", season, ErrNotFound)
 	}
 	copyMon := cp == nil || cp.Monitored
+	binge, err := s.bingeAcquiring(ctx, item)
+	if err != nil {
+		return nil, err
+	}
 	mkEp := func(e domain.Episode) domain.EpisodeWantable {
-		st := epStates[e.ID]
-		return domain.EpisodeWantable{
+		// THE per-episode Mon. An offloaded episode is never wanted (ADR 0028
+		// §1); a show in the binge monitor mode wants, for its primary only,
+		// exactly the episodes its open plan is acquiring and its checkboxes
+		// play no part (ADR 0033 §8).
+		selected := e.Monitored && copyMon
+		if item.BingeMode() {
+			selected = copyID == 0 && binge[e.ID]
+		}
+		return epStates[e.ID].onEpisode(domain.EpisodeWantable{
 			Item: item.ID, EpisodeID: e.ID, Profile: profileID,
-			Mon: item.Monitored && e.Monitored && copyMon && !e.Offloaded(), Title: item.Title, Year: item.Year,
+			Mon: item.Monitored && selected && !e.Offloaded(), Title: item.Title, Year: item.Year,
 			Identity: mediaIdentity(item),
 			Season:   e.SeasonNumber, Episode: e.EpisodeNumber,
-			Have: st.Have, Files: st.HasFile, Verified: st.Verified, Audio: st.Audio,
 			Absolute: e.AbsoluteNum, Copy: copyID, CopyName: copyName,
-		}
+		})
 	}
 	if episode > 0 {
 		for _, e := range seasonObj.Episodes {
@@ -469,9 +548,11 @@ func (s *Service) targetCopy(ctx context.Context, item domain.MediaItem, season,
 		}
 		return nil, fmt.Errorf("episode %d: %w", episode, ErrNotFound)
 	}
+	// A binge-mode show never wants a season as such: a pack is admitted
+	// only by its plan, within the budget (ADR 0033 §8).
 	pack := domain.SeasonWantable{
 		Item: item.ID, Profile: profileID,
-		Mon: item.Monitored && seasonObj.Monitored && copyMon && !seasonObj.Offloaded(), Title: item.Title, Year: item.Year,
+		Mon: item.Monitored && seasonObj.Monitored && copyMon && !seasonObj.Offloaded() && !item.BingeMode(), Title: item.Title, Year: item.Year,
 		Identity: mediaIdentity(item),
 		Season:   season, Copy: copyID, CopyName: copyName,
 	}
@@ -524,6 +605,10 @@ type Candidate struct {
 	Probe *ProbeEvidence `json:"probe,omitempty"`
 
 	parsed parser.Parsed
+	// measurable is a refusal on the name that a pre-flight measurement
+	// could overturn (decision.Decision.Measurable): pre-flight probes it
+	// beside the accepted releases.
+	measurable bool
 }
 
 type candidateRecord struct {
@@ -625,7 +710,7 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 		}
 		cp = &copy
 	}
-	target, err := s.targetCopy(ctx, item, season, episode, cp)
+	target, err := s.resolveCopyTarget(ctx, item, season, episode, cp, false)
 	if err != nil {
 		return nil, SearchStatus{}, err
 	}
@@ -711,6 +796,7 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 			c.Accepted = d.Accepted
 			c.IsUpgrade = d.IsUpgrade
 			c.Rejections = d.Rejections
+			c.measurable = d.Measurable
 		}
 		// A size that cannot hold the claim is worth saying out loud even on a
 		// release the profile would take. Attached as a warning, not a
@@ -823,7 +909,14 @@ type GrabRequest struct {
 	ReplacementOperationID string
 	HouseholdTargetID      int64
 	HouseholdGeneration    int64
-	ReservedEpisodeIDs     []int64 // server-derived acquisition scope, never read from HTTP
+	// BingePlanID and BingeTargetID are a binge plan grab's origin (ADR 0033
+	// §8), recorded with the download; server-derived, never read from HTTP.
+	BingePlanID   int64
+	BingeTargetID int64
+	// BingePriority is the Runner priority the plan wants for the grab
+	// (ADR 0033 §9: 100 or 50), used in place of the show's ordinary one.
+	BingePriority      int
+	ReservedEpisodeIDs []int64 // server-derived acquisition scope, never read from HTTP
 }
 
 const (
@@ -1352,6 +1445,12 @@ func (s *Service) grab(ctx context.Context, req GrabRequest, manual bool) (int64
 	if err != nil {
 		return 0, err
 	}
+	if req.BingePlanID != 0 {
+		// A plan grab runs at the plan's band, never the show's ordinary
+		// priority and never force (ADR 0033 §9); the reconcile pass moves it
+		// as the window moves.
+		priority = sqlite.BingePriority(req.BingePriority)
+	}
 	blocked, err := s.db.IsBlocklisted(ctx, req.Title, req.Indexer)
 	if err != nil {
 		return 0, err
@@ -1555,6 +1654,8 @@ func (s *Service) grab(ctx context.Context, req GrabRequest, manual bool) (int64
 			releaseAllocation()
 			return inserted.ID, nil
 		}
+	} else if req.BingePlanID != 0 {
+		inserted, err = s.db.InsertBingeDownload(allocationCtx, download, req.BingePlanID, req.BingeTargetID, req.Season, req.Episode, priority)
 	} else if origin := replacementGrabOwner(ctx); origin > 0 {
 		captured, _ := ctx.Value(replacementGrabOwnerKey{}).(replacementGrabOrigin)
 		inserted, err = s.db.InsertReplacementDownload(allocationCtx, download, origin, captured.Generation)
@@ -1678,6 +1779,15 @@ func (s *Service) grab(ctx context.Context, req GrabRequest, manual bool) (int64
 // Polling an idle client costs two small GETs every 30 s. Being wrong about
 // whether the pipeline is alive costs considerably more.
 func (s *Service) RefreshQueue(ctx context.Context) error {
+	return s.refreshQueue(ctx, 0)
+}
+
+func (s *Service) refreshQueue(ctx context.Context, clientID int64) error {
+	s.queueRefreshMu.Lock()
+	defer s.queueRefreshMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	active, err := s.db.ListActiveDownloads(ctx)
 	if err != nil {
 		return err
@@ -1692,7 +1802,7 @@ func (s *Service) RefreshQueue(ctx context.Context) error {
 		return err
 	}
 	for _, cfg := range clients {
-		if !cfg.Enabled {
+		if !cfg.Enabled || clientID != 0 && cfg.ID != clientID {
 			continue
 		}
 		client := s.newClient(cfg)

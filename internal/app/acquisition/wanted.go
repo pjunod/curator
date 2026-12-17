@@ -93,11 +93,15 @@ func (s *Service) buildWanted(ctx context.Context) ([]domain.Wantable, error) {
 				out = append(out, w)
 			}
 		case domain.KindSeries:
-			epStates, err := s.episodeStates(ctx, item, 0)
+			epStates, err := s.wantedEpisodeStates(ctx, item, 0)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, s.wantedEpisodes(item, profile, epStates, nil)...)
+			binge, err := s.bingeAcquiring(ctx, item)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, s.wantedEpisodes(item, profile, epStates, nil, binge)...)
 		}
 
 		// Additional targets: a video copy or the other book edition wants its
@@ -131,7 +135,7 @@ func (s *Service) buildWanted(ctx context.Context) ([]domain.Wantable, error) {
 				if err != nil {
 					return nil, err
 				}
-				out = append(out, s.wantedEpisodes(item, copyProfile, epStates, &cp)...)
+				out = append(out, s.wantedEpisodes(item, copyProfile, epStates, &cp, nil)...)
 			}
 		}
 	}
@@ -163,9 +167,11 @@ func wants(profile quality.Profile, w domain.Wantable) bool {
 }
 
 // wantedEpisodes builds the episode wantables for one copy of a series (cp nil
-// = the primary).
+// = the primary). binge is the episodes a binge-mode show's open plan is
+// acquiring: such a show wants exactly those, for its primary only, whatever
+// its checkboxes say (ADR 0033 §8).
 func (s *Service) wantedEpisodes(item domain.MediaItem, profile quality.Profile,
-	states map[int64]episodeState, cp *domain.MediaCopy) []domain.Wantable {
+	states map[int64]episodeState, cp *domain.MediaCopy, binge map[int64]bool) []domain.Wantable {
 	profileID := item.QualityProfileID
 	var copyID int64
 	copyName := ""
@@ -174,23 +180,26 @@ func (s *Service) wantedEpisodes(item domain.MediaItem, profile quality.Profile,
 	}
 	today := time.Now().UTC().Format(time.DateOnly)
 	var out []domain.Wantable
+	bingeMode := item.BingeMode()
 	for _, season := range item.Seasons {
-		if !season.Monitored || season.FullyOffloaded() {
+		if !bingeMode && (!season.Monitored || season.FullyOffloaded()) {
 			continue
 		}
 		for _, e := range season.Episodes {
-			if !e.Monitored || e.Offloaded() || e.AirDate == "" || e.AirDate > today {
+			selected := e.Monitored
+			if bingeMode {
+				selected = cp == nil && binge[e.ID]
+			}
+			if !selected || e.Offloaded() || e.AirDate == "" || e.AirDate > today {
 				continue
 			}
-			st := states[e.ID]
-			ep := domain.EpisodeWantable{
+			ep := states[e.ID].onEpisode(domain.EpisodeWantable{
 				Item: item.ID, EpisodeID: e.ID, Profile: profileID,
 				Mon: true, Title: item.Title, Year: item.Year,
 				Identity: mediaIdentity(item),
 				Season:   e.SeasonNumber, Episode: e.EpisodeNumber,
-				Have: st.Have, Files: st.HasFile, Verified: st.Verified, Audio: st.Audio, HDR: st.HDR,
 				Absolute: e.AbsoluteNum, Copy: copyID, CopyName: copyName,
-			}
+			})
 			if wants(profile, ep) {
 				out = append(out, ep)
 			}

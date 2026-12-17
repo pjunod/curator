@@ -35,11 +35,25 @@ describe('app preferences', () => {
   })
 
   it('ships the shared display catalogue with Classic as the safe fallback', () => {
-    expect(LAYOUT_OPTIONS.map((option) => option.id)).toEqual(['classic', 'plex', 'theater'])
+    expect(LAYOUT_OPTIONS.map((option) => option.id)).toEqual(['classic', 'plex', 'theater', 'marquee'])
     expect(PALETTE_OPTIONS.map((option) => option.id)).toEqual([
-      'classic', 'terminal', 'noirr', 'amber', 'giallo', 'silver', 'void', 'vhs', 'paper', 'tide', 'panoptic', 'redline', 'panovic', 'copper',
+      'classic', 'terminal', 'noirr', 'amber', 'giallo', 'silver', 'void', 'vhs', 'paper', 'tide', 'panoptic', 'redline', 'panovic', 'copper', 'marquee',
     ])
     expect(sanitizePreferences({ layout: 'future', palette: 'missing' })).toEqual(DEFAULT_PREFERENCES)
+  })
+
+  it('keeps Marquee as an opt-in choice beside the defaults', () => {
+    expect(LAYOUT_OPTIONS.find((option) => option.id === 'marquee')?.name).toBe('Marquee')
+    expect(PALETTE_OPTIONS.find((option) => option.id === 'marquee')).toEqual({ id: 'marquee', name: 'Marquee' })
+    expect(sanitizePreferences({ layout: 'marquee', palette: 'marquee' })).toMatchObject({ layout: 'marquee', palette: 'marquee' })
+    // Switching back is just another choice; nothing of Marquee is kept.
+    expect(sanitizePreferences({ layout: 'classic', palette: 'classic' })).toEqual(DEFAULT_PREFERENCES)
+    // A newer build's ids fall back to the defaults, one field at a time.
+    expect(sanitizePreferences({ layout: 'marquee-2', palette: 'marquee' })).toMatchObject({ layout: 'classic', palette: 'marquee' })
+    expect(sanitizePreferences({ layout: 'marquee', palette: 'neon' })).toMatchObject({ layout: 'marquee', palette: 'classic' })
+    // Marquee has a light mode, so it follows the theme choice.
+    expect(resolveTheme('light', 'dark', 'marquee')).toBe('light')
+    expect(resolveTheme('auto', 'light', 'marquee')).toBe('light')
   })
 
   it('follows the system in auto mode and falls back to dark', () => {

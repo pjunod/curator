@@ -39,32 +39,33 @@ import (
 // after N tries turns a nzbd restart into "push silently stopped working",
 // which is the failure mode this whole channel exists to remove.
 func (c *Client) Subscribe(ctx context.Context) (<-chan ports.ClientEvent, error) {
+	return c.SubscribeWithConnection(ctx, func(error) {})
+}
+
+func (c *Client) SubscribeWithConnection(ctx context.Context, connection func(error)) (<-chan ports.ClientEvent, error) {
 	out := make(chan ports.ClientEvent, 64)
 	go func() {
 		defer close(out)
 		var lastID string
+		var reconnect bool
 		backoff := time.Second
 		for {
 			if ctx.Err() != nil {
 				return
 			}
-			resumed, err := c.stream(ctx, lastID, out)
+			started := time.Now()
+			resumed, err := c.stream(ctx, lastID, reconnect, out, connection)
+			if resumed != lastID || time.Since(started) >= 30*time.Second {
+				backoff = time.Second
+			}
 			if resumed != "" {
 				lastID = resumed
 			}
 			if ctx.Err() != nil {
 				return
 			}
-			if err != nil {
-				// Every reconnect is a hole in what we know, whatever
-				// caused it. Say so once, here, rather than making each
-				// error path remember to.
-				select {
-				case out <- ports.ClientEvent{Kind: ports.EventReset}:
-				case <-ctx.Done():
-					return
-				}
-			}
+			connection(err)
+			reconnect = err != nil
 			select {
 			case <-ctx.Done():
 				return
@@ -90,7 +91,12 @@ func jitter(d time.Duration) time.Duration {
 // stream holds one connection open, translating frames until it ends.
 // Returns the last event id seen (for resuming) and the error that ended
 // it, if any.
-func (c *Client) stream(ctx context.Context, lastID string, out chan<- ports.ClientEvent) (string, error) {
+func (c *Client) stream(ctx context.Context, lastID string, reconnect bool, out chan<- ports.ClientEvent, connection func(error)) (string, error) {
+	const idleTimeout = 45 * time.Second
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	idle := time.AfterFunc(idleTimeout, cancel)
+	defer idle.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		strings.TrimRight(c.cfg.URL, "/")+"/api/v1/events", nil)
 	if err != nil {
@@ -103,9 +109,8 @@ func (c *Client) stream(ctx context.Context, lastID string, out chan<- ports.Cli
 		req.Header.Set("Last-Event-ID", lastID)
 	}
 
-	// No timeout on the stream client: the shared one would cut a healthy
-	// idle connection every 30 s. Liveness comes from nzbd's own `hb`
-	// frames and from the context.
+	// The idle timer tracks heartbeats without imposing a maximum lifetime
+	// on a healthy stream.
 	resp, err := (&http.Client{}).Do(req) //nolint:bodyclose // closed below
 	if err != nil {
 		return lastID, fmt.Errorf("nzbd: events: %w", err)
@@ -114,12 +119,24 @@ func (c *Client) stream(ctx context.Context, lastID string, out chan<- ports.Cli
 	if resp.StatusCode != http.StatusOK {
 		return lastID, fmt.Errorf("nzbd: events: unexpected status %d", resp.StatusCode)
 	}
+	idle.Reset(idleTimeout)
+	connection(nil)
+	if reconnect {
+		// Reconcile once Runner is reachable again. Reading history while
+		// the connection is still down can leave a gap until the next poll.
+		select {
+		case out <- ports.ClientEvent{Kind: ports.EventReset}:
+		case <-ctx.Done():
+			return lastID, ctx.Err()
+		}
+	}
 
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20) // a tick frame carries the whole queue
 	var id, name string
 	var data strings.Builder
 	for sc.Scan() {
+		idle.Reset(idleTimeout)
 		line := strings.TrimRight(sc.Text(), "\r")
 		if line == "" { // end of frame
 			if name != "" {

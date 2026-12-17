@@ -83,7 +83,8 @@ func (c DeviceCaps) hdr10OrSDR() rendering {
 // refusals: tiers ordered by how the device renders them, tiers it renders
 // identically tied (so Curator neither pays for an upgrade the device cannot
 // show nor replaces a file with an equal one), and tiers it renders wrongly
-// refused. SDR is left out of the order, as the suggested order does.
+// refused. SDR is left out of the order, as the suggested order does, unless
+// the device shows some tier only as SDR: then SDR ties with those tiers.
 func Derive(c DeviceCaps) (order []Tier, ties [][]Tier, reject []Tier) {
 	byRendering := map[rendering][]Tier{}
 	for _, t := range Tiers {
@@ -96,6 +97,12 @@ func Derive(c DeviceCaps) (order []Tier, ties [][]Tier, reject []Tier) {
 			continue
 		}
 		byRendering[r] = append(byRendering[r], t)
+	}
+	// Tiers the device can only show as SDR are SDR there: tie SDR with them,
+	// or an unlisted SDR file would rank below a picture it is identical to,
+	// and Curator would trade a better source for an HDR it cannot show.
+	if len(byRendering[renderSDR]) > 0 {
+		byRendering[renderSDR] = append(byRendering[renderSDR], TierSDR)
 	}
 	for r := renderFEL; r < renderBroken; r++ {
 		group := byRendering[r]

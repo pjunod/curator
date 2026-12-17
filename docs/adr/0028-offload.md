@@ -1,7 +1,9 @@
 # ADR 0028 — Offload: free the space, keep the title
 
 **Status:** accepted (curator 0.49.0) · **Date:** 2026-11-12 ·
-**Contract:** [offload](../PIPELINE_CONTRACT.md#45-offload--offloaded_paths-the-offload-event-and-get-it-back) (sections 4.5 to 4.7, 6)
+**Contract:** [offload](../PIPELINE_CONTRACT.md#45-offload--offloaded_paths-the-offload-event-and-get-it-back) (sections 4.5 to 4.7, 6) ·
+**Amended by:** [ADR 0033](0033-binge-plans.md) (proposed): binge plans start
+episode offloads of their own files behind the group's trail.
 
 **Read with:** [ADR 0027](0027-rematch-file-moves.md) (the operation, worker,
 outbox and lease patterns this reuses) · [ADR 0024](0024-season-acquisition.md)

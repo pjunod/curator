@@ -11,11 +11,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/pjunod/monarr/internal/app/diskio"
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/filename"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
@@ -67,6 +69,9 @@ type OffloadRequest struct {
 	// Execution only.
 	RequestID       string `json:"requestId,omitempty"`
 	PlanFingerprint string `json:"fingerprint,omitempty"`
+	// AfterWatchingRunID links an offload the after-watching rule started to
+	// its run (ADR 0032); a person's Offload leaves it 0.
+	AfterWatchingRunID int64 `json:"-"`
 }
 
 // OffloadFilePlan is one file the Offload deletes.
@@ -695,7 +700,7 @@ func (s *Service) reviewedOffload(ctx context.Context, req OffloadRequest) (sqli
 	}
 	return sqlite.OffloadRecord{
 		Op: sqlite.OffloadOperation{ID: newOffloadID(), RequestID: req.RequestID, Fingerprint: req.PlanFingerprint, State: "queued", ItemID: req.ItemID,
-			Scope: p.Scope, Plan: raw, FilesTotal: len(plan.files), BytesTotal: p.Bytes},
+			Scope: p.Scope, Plan: raw, FilesTotal: len(plan.files), BytesTotal: p.Bytes, AfterWatchingRunID: req.AfterWatchingRunID},
 		Files: plan.files, Movie: plan.movie, Whole: plan.whole, Seasons: plan.seasons, Episodes: plan.episodes,
 	}, plan, nil
 }
@@ -716,9 +721,11 @@ func (s *Service) activateQueuedOffload(ctx context.Context, op sqlite.OffloadOp
 	if why := s.offloadMountProblem(stored.Roots); why != "" {
 		return false, s.db.SetQueuedOffloadReason(ctx, op.ID, "Waiting for the library share: "+why)
 	}
-	reserveCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	unlock, err := s.reserveItem(reserveCtx, op.ItemID)
-	cancel()
+	s.offloadWaits.add(op.ItemID, true) // before the attempt; see tryDriveOffload
+	unlock, err := s.reserveItem(ctx, op.ItemID, 100*time.Millisecond)
+	if err == nil || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+		s.offloadWaits.remove(op.ItemID, true)
+	}
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			return false, s.db.SetQueuedOffloadReason(ctx, op.ID, "Waiting for acquisition work on this title")
@@ -746,6 +753,11 @@ func (s *Service) activateQueuedOffload(ctx context.Context, op sqlite.OffloadOp
 			return false, s.db.ReviewQueuedOffload(ctx, op.ID, "A reviewed file could not be identified. Preview the scope again.")
 		}
 	}
+	// A binge plan's Offload goes only if the plan still lets it go now
+	// (ADR 0033 §5): its watch state may have changed while it waited.
+	if ok, err := s.bingeActivation(ctx, op); err != nil || !ok {
+		return false, err
+	}
 	rec, err := s.offloadActivation(ctx, op, plan)
 	if err != nil {
 		return false, err
@@ -766,43 +778,124 @@ func newOffloadID() string {
 // reserveItem takes the per-copy acquisition reservation of every copy of the
 // item, in ascending copy order, so an automatic grab, a Re-acquire and an
 // Offload of the item never interleave.
-func (s *Service) reserveItem(ctx context.Context, itemID int64) (func(), error) {
+//
+// wait bounds only the time spent behind another holder of a reservation.
+// The copies are read first, under ctx alone: a deadline that also covered
+// the read made a slow database look like a busy title, and an Offload told
+// its title was busy waits for the next worker tick.
+func (s *Service) reserveItem(ctx context.Context, itemID int64, wait time.Duration) (func(), error) {
 	copies, err := s.db.ListMediaCopies(ctx, itemID)
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	ids := []int64{0}
 	for _, c := range copies {
 		ids = append(ids, c.ID)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	var unlocks []func()
+	var held []chan struct{}
 	for _, id := range ids {
-		unlock, err := s.reservations.acquire(ctx, domain.MovieWantable{Item: itemID, Copy: id})
+		lock, err := s.reservations.take(ctx, domain.MovieWantable{Item: itemID, Copy: id})
 		if err != nil {
-			for _, u := range unlocks {
-				u()
+			// Put back quietly: these were free a moment ago, so nobody is
+			// waiting on them, and notifying would wake an Offload waiting
+			// on this very attempt into the same failure.
+			for _, l := range held {
+				l <- struct{}{}
 			}
 			return nil, err
 		}
-		unlocks = append(unlocks, unlock)
+		held = append(held, lock)
 	}
 	return func() {
-		for i := len(unlocks) - 1; i >= 0; i-- {
-			unlocks[i]()
+		for i := len(held) - 1; i >= 0; i-- {
+			held[i] <- struct{}{}
 		}
+		s.reservations.notify(itemID)
 	}, nil
+}
+
+// offloadDevices is the devices an operation's roots sit on, from the store
+// map (ADR 0032), so the per-volume limit and the claims both name the
+// device Settings declares. A root outside every store is its own volume.
+func (s *Service) offloadDevices(ctx context.Context, roots []string) []string {
+	stores := s.StoreMap(ctx)
+	var out []string
+	for _, root := range roots {
+		device := ""
+		if st, ok := storeFor(stores, root); ok {
+			device = st.DeviceID
+		} else {
+			volume, _, _ := strings.Cut(offloadPathIdentity(root, false), ":")
+			device = "fs:" + volume
+		}
+		if !slices.Contains(out, device) {
+			out = append(out, device)
+		}
+	}
+	return out
+}
+
+// offloadYield is why an offload waits for higher-class work on its devices:
+// an import or a playback (Curator's own, or a peer's fresh report). A store
+// below its free-space floor waits only for playback, because the offload is
+// what frees it. "" when nothing outranks it.
+func (s *Service) offloadYield(devices []string) string {
+	reg := s.DiskIO()
+	if reg == nil {
+		return ""
+	}
+	stores := s.StoreMap(context.Background())
+	for _, device := range devices {
+		c, ok := reg.Outranking(device, diskio.ClassOffload)
+		if !ok {
+			continue
+		}
+		name, below := device, false
+		for _, st := range stores {
+			if st.DeviceID == device {
+				name = st.Name
+				below = below || st.BelowFloor()
+			}
+		}
+		if below && c.Class != diskio.ClassPlayback {
+			continue
+		}
+		return offloadWaitReason(name, c)
+	}
+	return ""
+}
+
+func offloadWaitReason(store string, c diskio.Claim) string {
+	who := "Curator"
+	if c.App != "" && c.App != "curator" {
+		who = strings.ToUpper(c.App[:1]) + c.App[1:]
+	}
+	switch c.Class {
+	case diskio.ClassPlayback:
+		return fmt.Sprintf("Waiting on %s: %s is playing from it", store, who)
+	case diskio.ClassImport:
+		return fmt.Sprintf("Waiting on %s: %s is importing to it", store, who)
+	}
+	return fmt.Sprintf("Waiting on %s: %s has higher-priority work on it", store, who)
 }
 
 // launchOffload drives one operation within the process and volume limits.
 func (s *Service) launchOffload(ctx context.Context, op sqlite.OffloadOperation, retryNow bool, release func()) bool {
 	var stored offloadStored
 	_ = json.Unmarshal(op.Plan, &stored)
-	var volumes []string
-	for _, root := range stored.Roots {
-		id := offloadPathIdentity(root, false)
-		volume, _, _ := strings.Cut(id, ":")
-		volumes = append(volumes, volume)
+	volumes := s.offloadDevices(context.WithoutCancel(ctx), stored.Roots)
+	// Only a start waits on the disk. A Stop, or an offload already part
+	// way through (resumed after a restart, or retrying a file), goes on:
+	// holding it would leave the title fenced and half-deleted.
+	if op.State == "queued" {
+		if why := s.offloadYield(volumes); why != "" {
+			release()
+			_ = s.db.SetQueuedOffloadReason(context.WithoutCancel(ctx), op.ID, why)
+			return false
+		}
 	}
 	s.rematchMu.Lock()
 	if s.offloadVolumes == nil {
@@ -830,10 +923,18 @@ func (s *Service) launchOffload(ctx context.Context, op sqlite.OffloadOperation,
 	}
 	s.offloadVolumes[op.ID] = volumes
 	s.rematchMu.Unlock()
+	var claims []func()
+	for _, device := range volumes {
+		claims = append(claims, s.DiskIO().Hold(diskio.Claim{DeviceID: device, Class: diskio.ClassOffload, Kind: "offload",
+			Title: stored.Label, BytesEst: op.BytesTotal}))
+	}
 	s.importWG.Add(1)
 	go func() {
 		defer s.importWG.Done()
 		defer func() {
+			for _, done := range claims {
+				done()
+			}
 			current, err := s.db.GetOffloadOperation(ctx, op.ID)
 			s.rematchMu.Lock()
 			if err != nil || sqlite.OffloadOpen(current.State) {
@@ -845,6 +946,7 @@ func (s *Service) launchOffload(ctx context.Context, op sqlite.OffloadOperation,
 			delete(s.offloadVolumes, op.ID)
 			s.rematchMu.Unlock()
 			release()
+			s.offloadAttemptEnded(op.ItemID)
 			if ctx.Err() == nil {
 				s.dispatchOffloads(s.rematchBase())
 			}
@@ -910,7 +1012,13 @@ func (s *Service) tryDriveOffload(ctx context.Context, op sqlite.OffloadOperatio
 	if err != nil {
 		return false
 	}
+	// Registered before the attempt, so a holder letting go at any moment
+	// from here on wakes this Offload rather than leaving it to the tick.
+	s.offloadWaits.add(op.ItemID, false)
 	leaseCtx, release, ok := s.tryLockImportTarget(workCtx, op.ItemID)
+	if ok {
+		s.offloadWaits.remove(op.ItemID, false)
+	}
 	if !ok {
 		releaseWork()
 		if op.State == "queued" {
@@ -1347,7 +1455,7 @@ func (s *Service) offloadStatus(ctx context.Context, op sqlite.OffloadOperation)
 	if err != nil {
 		return out, err
 	}
-	confirmed := true
+	confirmed, applicable := true, 0
 	notTold := ""
 	var said []string
 	for _, d := range deliveries {
@@ -1356,6 +1464,10 @@ func (s *Service) offloadStatus(ctx context.Context, op sqlite.OffloadOperation)
 		}
 		c := RematchCinemaOf(d)
 		out.Cinema = append(out.Cinema, c)
+		if c.Status == "skipped" {
+			continue
+		}
+		applicable++
 		if c.Status == "ok" && c.VisibleAt == 0 && len(c.Warnings) > 0 {
 			// Settled without being sent: a lasting warning, never "In cinema".
 			notTold = c.Warnings[0]
@@ -1368,6 +1480,8 @@ func (s *Service) offloadStatus(ctx context.Context, op sqlite.OffloadOperation)
 	}
 	switch {
 	case len(out.Cinema) == 0:
+	case applicable == 0 && op.State == "complete":
+		out.CinemaLine = "The offloaded paths are outside the connected Cinema libraries."
 	case notTold != "" && op.State == "complete":
 		out.CinemaLine = "Cinema was not told: " + strings.TrimPrefix(notTold, "cinema not told: ")
 	case op.State == "complete" && confirmed:

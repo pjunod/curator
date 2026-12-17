@@ -12,7 +12,8 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { PUBLIC_APP_NAME, SHORT_APP_NAME } from '../branding'
-import { useTopNavigation } from '../navigation-context'
+import { useMarquee, useTopNavigation } from '../navigation-context'
+import { badgeFill } from '../statusVocabulary'
 import { useTheme, type Theme } from '../theme'
 
 export function AppScreen({ children, scroll = false, forceTopInset = false }: PropsWithChildren<{ scroll?: boolean; forceTopInset?: boolean }>) {
@@ -79,6 +80,7 @@ export function Button({
   compact?: boolean
 }) {
   const theme = useTheme()
+  const marquee = useMarquee()
   return (
     <Pressable
       accessibilityRole="button"
@@ -87,6 +89,7 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         compact && styles.buttonCompact,
+        marquee && (compact ? styles.marqueeButtonCompact : styles.marqueeButton),
         {
           backgroundColor: secondary ? theme.raised : theme.accent,
           borderColor: secondary ? theme.border : theme.accent,
@@ -144,8 +147,12 @@ export function Chip({ label, selected = false, onPress }: { label: string; sele
 export function Badge({ label, tone = 'neutral' }: { label: string; tone?: 'ok' | 'warning' | 'error' | 'neutral' }) {
   const theme = useTheme()
   const color = toneColor(theme, tone)
+  // The fill follows the palette (Marquee's is outlined, with no tint, so the
+  // label sits on the surface the contrast test measures); the pill shape
+  // follows the layout.
+  const marquee = useMarquee()
   return (
-    <View style={[styles.badge, { borderColor: color, backgroundColor: `${color}18` }]}>
+    <View style={[styles.badge, { borderColor: color, backgroundColor: badgeFill(theme, color) }, marquee && styles.marqueeBadge]}>
       <Text numberOfLines={1} style={[styles.badgeText, { color }]}>{label}</Text>
     </View>
   )
@@ -153,7 +160,8 @@ export function Badge({ label, tone = 'neutral' }: { label: string; tone?: 'ok' 
 
 export function Panel({ children, style }: PropsWithChildren<{ style?: ViewStyle }>) {
   const theme = useTheme()
-  return <View style={[styles.panel, { backgroundColor: theme.raised, borderColor: theme.border }, style]}>{children}</View>
+  const marquee = useMarquee()
+  return <View style={[styles.panel, marquee && styles.marqueePanel, { backgroundColor: theme.raised, borderColor: theme.border }, style]}>{children}</View>
 }
 
 export function SectionTitle({ children, action }: PropsWithChildren<{ action?: ReactNode }>) {
@@ -227,4 +235,9 @@ const styles = StyleSheet.create({
   stateTitle: { fontSize: 18, fontWeight: '700', textAlign: 'center' },
   stateText: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
   inlineError: { fontSize: 13, lineHeight: 19 },
+  // Marquee radii (contract §3): 8 buttons, 6 small controls, 12 cards, full for pills.
+  marqueeButton: { borderRadius: 8 },
+  marqueeButtonCompact: { borderRadius: 6, minHeight: 44 },
+  marqueeBadge: { borderRadius: 999, paddingHorizontal: 9 },
+  marqueePanel: { borderRadius: 12 },
 })

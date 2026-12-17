@@ -49,7 +49,9 @@ before directory walking. A single transaction compares revisions and root
 binding generations, refuses open file-changing operations and foreign-owned
 paths, inserts discovered files and prunes only the captured records for trusted
 copy scopes. An interleaved import rejects the transaction. Incomplete walks and
-metadata errors preserve records. Imported episode mappings remain authoritative;
+metadata errors preserve records. Incomplete walks and
+metadata errors also leave other verified folders eligible for reconciliation.
+Scopes that share a folder depend on the same complete walk. Imported episode mappings remain authoritative;
 filename inference fills adopted or unlinked files only. Filename quality writes
 compare the file generation and never overwrite measured/imported quality.
 

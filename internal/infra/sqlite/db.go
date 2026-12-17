@@ -134,6 +134,12 @@ var requiredColumns = []struct{ table, column string }{
 	{"rematch_operations", "dismissed_at"}, {"notifier_deliveries", "media_item_id"}, {"notifier_deliveries", "file_results_json"}, {"search_records", "trigger"},
 	{"runner_history_cursors", "deliveries_after"}, {"runner_history_cursors", "history_read"}, {"storage_change_review_paths", "path"},
 	{"media_files", "hdr_tier"}, {"media_items", "disc_el"},
+	{"root_folders", "device_id"}, {"root_folders", "free_floor_bytes"}, {"root_folders", "import_concurrency"},
+	{"after_watching_rules", "acknowledged_at"}, {"after_watching_runs", "state"}, {"offload_operations", "after_watching_run_id"},
+	{"plurx_watched", "user_id"}, {"plurx_watched", "unwatched_at"}, {"plurx_watch_seq", "seq"},
+	{"binge_plans", "budget_bytes"}, {"binge_plans", "dormant_since"}, {"binge_plans", "accepted_at"}, {"binge_members", "clock_ms"}, {"binge_holds", "holder_ref"}, {"binge_sync", "seq"},
+	{"binge_targets", "expected_bytes"}, {"binge_targets", "episode_searched"}, {"binge_download_origins", "plan_id"}, {"media_files", "binge_plan_id"}, {"binge_reacquire", "plan_id"}, {"binge_plans", "ended_by"}, {"binge_targets", "max_bytes"},
+	{"binge_targets", "priority"}, {"binge_download_origins", "runner_priority"},
 }
 
 // verifySchema refuses to start on a database that goose considers migrated

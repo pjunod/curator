@@ -35,6 +35,9 @@ type discoveryScope struct {
 	Failures  int
 	RetryAt   time.Time
 	Degraded  bool
+	// ExcludedUntil is set only when the comparison decided without this
+	// indexer because it was backing off: when it can be asked again.
+	ExcludedUntil time.Time `json:",omitempty"`
 }
 type seasonCheckpoint struct {
 	Fingerprint string `json:"fingerprint"`
@@ -75,6 +78,23 @@ type seasonCheckpoint struct {
 	Releases           []ports.Release  `json:"releases"`
 	Stage              string           `json:"stage"`
 	CooldownUntil      time.Time        `json:"cooldownUntil"`
+	// SlotReleased marks a started comparison that has waited without
+	// progress for longer than slotReleaseAfter. It keeps its evidence
+	// (Started, Scopes, Releases) but no longer holds the admission slot;
+	// when it runs again it claims the slot before going on.
+	SlotReleased bool `json:"slotReleased,omitempty"`
+	// SlotWaiting marks a released comparison that is ready to go on and
+	// waits only for the slot. It goes before comparisons not yet started.
+	SlotWaiting bool `json:"slotWaiting,omitempty"`
+	// WaitingSince is when this comparison last deferred after making
+	// progress: several short waits in a row count as one long one.
+	WaitingSince time.Time `json:"waitingSince,omitzero"`
+}
+
+// resetSlot clears the admission slot state of a checkpoint whose evidence
+// is being discarded.
+func (p *seasonCheckpoint) resetSlot() {
+	p.SlotReleased, p.SlotWaiting, p.WaitingSince = false, false, time.Time{}
 }
 
 func seasonJobKey(item, copy int64, season int) string {
@@ -262,6 +282,12 @@ func (s *Service) seasonSnapshot(ctx context.Context, p seasonCheckpoint) (domai
 	if err != nil {
 		return item, pack, profile, nil, false, err
 	}
+	if item.BingeMode() {
+		// A binge-mode show is acquired by its plan's target worker alone,
+		// episode by episode and a pack only within the budget (ADR 0033 §8):
+		// the season planner has nothing to compare for it.
+		return item, pack, profile, nil, false, nil
+	}
 	eligiblePack := p.Season > 0 && pack.Monitored() && len(pack.Episodes) > 1
 	today := time.Now().UTC().Format(time.DateOnly)
 	var targets []domain.EpisodeWantable
@@ -304,6 +330,10 @@ func (s *Service) saveSeasonCheckpoint(ctx context.Context, j domain.Job, p seas
 	if err != nil {
 		return err
 	}
+	return s.db.UpdateJobCheckpoint(ctx, j.ID, j.LeaseOwner, string(raw), p.manualSpent, s.seasonBackgroundPriority(j, p))
+}
+
+func (s *Service) seasonBackgroundPriority(j domain.Job, p seasonCheckpoint) int64 {
 	background := p.BackgroundPriority
 	if background <= 0 {
 		background = j.Priority
@@ -311,7 +341,7 @@ func (s *Service) saveSeasonCheckpoint(ctx context.Context, j domain.Job, p seas
 			background = 110
 		}
 	}
-	return s.db.UpdateJobCheckpoint(ctx, j.ID, j.LeaseOwner, string(raw), p.manualSpent, background)
+	return background
 }
 
 // seasonReplanRequested reports whether a failed grab asked for a fresh
@@ -421,6 +451,7 @@ func (s *Service) handleSeasonSearch(ctx context.Context, j domain.Job) error {
 		p.Scopes, p.Releases = nil, nil
 		p.IntrinsicPartial, p.SchedulingDeferred = false, false
 		p.CooldownUntil = time.Time{}
+		p.resetSlot()
 		if readErr = s.saveSeasonCheckpoint(ctx, j, p); readErr != nil {
 			return readErr
 		}
@@ -439,6 +470,7 @@ func (s *Service) handleSeasonSearch(ctx context.Context, j domain.Job) error {
 			var p seasonCheckpoint
 			if json.Unmarshal([]byte(fresh.Payload), &p) == nil {
 				p.Started, p.Scopes, p.Releases, p.Stage, p.Revision = time.Time{}, nil, nil, "", 0
+				p.resetSlot()
 				if e = s.saveSeasonCheckpoint(ctx, j, p); e != nil {
 					return e
 				}
@@ -446,7 +478,90 @@ func (s *Service) handleSeasonSearch(ctx context.Context, j domain.Job) error {
 		}
 		return &sqlite.BudgetDeferred{At: time.Now(), Reason: "a failed grab asked for a fresh comparison"}
 	}
+	s.settleAdmissionSlot(ctx, j, started, err)
 	return err
+}
+
+// slotReleaseAfter is how long a started comparison may wait without
+// progress before it lets the admission slot go. Shorter waits (an indexer
+// retry, the stall grace) keep it, so a comparison about to go on is not
+// overtaken; a run of short waits counts as one long one.
+const slotReleaseAfter = 5 * time.Minute
+
+// waitingForSlot is the deferral reason of a comparison kept out of the
+// admission slot. The open-searches projection maps it.
+const waitingForSlot = "waiting for admitted season comparison"
+
+// settleAdmissionSlot records, after a step, whether a started comparison
+// keeps the single admission slot. One that has waited without progress for
+// longer than slotReleaseAfter lets it go and keeps its checkpoint; without
+// it a comparison waiting hours on a backed-off indexer held every other
+// season search in the queue (ADR 0024 addendum, 2026-12-08). A failure here
+// is logged and leaves the step's outcome alone: the slot is settled again
+// after the next step.
+func (s *Service) settleAdmissionSlot(ctx context.Context, j domain.Job, before seasonCheckpoint, stepErr error) {
+	var deferred *sqlite.BudgetDeferred
+	waiting := errors.As(stepErr, &deferred) && time.Until(deferred.At) > 0
+	fresh, err := s.db.GetJob(ctx, j.ID)
+	if err != nil {
+		s.log.Warn("season admission slot: read failed", "job", j.ID, "err", err)
+		return
+	}
+	var p seasonCheckpoint
+	if err = json.Unmarshal([]byte(fresh.Payload), &p); err != nil {
+		s.log.Warn("season admission slot: read failed", "job", j.ID, "err", err)
+		return
+	}
+	changed := false
+	if p.SlotWaiting && (!waiting || deferred.Reason != waitingForSlot) {
+		// Ready-and-waiting holds only while the step was kept out by the
+		// slot; any other outcome gives up its place.
+		p.SlotWaiting, changed = false, true
+	}
+	if waiting && !p.Started.IsZero() && !p.SlotReleased {
+		now := time.Now()
+		if p.WaitingSince.IsZero() || seasonProgressed(before, p) {
+			p.WaitingSince, changed = now, true
+		}
+		if time.Until(deferred.At) > slotReleaseAfter || now.Sub(p.WaitingSince) >= slotReleaseAfter {
+			p.SlotReleased, changed = true, true
+		}
+	}
+	if !changed {
+		return
+	}
+	if err = s.saveSeasonCheckpoint(ctx, j, p); err != nil {
+		s.log.Warn("season admission slot: save failed", "job", j.ID, "err", err)
+	}
+}
+
+// seasonProgressed reports whether a step moved a comparison on: it started,
+// asked an indexer for another page, finished a scope or found releases.
+// Failures and retry times are waiting, not progress.
+func seasonProgressed(before, after seasonCheckpoint) bool {
+	if !before.Started.Equal(after.Started) || len(before.Releases) != len(after.Releases) || len(before.Scopes) != len(after.Scopes) {
+		return true
+	}
+	for i, a := range after.Scopes {
+		b := before.Scopes[i]
+		if a.Complete != b.Complete || a.Query != b.Query || a.Offset != b.Offset || a.Pages != b.Pages {
+			return true
+		}
+	}
+	return false
+}
+
+// claimSeasonSlot saves a checkpoint that takes the admission slot, only if
+// no other comparison keeps this one out. "Taken" is per allowance: an
+// unattended comparison parked on the spent automatic share holds its slot
+// for hours; a manual one draws on a different pool and waiting behind it
+// would make the button a no-op in exactly the state it is pressed in.
+func (s *Service) claimSeasonSlot(ctx context.Context, j domain.Job, p seasonCheckpoint, resuming bool) (bool, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return false, err
+	}
+	return s.db.ClaimSeasonSlot(ctx, j.ID, j.LeaseOwner, string(raw), p.manualSpent, s.seasonBackgroundPriority(j, p), p.Manual, resuming)
 }
 
 func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
@@ -492,6 +607,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 		p.Releases = nil
 		p.Started = time.Time{}
 		p.Stage = ""
+		p.resetSlot()
 	}
 	enabled, err := s.enabledIndexers(ctx)
 	if err != nil {
@@ -504,30 +620,12 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 	if p.Started.IsZero() {
 		// Completion-first admission: unopened work has no evidence clock. A single
 		// open comparison is conservative and never creates partial via rotation.
-		var open int
-		//
-		// "Open" is per allowance. An unattended comparison parked on the
-		// spent automatic share holds its slot for hours; a manual one draws
-		// on a different pool and waiting behind it would make the button a
-		// no-op in exactly the state it is pressed in.
-		class := ""
-		if p.Manual {
-			class = ` AND COALESCE(json_extract(payload,'$.manual'),0)=1`
-		}
-		err = s.db.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE kind=? AND id!=? AND state IN ('queued','leased')
-			AND COALESCE(json_extract(payload,'$.started'),'0001-01-01T00:00:00Z')!='0001-01-01T00:00:00Z'
-			AND (json_type(payload,'$.replacementOrigin') IS NULL OR EXISTS (
-				SELECT 1 FROM downloads origin
-				WHERE origin.id=json_extract(jobs.payload,'$.replacementOrigin.downloadId')
-					AND origin.generation_key=json_extract(jobs.payload,'$.replacementOrigin.generationKey')
-					AND NOT EXISTS (SELECT 1 FROM download_dispositions x
-						WHERE x.download_id=origin.id AND x.generation_key=origin.generation_key)
-			))`+class, SeasonSearchJobKind, j.ID).Scan(&open)
+		taken, err := s.db.SeasonSlotTaken(ctx, j.ID, p.Manual, false)
 		if err != nil {
 			return err
 		}
-		if open > 0 {
-			return &sqlite.BudgetDeferred{At: now.Add(time.Minute), Reason: "waiting for admitted season comparison"}
+		if taken {
+			return &sqlite.BudgetDeferred{At: now.Add(time.Minute), Reason: waitingForSlot}
 		}
 		for _, cfg := range enabled {
 			requests := 7 // capability plus 3 alternatives × 2 pages
@@ -565,12 +663,38 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 			}
 		}
 		p.Started = now
+		p.resetSlot()
 		p.Deadline = now.Add(24 * time.Hour)
 		p.Revision = revision
 		p.Stage = "season"
-		if err = s.saveSeasonCheckpoint(ctx, j, p); err != nil {
+		claimed, err := s.claimSeasonSlot(ctx, j, p, false)
+		if err != nil {
 			return err
 		}
+		if !claimed {
+			return &sqlite.BudgetDeferred{At: now.Add(time.Minute), Reason: waitingForSlot}
+		}
+	} else if p.SlotReleased {
+		// A comparison that let the slot go while it waited resumes with its
+		// evidence once no other comparison holds the slot. Ready and kept
+		// out, it waits in line ahead of comparisons not yet started. The
+		// one holding the slot never yields to it, so they cannot livelock.
+		resumed := p
+		resumed.SlotReleased, resumed.SlotWaiting = false, false
+		claimed, err := s.claimSeasonSlot(ctx, j, resumed, true)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			if !p.SlotWaiting {
+				p.SlotWaiting = true
+				if err = s.saveSeasonCheckpoint(ctx, j, p); err != nil {
+					return err
+				}
+			}
+			return &sqlite.BudgetDeferred{At: now.Add(time.Minute), Reason: waitingForSlot}
+		}
+		p = resumed
 	}
 	if now.After(p.Deadline.Add(-time.Hour)) {
 		// Scheduling expiration refreshes; it grants no incomplete dispatch.
@@ -578,6 +702,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 		p.Scopes = nil
 		p.Releases = nil
 		p.Stage = ""
+		p.resetSlot()
 		p.SchedulingDeferred = true
 		p.endManualEpoch()
 		if err = s.saveSeasonCheckpoint(ctx, j, p); err != nil {
@@ -596,7 +721,11 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 	for {
 		var deferredErr error
 		var nextRetry time.Time
-		deferScope := func(err error, at time.Time) {
+		// waits records, per scope, when it can next be asked and why it
+		// cannot be now (a back-off decides without it; ADR 0024 addendum).
+		waits := map[int]scopeWait{}
+		deferScope := func(i int, err error, at time.Time) {
+			waits[i] = scopeWait{at: at, err: err}
 			if deferredErr == nil || at.Before(nextRetry) {
 				deferredErr, nextRetry = err, at
 			}
@@ -608,7 +737,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 				continue
 			}
 			if time.Now().Before(sc.RetryAt) {
-				deferScope(&sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "provider search deferred"}, sc.RetryAt)
+				deferScope(i, &sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "provider search deferred"}, sc.RetryAt)
 				continue
 			}
 			var cfg ports.IndexerConfig
@@ -641,7 +770,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 					var deferred interface{ DeferredUntil() time.Time }
 					var remote *ports.RemoteError
 					if errors.As(e, &deferred) {
-						deferScope(e, deferred.DeferredUntil())
+						deferScope(i, e, deferred.DeferredUntil())
 						continue
 					}
 					sc.Failures++
@@ -659,7 +788,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 						return er
 					}
 					if !sc.Complete {
-						deferScope(&sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "retrying capability scope"}, sc.RetryAt)
+						deferScope(i, &sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "retrying capability scope"}, sc.RetryAt)
 					}
 					continue
 				}
@@ -702,7 +831,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 					var deferred interface{ DeferredUntil() time.Time }
 					var remote *ports.RemoteError
 					if errors.As(err, &deferred) {
-						deferScope(err, deferred.DeferredUntil())
+						deferScope(i, err, deferred.DeferredUntil())
 						allowPartial = true
 						break
 					}
@@ -711,7 +840,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 						if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
 							return e
 						}
-						deferScope(&sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "provider RetryAt"}, sc.RetryAt)
+						deferScope(i, &sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "provider RetryAt"}, sc.RetryAt)
 						break
 					}
 					sc.Failures++
@@ -726,7 +855,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 						return e
 					}
 					if !sc.Complete {
-						deferScope(&sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "retrying incomplete provider scope"}, sc.RetryAt)
+						deferScope(i, &sqlite.BudgetDeferred{At: sc.RetryAt, Reason: "retrying incomplete provider scope"}, sc.RetryAt)
 					}
 					break
 				}
@@ -782,6 +911,14 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 			}
 			sc.Complete = sc.Complete || sc.Query == len(sc.Queries)
 		}
+		if deferredErr != nil && excludeStalledScopes(&p, waits, time.Now()) {
+			// Every scope still open is an indexer that asked us to wait;
+			// another has answered, so decide on what came back.
+			if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
+				return e
+			}
+			continue
+		}
 		if deferredErr != nil {
 			if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
 				return e
@@ -830,6 +967,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 		for _, sc := range p.Scopes {
 			incomplete = incomplete || sc.Degraded || len(sc.Reasons) > 0
 		}
+		wake := nextEpochWake(p.Scopes, time.Now())
 		if incomplete {
 			p.Started = time.Time{}
 			p.Scopes = nil
@@ -840,7 +978,7 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 			if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
 				return e
 			}
-			return &sqlite.BudgetDeferred{At: time.Now().Add(24 * time.Hour), Reason: "new discovery epoch after genuine incomplete comparison"}
+			return &sqlite.BudgetDeferred{At: wake, Reason: "new discovery epoch after genuine incomplete comparison"}
 		}
 		p.CooldownUntil = time.Now().Add(seasonCooldown)
 		if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
@@ -849,6 +987,93 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 	}
 	return err
 }
+
+// stallGrace is how near a wait may be before a comparison simply waits for
+// it rather than deciding without that indexer.
+const stallGrace = 2 * time.Minute
+
+type scopeWait struct {
+	at  time.Time
+	err error
+}
+
+// nextEpochWake is when an incomplete comparison's follow-up runs: a day
+// later, or sooner when an indexer was left out only because it could not
+// be asked yet, once it can be (never sooner than an hour). Indexers
+// degraded by failures keep the day-long epoch.
+func nextEpochWake(scopes []discoveryScope, now time.Time) time.Time {
+	wake := now.Add(24 * time.Hour)
+	for _, sc := range scopes {
+		if sc.ExcludedUntil.IsZero() {
+			continue
+		}
+		at := sc.ExcludedUntil
+		if floor := now.Add(time.Hour); at.Before(floor) {
+			at = floor
+		}
+		if at.Before(wake) {
+			wake = at
+		}
+	}
+	return wake
+}
+
+// excludeStalledScopes decides whether a comparison can go on without the
+// indexers it is waiting for. It can when every open scope waits longer
+// than stallGrace (a provider back-off, or its request allowance used up)
+// and some indexer has answered the season query in full. Those scopes are
+// then excluded as degraded, keeping their wake time for the follow-up. One
+// indexer that cannot be asked now no longer holds the decision, or the
+// admission slot every other season waits on.
+func excludeStalledScopes(p *seasonCheckpoint, waits map[int]scopeWait, now time.Time) bool {
+	// Excluding a scope excludes its indexer's evidence altogether, so the
+	// answer to decide on must come from an indexer that is not waiting.
+	stalled := map[int64]bool{}
+	for i, sc := range p.Scopes {
+		if sc.Complete || sc.Degraded {
+			continue
+		}
+		w, ok := waits[i]
+		if !ok || w.at.Sub(now) <= stallGrace {
+			return false
+		}
+		stalled[sc.IndexerID] = true
+	}
+	answered := false
+	for _, sc := range p.Scopes {
+		// Answered in full: a scope cut short (pages, checkpoint size) is
+		// incomplete evidence, not an answer to decide on.
+		if sc.EpisodeID == 0 && sc.Complete && !sc.Degraded && len(sc.Reasons) == 0 && !stalled[sc.IndexerID] {
+			answered = true
+		}
+	}
+	if !answered || len(stalled) == 0 {
+		return false
+	}
+	for i := range p.Scopes {
+		sc := &p.Scopes[i]
+		if sc.Complete || sc.Degraded {
+			continue
+		}
+		w := waits[i]
+		sc.Degraded, sc.Complete, sc.RetryAt, sc.ExcludedUntil = true, true, w.at, w.at
+		why := "provider back-off"
+		if allowanceSpent(w.err) {
+			why = "request allowance used up"
+		}
+		sc.Reasons = append(sc.Reasons, why+" until "+w.at.UTC().Format(time.RFC3339)+"; decided without it")
+	}
+	return true
+}
+
+// allowanceSpent reports a wait for this install's own request allowance.
+// It is excluded like a back-off (the owner's decision, 2026-12-08); only
+// the recorded reason differs.
+func allowanceSpent(err error) bool {
+	var d *sqlite.BudgetDeferred
+	return errors.As(err, &d) && strings.Contains(d.Reason, "request allowance exhausted")
+}
+
 func (s *Service) hasTargetSingle(ctx context.Context, rs []ports.Release, ep domain.EpisodeWantable, profile quality.Profile) bool {
 	index, err := s.allIdentity(ctx, time.Now())
 	if err != nil {
@@ -935,6 +1160,11 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 	titles := map[acquisitionplan.CandidateKey]string{}
 	parsedOf := map[acquisitionplan.CandidateKey]parser.Parsed{}
 	wantOf := map[acquisitionplan.CandidateKey]domain.Wantable{}
+	// unsure holds the episodes a candidate is eligible for only on a
+	// measurement: its name can suggest an HDR upgrade but not be sure of
+	// one (decision.CodeHDRUnmeasured). preflightPlan keeps them only when
+	// the probe measures the upgrade.
+	unsure := map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey{}
 	for _, r := range p.Releases {
 		excluded := false
 		for _, sc := range p.Scopes {
@@ -988,7 +1218,8 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 			if !isPack && e.ID() != w.ID() {
 				continue
 			}
-			if !decision.Decide(releaseOf(parsed), e, profile).Accepted {
+			named := decision.Decide(releaseOf(parsed), e, profile)
+			if !named.Accepted && !named.Measurable {
 				continue
 			}
 			completed := true
@@ -1025,6 +1256,9 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 			}
 			if completed {
 				c.Eligible = append(c.Eligible, acquisitionplan.EpisodeKey(e.EpisodeID))
+				if !named.Accepted {
+					unsure[key] = append(unsure[key], acquisitionplan.EpisodeKey(e.EpisodeID))
+				}
 			}
 		}
 		if len(c.Eligible) == 0 {
@@ -1038,7 +1272,7 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 	}
 	// Season packs and singles are measured before the plan is built, as a
 	// single-title search measures before it chooses (ADR 0031 §6).
-	in.Candidates = s.preflightPlan(ctx, profile, in.Candidates, releases, parsedOf, wantOf, item.ID)
+	in.Candidates = s.preflightPlan(ctx, profile, in.Candidates, releases, parsedOf, wantOf, unsure, byEp, item.ID)
 	plan, err := acquisitionplan.Build(in)
 	if err != nil {
 		return tally, err
@@ -1156,9 +1390,34 @@ func (s *Service) enqueueItemSeasons(ctx context.Context, item domain.MediaItem)
 			copies = append(copies, cp.ID)
 		}
 	}
+	today := time.Now().UTC().Format(time.DateOnly)
+	before, err := s.OpenSearches(ctx, item.ID)
+	if err != nil {
+		return out, err
+	}
+	type queuedTarget struct {
+		index  int
+		copyID int64
+		season int
+	}
+	var queued []queuedTarget
 	for _, copyID := range copies {
 		for _, season := range item.Seasons {
-			if !season.Monitored || season.FullyOffloaded() {
+			if season.FullyOffloaded() {
+				continue
+			}
+			if !season.Monitored {
+				// Not searched, and said so once: an unticked season with
+				// aired episodes missing is the usual reason a show "won't
+				// download", and leaving it out made the answer "no eligible
+				// targets" instead of naming the season.
+				if copyID == 0 && untickedWantedSeason(item, season) && airedMissing(season, today) > 0 {
+					out.Targets = append(out.Targets, AutoSearchTarget{
+						WantableID: fmt.Sprintf("season:%d:%d", item.ID, season.Number),
+						Label:      fmt.Sprintf("%s season %d", item.Title, season.Number),
+						Skipped:    SkipUnmonitored,
+					})
+				}
 				continue
 			}
 			p := seasonCheckpoint{ItemID: item.ID, CopyID: copyID, Season: season.Number}
@@ -1180,10 +1439,47 @@ func (s *Service) enqueueItemSeasons(ctx context.Context, item domain.MediaItem)
 			if status == seasonNothingToDo {
 				continue
 			}
+			if status == seasonQueued {
+				queued = append(queued, queuedTarget{len(out.Targets), copyID, season.Number})
+			}
 			out.Targets = append(out.Targets, AutoSearchTarget{WantableID: string(pack.ID()), Label: describeTarget(pack), Skipped: status})
 		}
 	}
+	if len(queued) > 0 {
+		after, err := s.OpenSearches(ctx, item.ID)
+		if err != nil {
+			return out, err
+		}
+		for _, q := range queued {
+			t := &out.Targets[q.index]
+			t.Search = openSearchFor(after, q.copyID, q.season)
+			t.AlreadyOpen = openSearchFor(before, q.copyID, q.season) != nil
+		}
+	}
 	return out, nil
+}
+
+// untickedWantedSeason: a regular season the series' monitoring mode selects
+// but that is unticked, on a series that is not paused and not offloaded.
+// Its aired episodes will never be acquired, and nothing chose that: the
+// case the status panel and auto search name (ADR 0010 §6). A season the
+// mode leaves out (New seasons, Latest, First season only, Manual) is a
+// choice and is not flagged.
+func untickedWantedSeason(item domain.MediaItem, season domain.Season) bool {
+	return item.Monitored && !item.Offloaded() && season.Number > 0 && !season.Monitored &&
+		!season.Offloaded() && item.PolicyWantsSeason(season.Number)
+}
+
+// airedMissing counts a season's episodes that have aired by today (UTC),
+// have no file and are not offloaded.
+func airedMissing(season domain.Season, today string) int {
+	n := 0
+	for _, e := range season.Episodes {
+		if !e.HasFile && !e.Offloaded() && e.AirDate != "" && e.AirDate <= today {
+			n++
+		}
+	}
+	return n
 }
 
 func discoveryFingerprint(pack domain.SeasonWantable, profile quality.Profile, targets []domain.EpisodeWantable) string {

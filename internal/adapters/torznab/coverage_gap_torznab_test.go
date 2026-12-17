@@ -326,10 +326,12 @@ func TestGapAdCapabilitiesDegradeToPreviousOnTransientFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	status.Store(http.StatusServiceUnavailable)
-	// Test forces a refetch; the transient failure keeps the previous snapshot
-	// flagged as degraded rather than failing the indexer.
-	if err := c.Test(ctx); err != nil {
-		t.Fatalf("transient failure with a previous snapshot: %v", err)
+	// Test forces a refetch and reports that the indexer did not answer, while
+	// the cache keeps the previous snapshot flagged as degraded for searches.
+	if err := c.Test(ctx); err == nil {
+		t.Fatal("reachability test passed while the indexer answered 503")
+	} else if remote := gapRemote(t, err); remote.HTTPStatus != http.StatusServiceUnavailable {
+		t.Fatalf("remote = %+v, want the 503", remote)
 	}
 	degraded, err := c.Capabilities(ctx)
 	if err != nil || !degraded.Degraded || !degraded.TV.Available || !degraded.FetchedAt.Equal(good.FetchedAt) {
@@ -362,8 +364,10 @@ func TestGapAdCapabilitiesWithoutPreviousSnapshotAreDegradedAndUncached(t *testi
 	if cached {
 		t.Error("a non-fatal failure must not be cached")
 	}
-	if err := c.Test(ctx); err != nil {
-		t.Errorf("Test on a transiently broken indexer: %v", err)
+	if err := c.Test(ctx); err == nil {
+		t.Error("reachability test passed on an answer that is not capabilities XML")
+	} else if remote := gapRemote(t, err); remote.Category != ports.RemoteInvalidResponse {
+		t.Errorf("remote = %+v, want invalid response", remote)
 	}
 	// Once the indexer answers, the next call fetches and caches for real.
 	body.Store(caps)

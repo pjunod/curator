@@ -57,11 +57,15 @@ fail closed for Cinema-derived requests; local sign-in stays independent.
 - **Layout** changes structure without changing routes or data. **Classic** is
   the exact navigation layout Monarr shipped before this selector and remains
   the default. **Plex** strengthens the pinned media rail and opens a wider
-  working canvas. **Theater** moves navigation into a broad top deck. All three
-  adapt to phones and tablets.
+  working canvas. **Theater** moves navigation into a broad top deck.
+  **Marquee** is the suite's trial design: a sidebar at 1200 px and wider, an
+  icon rail from 840 to 1199 px, and a bottom bar below 840 px (every
+  destination from 768 to 839 px, the phone bar with **More** below 768 px),
+  with the destinations in their usual order. All of them adapt to phones and tablets.
 - **Color scheme** selects Classic, Terminal, noirr, Amber, Giallo, Silver,
-  Void, VHS, Paper, or Tide. Status colors retain their meaning in every
-  scheme. Void and VHS are intentionally midnight-only.
+  Void, VHS, Paper, Tide, or Marquee (neutral with a teal accent, light and
+  dark). Status colors retain their meaning in every scheme. Void and VHS are
+  intentionally midnight-only.
 - **Appearance** independently selects Auto (follow the device), Light, or
   Dark. Changing appearance never changes layout or color scheme.
 
@@ -143,6 +147,25 @@ accessibility and free space. Deleting a root folder only removes the
 registration — nothing on disk is touched. Items keep their absolute paths,
 so re-adding the same root restores the association.
 
+### Library stores: device, free-space floor, concurrent imports
+
+Under the root folders, **Library stores** sets, per store:
+
+- **Device** — what kind of disk it is (USB disk, Disk, RAID pool, SSD).
+  Click the store's name to give it a device id: stores with the same id are
+  treated as one disk even on different filesystems (two shares of one USB
+  disk). Blank uses the NFS export (`nas:/20T`, the id Cinema reports the same
+  disk under), else the filesystem.
+- **Free-space floor** — an import that would leave less than this waits
+  instead (it is offered again every 15 seconds). Blank is automatic: the
+  smaller of 100 GB and 2% of the store. Type a size such as `500 GB`.
+- **Concurrent imports** — how many imports may write to the device at once
+  (stores on one device share the smallest limit). Blank is automatic: 1 for
+  a USB disk, 2 for a disk, otherwise the worker count. A device whose NFS
+  latency is saturated takes one at a time whatever this says.
+
+Each change saves on its own and says so.
+
 ### Disk scan — repairing folders with recorded media
 
 **Scan now** opens the same **Disk scan** window as **Scan disk** on the
@@ -153,6 +176,10 @@ Completion refreshes the report and library automatically; request and job
 errors appear inside the window. Status follows the durable scan job, so a
 timer finishing its enqueue step does not claim the scan has finished.
 Folder matching and file measurement continue separately after the scan.
+
+If a title has copies on multiple paths, the scan updates each readable folder
+and keeps the existing file records for any folder it cannot read. The next scan
+checks that folder again after access returns.
 
 Ad-hoc requests take priority over scheduled queue work. One worker is reserved
 for these requests, in addition to the two general workers, so long-running
@@ -216,9 +243,25 @@ recorded as such in Activity.
 | Protocol | `torrent` or `usenet` — decides which download client gets grabs |
 | Categories | optional comma-separated Newznab category ids; empty = server defaults (ebook searches use 7000/7020; audiobook searches use 3030) |
 
-**Test** performs a `t=caps` request. Prowlarr users don't need to add
-feeds manually — point Prowlarr at the compat personalities and its app
-sync pushes them in.
+Each indexer has two tests, on the add form and beside every saved indexer:
+
+- **Test reachability** sends a fresh `t=caps` request, which costs no API
+  hits. It passes only if the indexer answers with its capabilities right
+  now; an earlier cached answer does not count. A failure says what to change
+  where it can — a refused connection, a name that does not resolve, a
+  timeout, a rejected certificate, a refused API key.
+- **Test search** opens a panel that runs one real search (`t=search` with the
+  indexer's categories) for the terms you type, or for the latest releases
+  when left blank, and shows how many releases came back with the first few
+  as a sample. Reachability proves the indexer answers; this proves the key
+  may search and the categories return something. On a saved indexer it is
+  charged to the indexer's interactive allowance and refused while a provider
+  retry delay is running, the same as a manual search (see
+  [Indexer request limit](#indexer-request-limit)). On the add form it is
+  charged only when the URL and API key are a saved indexer's.
+
+Prowlarr users don't need to add feeds manually — point Prowlarr at the
+compat personalities and its app sync pushes them in.
 
 ## Download clients
 
@@ -346,8 +389,8 @@ produce a configuration error rather than a scan of library media.
 Inventory runs at startup and every five minutes through
 `downloads.inventory`. Scans respect server shutdown and keep the
 100,000-entry limit per root. A failed scan preserves the last complete
-inventory. System → Storage shows the last drive observation and cleanup
-status. See [completed folders](usage.md#completed-folders--accounting-survives-an-empty-queue).
+inventory. The System health list reports scan errors and entries that need
+attention. See [completed folders](usage.md#completed-folders--accounting-survives-an-empty-queue).
 
 Storage verification accepts ordinary remounts automatically, including device
 number changes and configured bind aliases. The currently observed mount source
@@ -364,7 +407,7 @@ retention never deletes these file associations or cached inventory.
 
 When a download storage mount is replaced, the inventory keeps its last complete
 counts and reports the changed identity. Restore the original mount to recover automatically. For an intentional
-replacement, use **Review replacement storage** in System → Storage. Existing
+replacement, use **Review replacement storage** in Settings → Library folders. Existing
 jobs keep their prior storage requirements.
 
 ### Completed downloads: where files land, and how Monarr finds them
@@ -601,12 +644,27 @@ library, which you can reorder, trim, or extend:
 | DV P5 | Dolby Vision with no HDR10 base: wrong colours on anything without Dolby Vision. |
 | SDR | No HDR. |
 
-The order **breaks ties after resolution and source**; it never trades them
-away, so a 2160p SDR release still beats a 1080p Dolby Vision one under a
-2160p target. A file below the first tier keeps the item wanted while
+The order **breaks ties after resolution and source**; it never trades
+resolution away, so a 2160p SDR release still beats a 1080p Dolby Vision one
+under a 2160p target. A file below the first tier keeps the item wanted while
 upgrades are on, and a release that ranks higher on HDR at the same quality
 is an upgrade. A file whose HDR was never measured counts as fine, so
 nothing is replaced on a guess.
+
+**Leaving SDR is the one exception to source first.** A file measured as SDR
+is replaced by a release at the same resolution whose *measured* tier the
+order ranks above SDR, even from a lower source: a Remux 2160p in SDR gives
+way to a Dolby Vision 2160p encode or WEB-DL. The release's name alone only
+earns it a pre-flight probe; the measurement decides. Between HDR tiers the
+source still comes first, so an HDR10 Remux is not traded for a Dolby Vision
+encode. The reverse holds too: an SDR release never replaces an HDR file for
+a better source, so the two rules cannot swap a title back and forth. A refusal now names the comparison that decided it, for instance
+"WEB-DL 1080p (DV P8) is below the Remux 2160p (SDR) already here; better HDR
+never makes up for a lower resolution".
+
+**Derive from device** ties SDR with every tier the device can only show as
+SDR (HLG on a player without HLG, everything on an SDR screen), so Curator
+never pays for an HDR upgrade the screen cannot show.
 
 **Reject** lists tiers the profile never takes. A release is refused only
 when it was *measured* as one, or its name states it outright ("DV.P5"):
@@ -748,8 +806,11 @@ the authority for its bytes: the placement hashes its copy as it writes and
 compares that with the manifest, and later decisions (resuming an import,
 reconciling after a restart, cleaning up the publication) are made from the
 identity Curator recorded — size, inode and modification time — not by
-reading the file again. A library file with no such record (a historical or
-v1 import) is hashed once when cleanup needs it.
+reading the file again. That includes the library file an upgrade
+replaces: its digest is the one recorded when Curator placed it, as long as
+the file is still that object. A library file with no such record (a
+historical or v1 import, or a file changed since Curator placed it) is
+hashed once when an upgrade or cleanup needs it.
 
 What still reads whole files is background proof work: a duplicate is hashed
 against the library file it matches before its payload is deleted, and
@@ -787,6 +848,9 @@ warning. Read at start.
 ```bash
 MONARR_IMPORT_WORKERS=6
 ```
+
+This is the total; each store's device has its own limit within it (see
+*Library stores* under Root folders).
 
 ## Custom formats
 
@@ -857,24 +921,24 @@ off either way; the Re-match preview says which applies, and Settings → Connec
 Cinema notifier’s Test button.
 
 **Test** sends plurx the library roots from Settings → Library as
-`probe_paths` and asks which it can see: it proves the URL, the key, the scope
-**and the mounts** without starting a scan of anything real. A root plurx
-cannot see fails the Test with both sides named — `cinema cannot see 1 of 2
-library root(s): Curator /data/media/movies ↔ cinema: not under any of its
-library roots (/media/movies, /media/tv)`. An older plurx cannot check paths:
+`probe_paths` without starting a scan. A successful test can report partial
+coverage, such as `connected with 2 of 8 Curator library roots visible`.
+The result lists Curator paths outside the host's libraries and paths Cinema
+currently cannot read. Each scan request uses the host's current libraries,
+so additions and removals affect subsequent notifications without another
+test. An older plurx cannot check paths:
 the Test then asks it to scan a path that cannot be under any library root,
 counts the rejection as a pass, and says `connected; checking the library
 paths needs a newer cinema`. With no library roots configured the Test does
 the same and says so.
 
-What the failures mean:
+What the test and delivery messages mean
 
 | Message | Cause |
 |---|---|
-| `does not have this path under any library root` (with plurx's roots listed) | The two containers disagree about mounts — Monarr says `/data/media/…`, plurx has `/media/…`. Fix the mapping on Monarr's side. |
+| `skipped … because it is outside this Cinema host's library roots` | Cinema has no configured root for the directory. If the host should cover it, compare the Curator path with the host's configured roots and mounts. |
 | `rejected the key (401)` | Unknown, revoked, or a plurx *user* token — that route does not accept those. |
 | `lacks the scan:trigger scope (403)` | Real key, wrong scopes. Mint a new one; scopes are fixed at creation. |
-| `cinema cannot see N of M library root(s): …` | The Test: plurx cannot `stat` a root Curator places files under (not mounted there, or mounted at another path). |
 | `warning: expected <path> not placed (<reason>)` | plurx scanned the directory but did not index that file as the import left it — plurx's own reason follows. Retried with a fresh scan. |
 | `cinema cannot read <dir> right now` | `503 path_unreadable`: the share under plurx's root is not mounted or not readable. Retried with a fresh scan until it is. |
 
@@ -888,9 +952,8 @@ with its own 20 s deadline per attempt, retried at 5 s, 30 s, 2 m, 5 m, 15 m,
 point — the common way to miss a scan is a host reboot where both
 applications come back and monarr's import finishes a few seconds before
 plurx is listening, and an in-memory retry does not survive the restart that
-causes it. Failures that retrying cannot fix (401, 403, 400, a directory
-outside plurx's library roots) stop on the first attempt instead of
-postponing the message you need to read.
+causes it. Authentication and malformed-request failures stop on the first
+attempt. A directory outside the host's library roots settles as skipped.
 
 Each request carries a key per directory and attempt, so a response lost on
 the way back never makes plurx scan twice, and the files the import placed
@@ -921,11 +984,10 @@ at once. The row goes back to pending, due now, with its attempt count reset
 so the full schedule runs again and a fresh scan attempt (the same key, the
 next attempt number); the reason it failed stays visible until the next
 attempt replaces it. Only permanent refusals end as failed, so this is the
-button for after you fix one — give the key its scope, mount the share where
-plurx looks — then press it once. **Retry all failed** covers the notifier's whole
-history, not only the 100 rows the log shows, and says how many it requeued;
-rows that failed permanently (a rejected key, a path outside plurx's roots)
-are requeued too and fail again on their first attempt. A disabled notifier
+button to use after you fix the cause, such as replacing a rejected key.
+**Retry all failed** covers the notifier's whole history and says how many
+rows it requeued. Historically failed deliveries for out-of-scope paths
+settle as skipped when retried against a host that still lacks those roots. A disabled notifier
 refuses (409): it does not fire on an import, so it does not fire on request.
 The same actions are `POST /api/v1/notifiers/{id}/deliveries/{deliveryId}/retry`
 and `POST /api/v1/notifiers/{id}/deliveries/retry`.
@@ -1073,6 +1135,7 @@ outside your LAN, because plain HTTP exposes the header in transit.
 | `metadata.refresh` | 12 h | re-hydrates every item from its provider: new episodes for continuing series, poster/status/**rating** updates. A missing provider title appears on System with a link to its library entry. Other provider failures remain task errors. |
 | `backup.run` | 24 h | SQLite `VACUUM INTO` snapshot |
 | `db.wal-checkpoint` | 1 h | WAL checkpoint |
+| `binge.reconcile` | 1 min | binge plans ([ADR 0033](adr/0033-binge-plans.md)): pause clocks, dormancy, caught up and complete, the 90-day end, which window episodes each plan admits within its budget (a target worker searches admitted episodes every 30 s, outside the scheduler), and the Runner priority of every plan's queued downloads |
 
 Intervals are jittered to avoid thundering herds.
 
@@ -1140,6 +1203,8 @@ under Connections; unknown or absent capabilities remain explicit.
 
 On a series detail page, **Edit → Episode monitoring** offers All episodes,
 Latest and future seasons, Future episodes, New seasons, and Manual selection.
+A show a binge plan added shows a sixth mode, Binge plan, which wants only what
+the plan admits; it is not offered for other shows or on Add.
 Saving a selected mode resets existing season/episode checkboxes; keeping the
 current selection preserves them. The policy then governs new metadata rows,
 independently of the series pause switch. See [Monitoring](usage.md#monitoring-series-seasons-episodes)
@@ -1215,8 +1280,8 @@ importing. An explicit Activity Delete can authorize cleanup for that exact
 job generation after Curator verifies its manifest and storage. Saving settings
 or accepting a replacement mount grants no cleanup authority over old files.
 
-Intentional download-storage replacement is reviewed from System → Storage
-under **Download folders**. The action compares the exact expected and observed identities and
+Intentional download-storage replacement is reviewed from Settings → Library
+folders under **Changed download drives**. The action compares the exact expected and observed identities and
 previews affected custody. It applies only to the selected root and cannot grant
 old acquisitions cleanup authority on the replacement volume. Ordinary return of
 the expected storage still recovers automatically without changing settings.

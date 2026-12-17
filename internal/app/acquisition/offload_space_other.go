@@ -17,3 +17,4 @@ func offloadPathIdentity(string, bool) string { return "" }
 
 func offloadFileIdentity(os.FileInfo, bool) string { return "" }
 func offloadInfoLinkCount(os.FileInfo) uint64      { return 1 }
+func storeDeviceNumber(string) string              { return "" }

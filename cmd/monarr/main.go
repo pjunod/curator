@@ -46,7 +46,9 @@ import (
 	"github.com/pjunod/monarr/internal/adapters/tvmaze"
 	"github.com/pjunod/monarr/internal/api"
 	"github.com/pjunod/monarr/internal/app/acquisition"
+	"github.com/pjunod/monarr/internal/app/binge"
 	"github.com/pjunod/monarr/internal/app/discover"
+	"github.com/pjunod/monarr/internal/app/diskio"
 	"github.com/pjunod/monarr/internal/app/health"
 	"github.com/pjunod/monarr/internal/app/household"
 	"github.com/pjunod/monarr/internal/app/importlist"
@@ -232,6 +234,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	clientFactory := downloadClientForConfig
 	acq := acquisition.New(db, b, log, indexerFactory, clientFactory)
 	acq.SetAdmission(admission)
+	acq.SetItemRescan(lib.ReconcileItemFiles)
 	// Pipeline seam timings and the overdue check (pipeline contract v2, M0).
 	pipe := pipeline.New(db)
 	acq.SetTimings(pipe)
@@ -239,6 +242,13 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	// stop them; WaitImporters drains, in the same shape the jobs queue uses.
 	inflight := transfers.New()
 	acq.SetRegistry(inflight)
+	// Shared disk I/O view (ADR 0032): advisory claims per device, NFS
+	// latency per store and the store map that admission and offloads read.
+	// Nothing here is on the playback or download path.
+	ioClaims := diskio.NewRegistry()
+	ioLatency := diskio.NewMonitor()
+	acq.SetDiskIO(ioClaims, ioLatency)
+	lib.SetScanClaim(acq.HoldScanClaims)
 	// Pipeline v2 cutover, once: every completed directory no publication
 	// claims is frozen as the historical cohort before anything can import
 	// or clean (contract section 3.4). A later start does nothing.
@@ -263,6 +273,26 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	// has no bus event to wake it, and a dead server must not stall the
 	// event loop while it times out.
 	loops.Go(func() { dispatcher.RunDeliveries(ctx) })
+	loops.Go(func() { ioLatency.RunSampler(ctx, nil, diskio.SampleEvery) })
+	loops.Go(func() { acq.RunStoreMap(ctx) })
+	loops.Go(func() {
+		ioClaims.PollPeers(ctx, func(ctx context.Context) []diskio.PeerSource {
+			configs, err := db.ListNotifiers(ctx)
+			if err != nil {
+				return nil
+			}
+			var peers []diskio.PeerSource
+			for _, cfg := range configs {
+				if cfg.Type != "plurx" || !cfg.Enabled {
+					continue
+				}
+				if src, ok := notifierFactory(cfg).(ports.SystemIOSource); ok {
+					peers = append(peers, diskio.PeerSource{Name: cfg.Name, Fetch: src.SystemIO})
+				}
+			}
+			return peers
+		}, diskio.PeerEvery)
+	})
 
 	// API key (Phase 4 compat auth; Phase 5 hardens the native API with it).
 	apiKey, err := db.GetMeta(ctx, api.APIKeySetting)
@@ -429,6 +459,32 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	}); err != nil {
 		return err
 	}
+	// Binge plans (ADR 0033): every minute, recompute pause clocks,
+	// dormancy, caught_up and complete, and end plans that ran out of
+	// members or stayed dormant 90 days.
+	plans := binge.New(db, lib, log)
+	// Plan acquisition (ADR 0033 §8): the reconcile pass admits targets, and
+	// the target worker searches them through acquisition, every 30 s and
+	// whenever new targets are admitted.
+	plans.SetAcquisition(acq)
+	// A queued plan offload asks its plan again before deleting anything
+	// (ADR 0033 §5).
+	acq.SetBingeOffloadGate(plans)
+	// Only a fresh read of Cinema's features may end a complete plan whose
+	// offloads are unavailable (ADR 0033 §7).
+	plans.SetCinemaFeatures(dispatcher)
+	plans.SetAdmission(admission)
+	loops.Go(func() { plans.Run(ctx) })
+	// Runner priority of plan grabs (ADR 0033 §9), off every plan lock;
+	// tracked so shutdown waits for a pass before the database closes.
+	loops.Go(func() { plans.RunPriorities(ctx) })
+	if err := sched.Register(scheduler.Task{
+		Name:     "binge.reconcile",
+		Interval: time.Minute,
+		Fn:       plans.Reconcile,
+	}); err != nil {
+		return err
+	}
 	if err := sched.Register(scheduler.Task{
 		Name:     api.ScanTaskName,
 		Interval: 12 * time.Hour,
@@ -442,9 +498,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 		return err
 	}
 	if err := sched.Register(scheduler.Task{
-		Name:     "queue.refresh",
-		Interval: 30 * time.Second,
-		Fn:       acq.RefreshQueue,
+		Name:       "queue.refresh",
+		Interval:   30 * time.Second,
+		RunOnStart: true,
+		Fn:         acq.RefreshQueue,
 	}); err != nil {
 		return err
 	}
@@ -503,6 +560,15 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	}); err != nil {
 		return err
 	}
+	// Files nobody ever asked Cinema about (older imports, adopted folders)
+	// get their scan request here, so "In cinema" fills in without a click.
+	if err := sched.Register(scheduler.Task{
+		Name:     acquisition.JobCinemaConfirm,
+		Interval: acquisition.CinemaConfirmInterval,
+		Fn:       acq.CinemaConfirmSweep,
+	}); err != nil {
+		return err
+	}
 	if err := sched.Register(scheduler.Task{
 		Name:     acquisition.JobImportRetry,
 		Interval: acquisition.ImportRetryInterval,
@@ -535,6 +601,13 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 		Interval:   time.Hour,
 		RunOnStart: true,
 		Fn:         lib.SweepIdentity,
+	}); err != nil {
+		return err
+	}
+	if err := sched.Register(scheduler.Task{
+		Name:     acquisition.JobAfterWatching,
+		Interval: acquisition.AfterWatchingInterval,
+		Fn:       acq.RunAfterWatching,
 	}); err != nil {
 		return err
 	}
@@ -648,6 +721,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 		Library:             lib,
 		Acquisition:         acq,
 		Household:           house,
+		Binge:               plans,
 		Pipeline:            pipe,
 		Discover:            browse,
 		LibraryDiscovery:    discover.NewLibrary(db, meta),

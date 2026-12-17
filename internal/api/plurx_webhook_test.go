@@ -180,3 +180,91 @@ func TestActivelyWatchedReportsWhatWasWatchedInTheWindow(t *testing.T) {
 		t.Errorf("active = %v — a film watched three months ago is not what somebody is following", active)
 	}
 }
+
+func connectCinema(t *testing.T, db *sqlite.DB, issuer string) {
+	t.Helper()
+	if _, err := db.W.ExecContext(t.Context(), `INSERT INTO cinema_connection(id,base_url,issuer,client_id,client_secret,redirect) VALUES(1,'http://cinema','`+issuer+`','c','secret','http://curator/cb')`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func identityEvent(event string, episode int, seq int64) map[string]any {
+	return map[string]any{
+		"event": event, "kind": "episode", "tmdb": 95396, "season": 1, "episode": episode,
+		"at": time.Now().Unix(), "seq": seq, "user": "paul", "user_id": "9c1e0000-0000-4000-8000-000000000001",
+		"issuer": "4f0a0000-0000-4000-8000-000000000001", "source": "playback",
+	}
+}
+
+// Contract §4.8: people are keyed by (issuer, user_id), the issuer must be
+// the connected Cinema, and a stale seq is dropped with applied:false.
+func TestIdentityWatchEventsAreBoundToTheConnectedCinema(t *testing.T) {
+	srv, db := watchServer(t)
+	ctx := t.Context()
+	item, err := db.CreateMediaItem(ctx, domain.MediaItem{
+		Kind: domain.KindSeries, Title: "Severance", Year: 2022, Monitored: true,
+		IDs: domain.ExternalIDs{TMDB: 95396},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connectCinema(t, db, "4f0a0000-0000-4000-8000-000000000001")
+
+	if code, out := postWatched(t, srv, identityEvent("watched", 1, 10)); code != 200 || out["applied"] != true {
+		t.Fatalf("watched: %d %v", code, out)
+	}
+	if code, out := postWatched(t, srv, identityEvent("started", 2, 11)); code != 200 || out["applied"] != true {
+		t.Fatalf("started: %d %v", code, out)
+	}
+	if code, out := postWatched(t, srv, identityEvent("unwatched", 1, 10)); code != 200 || out["applied"] != false || out["matched"] != true {
+		t.Fatalf("stale seq: %d %v", code, out)
+	}
+	rows, err := db.ListPlurxWatched(ctx, item, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || !rows[0].Identified() || rows[0].Episode != 1 || rows[0].Source != "playback" {
+		t.Fatalf("watches = %+v", rows)
+	}
+
+	// Another issuer's watch is not refused (Cinema would drop it for good):
+	// it is kept by username and never names an identity.
+	other := identityEvent("watched", 3, 12)
+	other["issuer"] = "aaaa0000-0000-4000-8000-000000000001"
+	if code, out := postWatched(t, srv, other); code != 200 || out["applied"] != true {
+		t.Fatalf("foreign issuer: %d %v", code, out)
+	}
+	rows, err = db.ListPlurxWatched(ctx, item, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Episode == 3 && r.Identified() {
+			t.Fatalf("a foreign issuer's identity was recorded: %+v", r)
+		}
+	}
+}
+
+// With no Cinema connection there is nothing to bind the issuer to: the
+// event is kept by username, as an old Cinema's would be.
+func TestAnUnverifiableIdentityIsKeptByUsername(t *testing.T) {
+	srv, db := watchServer(t)
+	ctx := t.Context()
+	item, err := db.CreateMediaItem(ctx, domain.MediaItem{
+		Kind: domain.KindSeries, Title: "Severance", Year: 2022, Monitored: true,
+		IDs: domain.ExternalIDs{TMDB: 95396},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out := postWatched(t, srv, identityEvent("watched", 1, 10)); code != 200 || out["applied"] != true {
+		t.Fatalf("watched: %d %v", code, out)
+	}
+	rows, err := db.ListPlurxWatched(ctx, item, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Identified() || rows[0].Username != "paul" {
+		t.Fatalf("watches = %+v", rows)
+	}
+}

@@ -243,6 +243,19 @@ type ConfiguredAdder interface {
 	AddWithOptions(ctx context.Context, downloadURL, category string, options AddOptions) (Handle, error)
 }
 
+// JobPrioritizer is a client whose queued jobs' scheduler priority can be read
+// and changed after admission (Runner's native `GET /api/v1/jobs/{id}` and
+// `PUT /api/v1/jobs/{id}/priority`). found is false when the job is no longer
+// in the client's queue. SetJobPriority reports applied false when the client
+// answered that the job was not found, which Runner also answers when it
+// refuses a change and rolls it back; a caller reads the job again to tell
+// the two apart. Clients without it keep the priority they were admitted
+// with.
+type JobPrioritizer interface {
+	JobPriority(ctx context.Context, h Handle) (priority int, found bool, err error)
+	SetJobPriority(ctx context.Context, h Handle, priority int) (applied bool, err error)
+}
+
 // ExactTransferCorrelator marks clients that can attach the supplied transfer
 // token to a newly admitted job and return it verbatim in DownloadStatus. Such
 // clients may acknowledge Add before their native handle is discoverable; the
@@ -316,6 +329,12 @@ type ClientEvent struct {
 // they could not bridge as an EventReset rather than by closing.
 type Subscriber interface {
 	Subscribe(ctx context.Context) (<-chan ClientEvent, error)
+}
+
+// ConnectionSubscriber reports transport transitions for subscribers that
+// reconnect internally. A nil error means the server accepted the stream.
+type ConnectionSubscriber interface {
+	SubscribeWithConnection(context.Context, func(error)) (<-chan ClientEvent, error)
 }
 
 // Capacity is a download client's own account of whether it can keep

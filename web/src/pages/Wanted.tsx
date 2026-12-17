@@ -63,12 +63,16 @@ export function WantedPage() {
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const [targetDelayMs, setTargetDelayMs] = useState(1000)
   const [runNotice, setRunNotice] = useState('')
+  const [completionAnnouncements, setCompletionAnnouncements] = useState<WantedSearchRun[]>([])
 
   const runs = useQuery({
     queryKey: RUNS_QUERY_KEY,
     queryFn: getWantedSearches,
     refetchInterval: (query) => query.state.data?.items.some(isActiveRun) ? 1000 : 5000,
   })
+  const searchRuns = runs.data?.items ?? []
+  const visibleRuns = searchRuns.filter((run) => run.status !== 'completed')
+  const completedRuns = searchRuns.filter((run) => run.status === 'completed')
 
   const previousRuns = useRef<WantedSearchRun[] | undefined>(undefined)
   useEffect(() => {
@@ -77,6 +81,10 @@ export function WantedPage() {
     const previous = previousRuns.current
     previousRuns.current = currentRuns
     if (!previous) return
+    const previousActive = new Set(previous.filter(isActiveRun).map((run) => run.runId))
+    const justCompleted = currentRuns.filter((run) => run.status === 'completed' && previousActive.has(run.runId))
+    if (justCompleted.length > 0) setCompletionAnnouncements(justCompleted)
+
     const previousTerminal = new Set(previous.filter((run) => !isActiveRun(run)).map((run) => run.runId))
     if (currentRuns.some((run) => !isActiveRun(run) && !previousTerminal.has(run.runId))) {
       void qc.invalidateQueries({ queryKey: ['wanted'] })
@@ -188,9 +196,12 @@ export function WantedPage() {
           <button onClick={() => void runs.refetch()}>Retry</button>
         </div>
       )}
-      {runs.data && runs.data.items.length > 0 && (
+      <div className="wanted-search-status" role="status">
+        {completionAnnouncements.map((run) => <span key={run.runId}>Search completed for {run.scopeLabel}.{' '}</span>)}
+      </div>
+      {visibleRuns.length > 0 && (
         <section aria-label="Wanted searches">
-          {runs.data.items.map((run) => <WantedRun key={run.runId} run={run} now={now} />)}
+          {visibleRuns.map((run) => <WantedRun key={run.runId} run={run} now={now} />)}
         </section>
       )}
 
@@ -314,6 +325,13 @@ export function WantedPage() {
             </div>
           )}
         </section>
+      )}
+
+      {completedRuns.length > 0 && (
+        <details className="panel">
+          <summary>Completed searches ({completedRuns.length})</summary>
+          {completedRuns.map((run) => <WantedRun key={run.runId} run={run} now={now} />)}
+        </details>
       )}
     </>
   )

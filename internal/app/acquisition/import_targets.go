@@ -121,6 +121,7 @@ func (s *Service) lockImportTarget(ctx context.Context, item int64) (context.Con
 			}
 			t.mu.Unlock()
 			t.all.RUnlock()
+			s.titleFreed(item, false, false)
 		})
 	}
 }
@@ -163,6 +164,7 @@ func (s *Service) lockAllImportTargets(ctx context.Context, wait time.Duration) 
 		once.Do(func() {
 			active.Store(false)
 			s.importTargets.all.Unlock()
+			s.titleFreed(0, true, false)
 		})
 	}, nil
 }
@@ -243,7 +245,7 @@ func (s *Service) tryLockImportTarget(ctx context.Context, item int64) (context.
 	active := &atomic.Bool{}
 	active.Store(true)
 	return context.WithValue(ctx, targetHeldKey{}, heldImportTarget{items: []int64{item}, active: active}), func() {
-		once.Do(func() { active.Store(false); l.mu.Unlock(); releaseRef() })
+		once.Do(func() { active.Store(false); l.mu.Unlock(); releaseRef(); s.titleFreed(item, false, false) })
 	}, true
 }
 

@@ -805,11 +805,14 @@ func TestAbsenceAndAdmissionMatrix(t *testing.T) {
 			t.Fatal("an unreachable Runner counted towards gone")
 		}
 	})
-	t.Run("a receipt found while absent applies its terminal", func(t *testing.T) {
+	t.Run("an empty Runner queue reconciles a grabbed job without waiting", func(t *testing.T) {
 		f := setupV2(t, nil)
 		f.deferGrabs()
 		dl := f.grab(1, epOne)
-		f.svc.absentSince.Store(dl.ID, time.Now().Add(-time.Hour))
+		if err := f.db.UpdateDownloadState(f.ctx, dl.ID, "grabbed", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		dl = f.row(dl.ID)
 		f.runner.admissions[dl.Transfer] = ports.RequestAdmission{RequestToken: dl.Transfer, JobID: dl.Handle, Outcome: "cancelled"}
 		f.svc.detectGone(f.ctx, f.cfg, f.runner, []sqlite.Download{dl}, map[int64]bool{})
 		if got := f.row(dl.ID); got.RunnerOutcome != ports.OutcomeCancelled || got.Provisional {

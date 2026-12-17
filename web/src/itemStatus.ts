@@ -61,6 +61,22 @@ export function doneAbout(dl: StatusDownload, now: Date = new Date()): string {
   return fmtWhen(now.getTime() + dl.etaSeconds * 1000, now)
 }
 
+/** "8:38 PM" in the reader's locale: when a waiting search next tries. */
+export function fmtNextTry(ms: number, now: Date = new Date()): string {
+  const at = new Date(ms)
+  const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  // A wait can run past midnight: "8:38 PM" alone would read as today.
+  if (at.toDateString() === now.toDateString()) return time
+  return `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`
+}
+
+/** The detail with " · next try <time>" appended when the server gave a time. */
+export function withNextTry(detail: string | undefined, nextAt: number | undefined): string {
+  const text = detail ?? ''
+  if (!nextAt) return text
+  return text ? `${text} · next try ${fmtNextTry(nextAt)}` : `Next try ${fmtNextTry(nextAt)}`
+}
+
 export const ACTION_LABELS: Record<StatusAction, string> = {
   search: 'Search now',
   interactive_search: 'Interactive search',

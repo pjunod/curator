@@ -376,9 +376,11 @@ func parseVisualSampleEntry(stsd []byte) (*VideoInfo, mp4VideoTrack) {
 }
 
 func parseVisualSubBoxes(b []byte, v *VideoInfo, vt *mp4VideoTrack) {
+	var hvcc []byte
 	boxes(b, func(typ string, body []byte) {
 		switch typ {
 		case "hvcC":
+			hvcc = body
 			vt.lengthSize = nalLengthSizeHVCC(body)
 			if d := bitDepthHVCC(body); d > 0 {
 				v.BitDepth = d
@@ -400,6 +402,8 @@ func parseVisualSubBoxes(b []byte, v *VideoInfo, vt *mp4VideoTrack) {
 			parseColr(body, v)
 		}
 	})
+	// After every box: 'colr' may follow 'hvcC', and it wins when present.
+	v.streamTransfer(hvcc)
 }
 
 // parseColr reads the colour information box. Only the 'nclx' flavour carries
@@ -414,12 +418,11 @@ func parseColr(b []byte, v *VideoInfo) {
 		return
 	}
 	transfer := int(b[6])<<8 | int(b[7])
-	switch transfer {
-	case transferPQ:
-		v.HDR = append(v.HDR, HDR10)
-	case transferHLG:
-		v.HDR = append(v.HDR, HLG)
+	if transfer == transferUnspecified {
+		return
 	}
+	v.containerTransfer = true
+	v.addTransfer(transfer)
 }
 
 func parseAudioSampleEntry(stsd []byte) *AudioInfo {

@@ -1,6 +1,8 @@
 # ADR 0030 — standalone household accounts and optional identity links
 
-**Status:** accepted for implementation · **Date:** 2026-11-13.
+**Status:** accepted for implementation · **Date:** 2026-11-13 ·
+**Amended by:** [ADR 0033](0033-binge-plans.md) (proposed): a binge plan is a
+standing approval whose leaf targets move with a window, bounded by a budget.
 Read the [approved household plan](../HOUSEHOLD_DISCOVERY_PLAN.md) and
 [availability boundary](0029-shared-availability.md) first. This implements the
 owner's clarification that both applications are standalone and integrations

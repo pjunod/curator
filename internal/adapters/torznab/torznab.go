@@ -144,6 +144,16 @@ func (c *Client) InvalidateSearchCapability(mode string) {
 }
 
 func (c *Client) capabilities(ctx context.Context, force, strict bool) (ports.IndexerCapabilities, error) {
+	caps, err, _ := c.fetchCapabilities(ctx, force, strict)
+	return caps, err
+}
+
+// fetchCapabilities is capabilities plus the outcome of the wire request it
+// made, if it made one. Callers that use capabilities to plan a search want
+// the forgiving answer — a transient failure keeps the last good snapshot,
+// flagged as degraded — but a reachability test has to say that the request
+// itself failed, without throwing that snapshot away.
+func (c *Client) fetchCapabilities(ctx context.Context, force, strict bool) (_ ports.IndexerCapabilities, _ error, fetchErr error) {
 	key := cacheKey(c.cfg)
 	capabilityCache.Lock()
 	if entry := capabilityCache.entries[key]; entry != nil && !force && (!strict || !entry.caps.Degraded) {
@@ -152,22 +162,22 @@ func (c *Client) capabilities(ctx context.Context, force, strict bool) (ports.In
 			capabilityCache.Unlock()
 			select {
 			case <-ready:
-				return c.capabilities(ctx, false, strict)
+				return c.fetchCapabilities(ctx, false, strict)
 			case <-ctx.Done():
-				return ports.IndexerCapabilities{}, ctx.Err()
+				return ports.IndexerCapabilities{}, ctx.Err(), ctx.Err()
 			}
 		}
 		if entry.err != nil {
 			if time.Now().Before(entry.retryAfter) {
 				caps, err := entry.caps, entry.err
 				capabilityCache.Unlock()
-				return caps, err
+				return caps, err, err
 			}
 		}
 		if time.Since(entry.caps.FetchedAt) < capabilitiesTTL {
 			caps, err := entry.caps, entry.err
 			capabilityCache.Unlock()
-			return caps, err
+			return caps, err, err
 		}
 	}
 	previous := capabilityCache.entries[key]
@@ -190,6 +200,7 @@ func (c *Client) capabilities(ctx context.Context, force, strict bool) (ports.In
 			}
 		}
 	}
+	fetchErr = err
 	if !strict && err != nil && previous != nil && previous.ready == nil && previous.err == nil && !previous.caps.FetchedAt.IsZero() && !capabilityFatal(err) {
 		caps = previous.caps
 		caps.Degraded = true
@@ -207,9 +218,9 @@ func (c *Client) capabilities(ctx context.Context, force, strict bool) (ports.In
 	capabilityCache.Unlock()
 	close(ready)
 	if !strict && err != nil && !capabilityFatal(err) {
-		return ports.IndexerCapabilities{Degraded: true}, nil
+		return ports.IndexerCapabilities{Degraded: true}, nil, fetchErr
 	}
-	return caps, err
+	return caps, err, fetchErr
 }
 
 func capabilityRetryAfter(err error) time.Time {
@@ -237,7 +248,13 @@ func (c *Client) call(ctx context.Context, params url.Values) (_ []byte, result 
 	full := strings.TrimRight(c.cfg.URL, "/") + "/api?" + params.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, full, nil)
 	if err != nil {
-		return nil, err
+		// The parse error's message is the whole request URL, API key
+		// included; name the configured URL, which has no key, instead.
+		var parse *url.Error
+		if errors.As(err, &parse) && parse.Err != nil {
+			err = parse.Err
+		}
+		return nil, fmt.Errorf("the indexer URL %s is not valid: %w", c.cfg.URL, err)
 	}
 	if c.gate != nil {
 		release, e := c.gate(ctx)
@@ -252,7 +269,7 @@ func (c *Client) call(ctx context.Context, params url.Values) (_ []byte, result 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, &ports.RemoteError{Category: ports.RemoteTransport, Cause: errors.New("indexer request failed")}
+		return nil, &ports.RemoteError{Category: ports.RemoteTransport, Cause: transportCause(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
@@ -291,6 +308,18 @@ func (c *Client) call(ctx context.Context, params url.Values) (_ []byte, result 
 		}
 	}
 	return body, nil
+}
+
+// transportCause keeps what went wrong on the wire — a refused dial, a DNS
+// miss, a timeout, a rejected certificate — so httpx.Diagnose can say what to
+// change, and drops the *url.Error wrapper, whose message is the request URL
+// and so carries the API key.
+func transportCause(err error) error {
+	var wrapped *url.Error
+	if errors.As(err, &wrapped) && wrapped.Err != nil {
+		return wrapped.Err
+	}
+	return errors.New("indexer request failed")
 }
 
 func retryAt(raw string) time.Time {
@@ -536,10 +565,14 @@ func infoURL(comments, guid string) string {
 	return ""
 }
 
-// Test implements ports.Indexer via t=caps, which every implementation
-// answers without burning API hits.
+// Test implements ports.Indexer as the reachability test: a fresh t=caps
+// request, which every implementation answers without burning API hits. It
+// fails unless the indexer answered with capabilities right now. The cache
+// still treats a transient failure as it does for any other caller — the
+// last good snapshot stays, marked degraded — but the test reports the
+// failure rather than the snapshot.
 func (c *Client) Test(ctx context.Context) error {
-	_, err := c.capabilities(ctx, true, false)
+	_, _, err := c.fetchCapabilities(ctx, true, false)
 	return err
 }
 

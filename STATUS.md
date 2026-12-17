@@ -1,5 +1,56 @@
 # Monarr — Project Status
 
+## Binge plans tell Runner what to download first · 0.66.0
+
+A binge plan's downloads now carry a Runner priority: 100 for the episode a member watches next, 50 for the rest of the window, never force, so pausing Runner still pauses them. As people watch, Curator moves the plan's queued downloads to match (on each watch and once a minute) and puts them back to the show's ordinary priority when the window moves past them or the plan ends. It only changes a job while Runner still shows the priority Curator set, so a priority you change by hand in Runner stays yours. Download clients other than nzbd (native) keep the priority a download was added with ([ADR 0033](docs/adr/0033-binge-plans.md) §9).
+
+## Binge screens · 0.65.0
+
+Curator now has screens for binge plans. **Binges** lists every plan, open or ended, with its state, what it is waiting for (naming the members a group waits on), its members (invited people shown apart until they accept in Cinema), its usage against its budget and why an ended plan ended. A pending plan's review shows who asked, where each member starts, the root folder, profile, pause days and budget the approval freezes, with the budget estimate, and the episodes you offloaded that approving brings back, before you approve or decline; joins are approved or declined there too. Plans waiting for you also appear in **Requests**, with a count on its link. **Start a binge…** names Cinema people Curator has seen watching, each with a first episode, and invites them. A series page's **Binge plan** panel shows each member's position, the trail and window, holders, and every episode's state, and changes the budget or ends the plan. The owner API gains `GET /api/v1/binge/defaults` for the estimate and re-acquires before commit, and `GET /api/v1/binge/plans/{id}` carries an open plan's episode states and holder count ([ADR 0033](docs/adr/0033-binge-plans.md)).
+
+## Binge plans offload behind the group · 0.64.0
+
+An active binge plan now offloads the episodes its group has finished with, as ordinary offloads you can follow in Storage and undo with Re-acquire. An episode goes only when the plan downloaded every file of it, every member it waits for has watched it, it is Keep after episodes behind the trail, an hour has passed since a *mark watched*, nobody is rewatching it or watching it outside the plan, and Cinema's latest snapshot for each of those members is under an hour old and agrees. Without that snapshot Cinema shows the episode as kept (`sync`), so nothing is deleted while Cinema is unreachable. Files you already had are never the plan's to delete; while a plan is open, the show's after-watching rule skips the plan's files and takes them back when the plan ends. A complete plan ends once its last offload has finished, and ending a plan cancels offloads that have not started ([ADR 0033](docs/adr/0033-binge-plans.md) §5).
+
+## Binge plans download ahead of the group · 0.63.0
+
+An approved binge plan now downloads what its group is about to watch: each member's next episode first, then the rest of the window while the plan's files and downloads fit its budget, never past the store's free-space floor. Exact episodes come first; a season pack only when no episode release exists and the pack fits what is left of the budget. A failed download is blocklisted and retried on its own with growing waits. A show the plan adds is in the new **Binge plan** monitoring mode and wants only what its plan admits; a show you already had keeps its mode. Cinema's `binge_status` now gives every episode a state (downloading with progress, searching, waiting for space, outside the window). Ending a plan cancels its unfinished downloads and its files become ordinary library files. Offloading behind the group is next ([ADR 0033](docs/adr/0033-binge-plans.md)).
+
+## Dolby Vision over an SDR file · 0.62.0
+
+A file measured SDR is now replaced by a measured HDR or Dolby Vision release at the same resolution, even from a lower source; a search used to answer "DV P8 does not improve on SDR". Refusals name the comparison that decided them ("below the Remux 2160p already here"), equal-quality HDR releases are probed even before the quality target is met, and **Derive from device** ties SDR with tiers the screen can only show as SDR ([ADR 0031](docs/adr/0031-dolby-vision-measurement.md) §4 amendment).
+
+## Binge plans: the plan and its rules · 0.61.0
+
+Cinema can ask for a binge plan on a show, or the owner can start one in Curator and invite Cinema people it has seen watching (`/api/v1/binge/people`); each joins from Cinema to accept. The owner approves, declines or ends it, approves or declines join requests and changes a plan's pause days and budget (`/api/v1/binge/plans`). Curator keeps each plan's members, works out everyone's next episode, the lead, the trail and the window to keep ahead, pauses members who stop watching (counted only while their next episode is ready), and ends plans nobody is in or that stayed dormant for 90 days. Cinema reads all of it with `binge_status`. Nothing is downloaded or offloaded for a plan yet; that is the next release ([ADR 0033](docs/adr/0033-binge-plans.md)).
+
+## Cinema users are people, not names · 0.60.2
+
+Watches from a current Cinema name the person by their Cinema identity rather than their username, so renaming someone in Cinema no longer makes them a new viewer, and after-watching's "everyone" counts them once. Watches recorded before the upgrade still count, for the person who now has that name. Marking an episode unwatched in Cinema now stops it counting as watched, and a rewatch no longer replaces the earlier watch. Groundwork for binge plans ([ADR 0033](docs/adr/0033-binge-plans.md)).
+
+## A waiting season search lets others go first · 0.59.4
+
+A season search that has to wait more than a few minutes, for instance because every indexer asked Curator to slow down, no longer holds up every other season search.
+The next one starts meanwhile, and the waiting one resumes from where it stopped once no other is running.
+
+## Stores you can tell apart · 0.59.1
+
+Stores that share a folder name are no longer all called `movies` or `tv`. Each name takes as much of its path as it needs to be unique (`disk1/movies`, `disk2/movies`), and the Storage tab shows each store's full path under its name. The store filter now picks one store by its id; picking `movies` used to match every store with that name.
+
+## Storage activity, disk limits and after watching · 0.59.0
+
+Activity has **Storage** (offloads, imports, moves, watch cleanups, with each store's free space and state) and **Disks** (who is using each device, Curator and Cinema). Each store gets a free-space floor and a per-device import limit, so a busy USB disk takes one import at a time and stops filling at its floor. A show can keep only its latest watched episodes or seasons and offload the rest on its own ([ADR 0032](docs/adr/0032-storage-io-and-after-watching.md)).
+
+## One path per publication · 0.58.2
+
+A completed folder reached through a symlink is now one publication, whichever spelling found it. It used to be marked historical a second time, or missed when looked up under the other spelling.
+Such a publication can again be deleted whole from Storage once its files are gone.
+
+## Folder review follows the scan · 0.58.1
+
+The folder review list keeps only folders the latest scan still finds unmatched, so a deleted folder no longer lingers after a rescan.
+An Offload queued behind other work on its title now starts as soon as that work lets go, instead of waiting up to 30 seconds for the next background pass.
+
 ## Archived import diagnostics · 0.53.3
 
 System excludes archived cleanup from held and overdue import counts. Storage shows retained bytes and links to the job in History.

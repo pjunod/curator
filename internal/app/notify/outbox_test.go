@@ -3,6 +3,8 @@ package notify
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -397,38 +399,58 @@ func Test503PathUnreadableIsRetriedToVisible(t *testing.T) {
 	e.requireVisible(e.rows()[0])
 }
 
-// (d) A path outside every Cinema root is 422 path_outside_roots: permanent,
-// once, and said on the download's trace.
-func TestNewCinemaOutsideRootsIsPermanent(t *testing.T) {
+func TestCinemaDeliveryFollowsChangesToHostLibraries(t *testing.T) {
 	e := newOutboxEnv(t)
-	outside := filepath.Join(t.TempDir(), "Heat (1995)", "Heat.mkv")
-	if err := os.MkdirAll(filepath.Dir(outside), 0o755); err != nil {
-		t.Fatal(err)
+	otherRoot := t.TempDir()
+	place := func(name string) string {
+		e.t.Helper()
+		path := filepath.Join(otherRoot, name, "Episode.mkv")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
-	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	inside := e.place("S01/Episode.mkv", "inside")
+	outside := place("S02")
+	e.imported(inside, outside)
+	rows := e.rows()
+	if len(rows) != 2 {
+		t.Fatalf("got %d deliveries, want two", len(rows))
 	}
-	e.imported(outside)
-	e.runFor(3 * time.Hour)
-	r := e.rows()[0]
-	if r.Status != "failed" || r.Attempts != 1 || !strings.Contains(r.LastError, "not have") {
-		t.Fatalf("outside = %s after %d tries (%s), want failed once", r.Status, r.Attempts, r.LastError)
-	}
-	if posts := e.cinema.Posts(); len(posts) != 1 {
-		t.Errorf("posts = %v, want exactly one", posts)
-	}
-	dl, err := e.db.GetDownload(e.ctx, e.dl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var trace string
-	for _, h := range dl.Handoff {
-		if h.Step == stepNotifyPlurx {
-			trace = h.Detail
+	// Settle the applicable host first. A later skip must still close the timing.
+	e.d.attempt(e.ctx, rows[0])
+	e.d.attempt(e.ctx, rows[1])
+	rows = e.rows()
+	e.requireVisible(rows[0])
+
+	requireSkipped := func(r sqlite.Delivery) {
+		t.Helper()
+		if r.Status != "ok" || r.Attempts != 1 || r.LastError != "" || r.RemoteState != ports.ScanOutsideRoots ||
+			r.RemoteRequestID != "" || r.VisibleAt != 0 || !strings.Contains(r.Result, r.Directory) {
+			t.Fatalf("want a settled skip, got %+v", r)
 		}
 	}
-	if !strings.Contains(trace, "failed after 1 attempt") || !strings.Contains(trace, filepath.Dir(outside)) {
-		t.Errorf("trace = %q", trace)
+	requireSkipped(rows[1])
+	var endedAt int64
+	if err := e.db.R.QueryRowContext(e.ctx, `SELECT ended_at FROM pipeline_timings WHERE kind=? AND transfer=?`,
+		sqlite.TimingImportToCinemaVisible, outboxTransfer).Scan(&endedAt); err != nil || endedAt < rows[0].VisibleAt {
+		t.Fatalf("visibility timing ended at %d, want at least %d: %v", endedAt, rows[0].VisibleAt, err)
+	}
+
+	e.cinema.Set(func(c *cinematest.Cinema) { c.Roots = append(c.Roots, otherRoot) })
+	e.imported(place("S03"))
+	e.runFor(time.Minute)
+	e.requireVisible(e.rows()[2])
+
+	e.cinema.Set(func(c *cinematest.Cinema) { c.Roots = []string{e.root} })
+	e.imported(place("S04"))
+	e.runFor(3 * time.Hour)
+	requireSkipped(e.rows()[3])
+	if posts := e.cinema.Posts(); len(posts) != 4 {
+		t.Errorf("posts = %v, want one per delivery", posts)
 	}
 }
 
@@ -628,14 +650,15 @@ func TestRetryAfterIsHonoured(t *testing.T) {
 // the import's directories settle in.
 func TestPermanentSubDeliveryDropsTheTiming(t *testing.T) {
 	e := newOutboxEnv(t)
-	outside := filepath.Join(t.TempDir(), "Elsewhere", "b.mkv")
-	if err := os.MkdirAll(filepath.Dir(outside), 0o755); err != nil {
+	denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer denied.Close()
+	if _, err := e.db.AddNotifier(e.ctx, ports.NotifierConfig{Type: "plurx", Name: "denied", OnImport: true, Enabled: true,
+		Settings: map[string]string{"url": denied.URL, "apiKey": "plx_denied"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(outside, []byte("b"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	e.imported(e.place("Show/Season 01/a.mkv", "a"), outside)
+	e.imported(e.place("Show/Season 01/a.mkv", "a"))
 	e.runFor(time.Hour)
 	if open, closed := e.timing(); open != 0 || closed != 0 {
 		t.Errorf("timing open %d closed %d, want dropped", open, closed)

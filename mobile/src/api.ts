@@ -6,6 +6,7 @@ import type {
   LibraryShelf,
   AddMediaCopyRequest,
   AutoSearchResult,
+  OpenSearchList,
   AddMediaRequest,
   BrowseResult,
   CalendarEntry,
@@ -196,6 +197,7 @@ export class MonarrClient {
   getProfiles = (): Promise<QualityProfile[]> => this.get('/profiles')
   addLibraryItem = (input: AddMediaRequest): Promise<MediaItemDetail> =>
     this.send('POST', '/library', input)
+  getOpenSearches = (): Promise<OpenSearchList> => this.get('/acquisition/searches')
   getWanted = (): Promise<WantedItem[]> => this.get('/wanted')
   // Synchronous on the server: the answer says what the search actually did.
   autoSearchItem = async (id: number): Promise<AutoSearchResult> => {

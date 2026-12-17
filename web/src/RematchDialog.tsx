@@ -243,7 +243,10 @@ function RematchProgress({ op, stopping, onStop, stopError, onClose }: { op: Rem
   const stoppable = ['planned', 'moving', 'moved'].includes(op.state)
   const r = op.result ?? {}
   const cinema = op.cinema ?? []
-  const confirmed = cinema.length > 0 && cinema.every((c) => c.visibleAt)
+  const applicable = cinema.filter((c) => c.status !== 'skipped')
+  const cinemaStatus = applicable.length === 0
+    ? 'The moved paths are outside the connected Cinema libraries.'
+    : applicable.every((c) => c.visibleAt) ? 'In cinema.' : 'Moved, cinema confirming…'
   let text: string
   switch (op.state) {
     case 'complete': text = `Moved ${r.moved?.length ?? 0} file${r.moved?.length === 1 ? '' : 's'}.`; break
@@ -263,7 +266,7 @@ function RematchProgress({ op, stopping, onStop, stopError, onClose }: { op: Rem
       {r.blocklisted && r.blocklisted.length > 0 && <p className="muted">Blocklisted: {r.blocklisted.map((b) => b.release).join(', ')}</p>}
       {r.leftBehind && r.leftBehind.length > 0 && <p className="muted">Left in the old folder: {r.leftBehind.join(', ')}</p>}
       {op.state === 'complete' && cinema.length > 0 && (
-        <p className="muted">{confirmed ? 'In cinema.' : 'Moved, cinema confirming…'} {cinema.map((c) => c.result).filter(Boolean).join('; ')}</p>
+        <p className="muted">{cinemaStatus} {cinema.map((c) => c.result).filter(Boolean).join('; ')}</p>
       )}
       {stopError && <p className="error-text">{stopError.message}</p>}
       <div className="rmd-foot">

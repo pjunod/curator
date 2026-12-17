@@ -3,7 +3,6 @@ package acquisition
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -274,7 +273,11 @@ func (s *Service) runPublicationImport(ctx context.Context, dl sqlite.Download, 
 		}
 		bg := context.WithoutCancel(ctx)
 		if cur, gerr := s.db.GetPublication(bg, pub.ID); gerr == nil && cur.State == "importing" {
-			s.returnPublication(bg, &dl, pub, err.Error(), false)
+			if s.interruptedByCurator(ctx, dl, err) {
+				s.returnInterruptedPublication(bg, &dl, pub, err.Error())
+			} else {
+				s.returnPublication(bg, &dl, pub, err.Error(), false)
+			}
 		}
 	}()
 	if pub.Kind == "completed" && dl.State != "importing" && !pub.Held() {
@@ -407,7 +410,11 @@ func (s *Service) runPublicationImport(ctx context.Context, dl sqlite.Download, 
 		return importErr
 	}
 	if importErr != nil && (errors.Is(importErr, context.Canceled) || errors.Is(importErr, ErrImportControl)) {
-		s.returnPublication(ctx, &dl, pub, importErr.Error(), false)
+		if s.interruptedByCurator(ctx, dl, importErr) {
+			s.returnInterruptedPublication(ctx, &dl, pub, importErr.Error())
+		} else {
+			s.returnPublication(ctx, &dl, pub, importErr.Error(), false)
+		}
 		return importErr
 	}
 	if importErr != nil && missingLibraryDestination(importErr, item, dl.CopyID) {
@@ -532,6 +539,36 @@ func (s *Service) holdPublication(ctx context.Context, dl *sqlite.Download, pub 
 	_ = s.db.AddHistory(bg, "import_held", dl.MediaItemID, dl.ReleaseTitle, map[string]any{"publication": pub.Path, "reason": reason})
 }
 
+// interruptedByCurator reports whether an import stopped only because Curator
+// stopped working it (shutdown, drain): its context was cancelled (wherever
+// the cancellation surfaced), and the
+// durable attempt shows no operator cancellation (ADR 0025: an operator's
+// cancel is recorded on the attempt before the worker is signalled).
+func (s *Service) interruptedByCurator(ctx context.Context, dl sqlite.Download, importErr error) bool {
+	cancelled := errors.Is(importErr, context.Canceled) || ctx.Err() != nil
+	if !cancelled || errors.Is(importErr, ErrImportControl) {
+		return false
+	}
+	local, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	a, err := s.db.GetImportAttempt(local, dl.ID, dl.GenerationKey)
+	return err == nil && a.Outcome == ""
+}
+
+// returnInterruptedPublication puts an import Curator itself stopped back to
+// discovered without charging the stop to it: uncounted, and with a fresh
+// deadline on its next start, so the overdue sweep cannot end it as stalled
+// before it resumes (download 3523, 2026-12-09: a finished 61 GB stage was
+// discarded and the title grabbed again).
+func (s *Service) returnInterruptedPublication(ctx context.Context, dl *sqlite.Download, pub sqlite.Publication, reason string) {
+	wasHeld, err := s.db.ReturnInterruptedPublication(context.WithoutCancel(ctx), pub.ID, reason)
+	if err != nil {
+		s.log.Warn("interrupted publication could not be returned", "publication", pub.ID, "err", err)
+		return
+	}
+	s.publicationReturned(ctx, dl, pub, reason, wasHeld)
+}
+
 // returnPublication puts an interrupted import back to discovered (counted on
 // the retry ladder when it failed on the payload, else uncounted). A hold it
 // was in is over: that is recorded once, and the stale "import held:" error
@@ -549,6 +586,12 @@ func (s *Service) returnPublication(ctx context.Context, dl *sqlite.Download, pu
 		s.log.Warn("publication could not be returned", "publication", pub.ID, "err", err)
 		return
 	}
+	s.publicationReturned(ctx, dl, pub, reason, wasHeld)
+}
+
+// publicationReturned records, once, that a returned publication's hold ended.
+func (s *Service) publicationReturned(ctx context.Context, dl *sqlite.Download, pub sqlite.Publication, reason string, wasHeld bool) {
+	bg := context.WithoutCancel(ctx)
 	if !wasHeld {
 		return
 	}
@@ -881,6 +924,10 @@ func (s *Service) completePublication(ctx context.Context, dl sqlite.Download, c
 	if disposition {
 		return nil
 	}
+	if event != nil {
+		s.publish(*event)
+		s.InvalidateWanted()
+	}
 	if w.State == "imported" {
 		// Only a completed publication decides the row: a salvage imports
 		// under a row that stays failed (contract section 3.1).
@@ -900,10 +947,6 @@ func (s *Service) completePublication(ctx context.Context, dl sqlite.Download, c
 			s.log.Warn("import attempt could not be settled", "download", dl.ID, "err", err)
 		}
 		s.afterPublicationImported(ctx, pub.ID)
-	}
-	if event != nil {
-		s.publish(*event)
-		s.InvalidateWanted()
 	}
 	if w.State == "import_failed" {
 		s.publish(ImportFailed{MediaItemID: dl.MediaItemID, Release: dl.ReleaseTitle, Reason: w.Error})
@@ -975,7 +1018,7 @@ func ImportOutbox(notifiers []ports.NotifierConfig, e ImportCompleted, generatio
 				return nil, nil, err
 			}
 			out = append(out, sqlite.OutboxWrite{NotifierID: cfg.ID, DownloadID: e.DownloadID, MediaItemID: e.MediaItemID, PublicationID: e.PublicationID,
-				Directory: dir, IdempotencyKey: SubDeliveryKey(transfer, generation, dir), ExpectedFiles: expected,
+				Directory: dir, IdempotencyKey: ports.ScanSubDeliveryKey(transfer, generation, dir), ExpectedFiles: expected,
 				Event: "import", Payload: string(payload)})
 			subs = true
 		}
@@ -1006,7 +1049,7 @@ func subDeliveryNotification(whole ports.Notification, dir string, expected []po
 	return n
 }
 
-// CapExpected keeps the expected files Cinema will accept in one request:
+// CapExpected keeps the expected files Cinema will accept in one request, with
 // at most ports.MaxExpectedFiles, within ports.MaxExpectedFileBytes as JSON.
 // Cinema refuses a request over either with a 400, which retrying cannot fix,
 // so a directory never scanned would be the price of naming every file. Over
@@ -1014,7 +1057,7 @@ func subDeliveryNotification(whole ports.Notification, dir string, expected []po
 // newest; the delivery log says how many of the directory's files that
 // verified. Order is by path, as the files were given.
 func CapExpected(files []ports.ExpectedFile) []ports.ExpectedFile {
-	if len(files) <= ports.MaxExpectedFiles && expectedJSONSize(files) <= ports.MaxExpectedFileBytes {
+	if len(files) <= ports.MaxExpectedFiles && ports.ExpectedFilesJSONSize(files) <= ports.MaxExpectedFileBytes {
 		return files
 	}
 	ranked := append([]ports.ExpectedFile(nil), files...)
@@ -1033,7 +1076,7 @@ func CapExpected(files []ports.ExpectedFile) []ports.ExpectedFile {
 		if len(out) == ports.MaxExpectedFiles {
 			break
 		}
-		n := expectedJSONSize([]ports.ExpectedFile{f}) - 2
+		n := ports.ExpectedFilesJSONSize([]ports.ExpectedFile{f}) - 2
 		if len(out) > 0 {
 			n++ // the comma
 		}
@@ -1044,22 +1087,6 @@ func CapExpected(files []ports.ExpectedFile) []ports.ExpectedFile {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
-}
-
-func expectedJSONSize(files []ports.ExpectedFile) int {
-	if files == nil {
-		files = []ports.ExpectedFile{}
-	}
-	raw, _ := json.Marshal(files)
-	return len(raw)
-}
-
-// SubDeliveryKey is a sub-delivery's idempotency key (contract section 4.1):
-// <transfer>/<generation>/<first 16 hex of sha256(directory)>. Cinema sees it
-// with the attempt appended.
-func SubDeliveryKey(transfer, generation, dir string) string {
-	sum := sha256.Sum256([]byte(dir))
-	return fmt.Sprintf("%s/%s/%s", transfer, generation, hex.EncodeToString(sum[:])[:16])
 }
 
 // legacyGeneration names an import that did not come from a publication: a
@@ -1299,6 +1326,35 @@ func (s *Service) publicationManaged(ctx context.Context, downloadID int64, path
 		}
 	}
 	return false
+}
+
+// publicationDirKey is a publication directory's identity: its parent's
+// storage path (symlinked and bind-mounted ancestors resolved, as
+// storagePath does) with its own name kept. A row keeps its writer's
+// spelling and a symlinked or bind-mounted completed root gives one directory
+// several; this key is the same for all of them. A directory that is itself
+// a link keys as that link, never as its target, so a link's target is never
+// taken for the publication.
+func publicationDirKey(path string, roots []string) string {
+	path = filepath.Clean(path)
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(storagePath(parent, roots), filepath.Base(path))
+}
+
+// samePublicationDirectory reports whether a and b name one publication
+// directory (publicationDirKey).
+func (s *Service) samePublicationDirectory(ctx context.Context, a, b string) (bool, error) {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true, nil
+	}
+	roots, err := s.completedRoots(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	return publicationDirKey(a, roots) == publicationDirKey(b, roots), nil
 }
 
 // publicationClaiming finds the publication that claims path: its own
@@ -1624,4 +1680,19 @@ func (s *Service) settleResolvedPublication(ctx context.Context, dl sqlite.Downl
 		s.advance(ctx, &dl, "imported", 1, "", stepImported, "every file of publication "+filepath.Base(pub.Path)+" is resolved")
 	}
 	return nil
+}
+
+// ImportLibraryBlocked reports whether a download's error says its import
+// failed because what the library holds at the destination refused every
+// file: another release would meet the same verdict (a binge plan target
+// stops grabbing on it).
+func ImportLibraryBlocked(downloadError string) bool {
+	return strings.Contains(downloadError, libraryBlocksDestination)
+}
+
+// ImportFoundNothing reports whether a download's error says its publication
+// imported nothing (the release's content, not a client or indexer, was at
+// fault).
+func ImportFoundNothing(downloadError string) bool {
+	return strings.HasPrefix(downloadError, importFailedPrefix)
 }

@@ -540,7 +540,7 @@ they wrap), and the per-row admission-receipt pacing are deleted.
 | `submitting` | 10 min of runner answering "no such token" (unreachable does not count) | `failed{submit}` (provisional) |
 | `downloading` with no `tick` for | 30 min (torrents: 24 h) | reconcile via `/jobs`; absent → `gone` grace |
 | `held` | runner's `deadline_in_s` as received + 5 min | **`held (stale)`** + forced reconciliation; never a curator terminal |
-| publication `discovered`/`importing` | 6 h | `import_failed{stalled}` on the publication; row shows it; a later runner fact cannot change it (it is curator's own work) |
+| publication `discovered`/`importing` | 6 h from the first start; an environment hold or curator's own interruption (shutdown, drain; no operator cancel on the attempt) clears it and the next start sets a fresh one | `import_failed{stalled}` on the publication; row shows it; a later runner fact cannot change it (it is curator's own work) |
 | `awaiting_import` | none — operator-only exit, age shown | — |
 | publication `imported` → `notified` | never fails; outbox owns it | — |
 
@@ -578,8 +578,9 @@ placed under that directory. The dispatcher drains rows independently — the
 three slow directories cannot starve each other or repeatedly re-post the
 first two. Backoff `5 s → 30 s → 2 m → 5 m → 15 m → 1 h`, then hourly,
 **without end** for transient failures; permanent only on `401`/`403` (key),
-`400` (body shape) and `422 path_outside_roots`. `429`, `503
-path_unreadable`, connection errors and timeouts are transient. Today the
+`400` (body shape). A `422 path_outside_roots` settles that sub-delivery as
+skipped. `429`, `503 path_unreadable`, connection errors and timeouts are
+transient. Today the
 queue gives up after `5s, 30s, 2m` (`deliver.go:30-34`) and classifies `429`
 as permanent (`plurx.go:196`).
 
@@ -625,8 +626,9 @@ retried on the schedule and surfaced after 30 min. The delivery log row shows
 
 The notifier's **Test** sends the configured library roots (from Settings →
 Library) as `"probe_paths"` on the connection-test request; cinema answers
-which it can `stat` (§5.3). A root cinema cannot see fails the Test with the
-two paths side by side. On an old cinema, `path` is required
+which it can `stat` (§5.3). The Test reports unreadable and out-of-scope
+roots as coverage information on a successful connection. Cinema checks
+its current roots on each delivery. On an old cinema, `path` is required
 (`scan.rs:44-47`) and the pinned Axum JSON extractor rejects the missing
 field with a **`422`** whose body is the extractor's own message — not the
 handler's `{"error": "path is not under any library root", "roots": […]}`
@@ -634,8 +636,7 @@ handler's `{"error": "path is not under any library root", "roots": […]}`
 spoke; absent ⇒ the extractor did), falls back to today's
 `/monarr/connection-test` probe on the extractor case, and reports that path
 checking needs a newer cinema; the compat test exercises the real old
-handler, not a stub. Today the mismatch is found one import at a time, as a
-permanent 422.
+handler, not a stub.
 
 ### 4.4 Moves — `removed_paths`, `gone`, operation-keyed sub-deliveries (amendment, 2026-11-11)
 
@@ -828,6 +829,251 @@ offloaded"), or `offloading` while an Offload of it is running; otherwise `downl
 is in flight, `on_disk` once every episode (or the movie) has a file,
 `searching` while it is wanted. Cinema passes it through.
 
+### 4.8 Binge — watch signals and `binge_status` (proposed)
+
+Needed by curator [ADR 0033](adr/0033-binge-plans.md). Phase 1 (identity on
+every event, `started`, `unwatched`, `source`) is built in curator 0.60.2.
+Curator 0.61.0 answers every plan event below, `binge_sync` and
+`binge_status`. Curator 0.63.0 acquires for plans: every regular episode is
+in `episodes` (`downloading`, `searching`, `waiting_space` and
+`not_in_window` included), and `waiting` can be `floor` or
+`pack_over_budget`. Curator 0.64.0 offloads behind the group (ADR 0033 §5)
+and adds the `kept` reason `sync`.
+
+#### Delivery
+
+Every event below except `binge_status` goes on cinema's durable watched
+outbox, to the same endpoint with the same key. Curator answers each one the
+way it answers `watched`: ids only, and a title it does not have is `200
+{"matched": false}`.
+
+For events about a show with an open plan, the outbox follows four rules:
+
+1. **Same transaction.** The event is enqueued in the same transaction as the
+   write that caused it.
+2. **Retried until it lands.** Transport errors and 5xx are retried with
+   capped backoff and never marked failed. A 4xx is still terminal and shows
+   on the Curator card.
+3. **In order.** Delivery is head-of-line per `(user_id, show)`.
+4. **Sequenced.** Every event carries `at` (unix seconds) and `seq`, a
+   counter that only increases per `(user_id, show)`, the same key as rule 3.
+   Curator drops an event whose `seq` is not newer than the last it applied for
+   that user and show.
+
+The outbox delivers in seconds, not synchronously. Cinema shows a plan event
+as *asked*, and learns the result through `binge_status`.
+
+#### Identity on every event (amends `watched`, 4.6, 4.7)
+
+- Every event gains `issuer` (cinema's issuer UUID), `user_id` (the user's
+  permanent wire UUID), `at` and `seq`. `user` stays, for display.
+- Curator keys people by `(issuer, user_id)`, never by `user`.
+- `issuer` must match the connection the API key belongs to. A plan event
+  whose issuer does not is answered `403`. A watch event whose issuer cannot be
+  verified is kept by username, like an old cinema's, because a 4xx would make
+  cinema drop the watch for good.
+- `seq` gates watch events per person and episode: one not newer than the
+  last applied to that episode is answered `{"matched":true,"applied":false}`.
+- An event without `user_id` comes from an old cinema. It is recorded as
+  before and never counts toward a plan.
+
+#### Watch signals
+
+```json
+{"event":"started","kind":"episode","tmdb":95396,"season":1,"episode":7,
+ "at":1765600000,"seq":812,"user":"paul","user_id":"9c1e…","issuer":"4f0a…"}
+{"event":"unwatched","kind":"episode","tmdb":95396,"season":1,"episode":5,
+ "at":1765600000,"seq":44,"user":"sam","user_id":"77b2…","issuer":"4f0a…"}
+{"event":"holder","kind":"episode","tmdb":95396,"season":1,"episode":4,
+ "at":1765600000,"holder_ref":"h_3be1…","finished":false,"issuer":"4f0a…"}
+```
+
+- **`started`** is sent once per user, episode and watch-through, when
+  playback first passes 2 minutes or 5% of the runtime, whichever is earlier.
+  A later `watched` closes that watch-through. A rewatch sends `started`
+  again, and the episode is held while it is open.
+- **`unwatched`** is sent on mark-unwatched. Curator stops counting that
+  user's watch of the episode.
+- **`skipped`** is sent when a member chooses *Skip this episode*. The episode
+  stops waiting for them at once. Without it, an episode behind their most
+  recent watch stops waiting 7 days after their earliest watch of a later
+  episode; their next episode and everything after it never stop waiting by
+  time.
+- **`watched`** gains `source`: `playback` or `mark`. A mark-watched waits
+  1 hour before it can cause an offload, so a mistaken *mark season watched*
+  can be undone. A playback watch has no wait.
+- **`holder`** is for a non-member's playback on a show with an open plan.
+  - It is sent at `started`, then at most every 24 h while their progress
+    moves, and with `finished: true` at the end.
+  - `holder_ref` is an HMAC, under a key only cinema holds, of the plan id and
+    the user. It is stable per person and plan, and names no one.
+  - Curator holds the episode while any `holder_ref` on it is unfinished and
+    has progressed in the last 21 days. A delivery older than the last one
+    applied for that hold (by `at`) never changes `finished`.
+
+**Which events cinema sends:**
+
+| Who | Show | Sent |
+|---|---|---|
+| Plan member | that plan's show | All named events, whatever the server-wide setting. Joining was the consent. |
+| Anyone else | a show with an open plan | `holder`, always. Named events only if the setting is on, as today. |
+| Anyone | any other show | As today: named `watched`, plus `started` and `unwatched`, only if the setting is on. |
+
+#### Plan events
+
+```json
+{"event":"binge_start","kind":"show","tmdb":95396,"from":{"season":1,"episode":1},
+ "invitations":1,"at":1765600000,"seq":45,"user":"sam","user_id":"77b2…","issuer":"4f0a…"}
+{"event":"binge_join","plan_id":41,"invitation":"inv_7c…","from":{"season":1,"episode":1},
+ "at":1765600000,"seq":3,"user":"mia","user_id":"5d90…","issuer":"4f0a…"}
+{"event":"binge_leave","plan_id":41,"at":1765600000,"seq":9,"user":"mia","user_id":"5d90…","issuer":"4f0a…"}
+{"event":"binge_end","plan_id":41,"at":1765600000,"seq":51,"user":"sam","user_id":"77b2…","issuer":"4f0a…"}
+```
+
+- **`binge_start`**
+  - The sender becomes the requester, an active member from `from`.
+  - `invitations` is a count. Cinema keeps who was invited to itself, and
+    Curator learns an invitee only when they accept.
+  - If the show is not in curator's library, curator resolves it by id from
+    its metadata provider.
+  - A show that already has an open plan is not given a second one; the
+    existing plan stands.
+- **`binge_join`**
+  - With an `invitation` id: accepts the invitation, if the approval allows
+    one more.
+  - From a paused member: they become active again, and `from` may move.
+  - From a person the owner invited when starting the plan in curator: they
+    accept and become active at once, with no owner decision and no
+    invitation used.
+  - From anyone else: a join request, `pending_approval` until the owner says
+    yes.
+- **`binge_leave`** takes effect at once and is always allowed. Cinema also
+  sends it when a cinema user is deleted.
+- **`binge_end`** comes from the requester, or from a cinema admin, who sends
+  their own identity with `"admin": true`. Anyone else gets `403`.
+- **`admin`** (optional, on plan events and `binge_status`): cinema asserts
+  the sender is a cinema admin. Curator trusts it as far as the identity
+  itself (cinema holds the API key), and only with a verified identity.
+- **Idempotent.** Repeating an event changes nothing.
+
+#### `binge_sync`, a snapshot
+
+```json
+{"event":"binge_sync","plan_id":41,"at":1765600000,"issuer":"4f0a…",
+ "members":[{"user_id":"9c1e…","seq":812,"from":{"season":1,"episode":1},
+             "watched":[[1,1],[1,2],[1,3],[1,4],[1,5],[1,6]],"skipped":[],
+             "in_progress":[[1,7]]}]}
+```
+
+- Cinema sends a snapshot every 15 minutes per open plan.
+- Each member entry carries that user's `seq` for the show when the
+  snapshot was built. Curator ignores an entry older than the last `seq` it
+  applied, so a snapshot built before an `unwatched` cannot undo it.
+- Curator offloads an episode only when, for every required member, their
+  own snapshot entry was received under 1 hour ago, and it and the applied
+  event state both say they watched it. Entries for people who are not
+  current members are not kept.
+
+#### `binge_status`, a read
+
+```json
+{"event":"binge_status","kind":"show","tmdb":95396,"user_id":"9c1e…","issuer":"4f0a…"}
+```
+
+It is a direct call, not on the outbox, and it changes nothing. It answers the
+plan for that show:
+
+```json
+{"matched":true,"plan_id":41,"state":"active","waiting":null,
+ "requested_by":{"user_id":"77b2…","user":"sam"},"approver":"Paul",
+ "lookahead":3,"keep_after":1,"pause_days":21,
+ "lead":{"season":1,"episode":7},"trail":{"season":1,"episode":5},
+ "members":[{"user_id":"9c1e…","user":"paul","state":"active",
+             "next":{"season":1,"episode":7},"pauses_at":null}],
+ "episodes":[{"season":1,"episode":5,"state":"kept","reason":"keep_after"},
+             {"season":1,"episode":6,"state":"kept","reason":"waiting_for",
+              "waiting_for":["77b2…"]},
+             {"season":1,"episode":9,"state":"downloading","progress":0.62},
+             {"season":2,"episode":1,"state":"not_aired","air_date":"2027-01-08"}]}
+```
+
+**Field values:**
+
+- **Episode `state`:**
+  - `offloaded`
+  - `kept`, with a `reason`:
+    - `keep_after`
+    - `waiting_for`, with user ids
+    - `wait`
+    - `skip_wait`
+    - `in_progress`
+    - `held`, which names no one
+    - `sync`: the watch rules let it go, but Curator has no `binge_sync`
+      entry under an hour old for every required member that agrees, so
+      it is not offloaded (cinema unreachable, or a snapshot not yet
+      sent). Added in curator 0.64.0.
+    - `offload_unavailable`: the watch rules let it go, but an offload
+      would make cinema drop the title's watch history (cinema does not
+      advertise the offload feature), so no plan offloads. A `complete`
+      plan then ends. Added in curator 0.64.0.
+  - `ready`
+  - `downloading`, with `progress`
+  - `searching`
+  - `waiting_space`: in the window, not admitted yet (the plan's budget,
+    or its store's free-space floor; `waiting` says which). At the budget
+    only the next episode of each member the trail waits for is still
+    admitted, never at the floor; the lead stalls.
+  - `not_aired`, with `air_date`
+  - `not_in_window`: aired, not on disk and outside the window (beyond the
+    lead, or before everyone's starting point), so the plan does not
+    acquire it now (added in curator 0.63.0)
+- **`waiting`:**
+  - null
+  - `space`
+  - `floor`
+  - `approval`
+  - `pack_over_budget`
+  - `library_blocked`: what the library holds at the destination refused a
+    plan grab's import; another release would meet the same verdict, so
+    the episode is searched again only daily (added in curator 0.63.0)
+  - `group`, with `waiting_for` naming the members the episode after the
+    trail still waits for
+  - `invited`: an owner-started plan with no active member yet, whose
+    invited members have not accepted (state `dormant`)
+- **Bytes are never included.**
+- **`members` and `waiting_for`** are included only when the asker is a
+  member, the requester or a cinema admin (`"admin": true` on the read).
+  Anyone else sees the state and the episodes.
+
+**Other forms of the read:**
+
+- Without a plan, it answers `{"matched": true, "state": "none", "defaults":
+  {"lookahead":3,"keep_after":1,"pause_days":21}}` for the start dialog.
+- Without `tmdb`, it answers `{"matched": true, "state": "ok", "plans": [...],
+  "plan_shows": [...]}`:
+  - `plans` holds the asker's open plans in the short form (no `episodes`),
+    including plans the owner started in Curator and invited them to, marked
+    `"invited": true`. Their `binge_join` for such a plan (no `invitation`
+    needed) accepts at once, without the owner.
+  - `plan_shows` holds the ids of every open plan's show. Cinema needs them
+    to apply the consent rule and to know when to send `holder`.
+
+Cinema polls this read while a show page, Up next or the Home rail is on
+screen, at most every 30 s, and refreshes `plan_shows` at least every
+5 minutes. It never blocks playback on it.
+
+A curator without binge support answers any unknown event `200 {"matched":
+false}`. **A reply without `state` therefore means no binge support**, and
+cinema shows no binge UI.
+
+#### Capability
+
+`features` (5.3) gains `"binge"` when cinema sends the identity fields,
+`started` and `unwatched` with the delivery rules above, and `holder` and
+`binge_sync`. Curator offers the binge controls for a connection only then.
+The Dev tab says why they are absent; this is advice, never a gate.
+Rollout: cinema first, then curator.
+
 ---
 
 ## 5. Cinema
@@ -848,7 +1094,7 @@ is in flight, `on_disk` once every episode (or the movie) has a file,
 - **Typed path outcomes.** Containment is decided **lexically first**: a
   request path that is not under any configured root (after normalising `..`
   and symlink-free prefix matching) is `422 {"code":"path_outside_roots"}`,
-  permanent. A path under a root that cannot be canonicalised or `stat`ed
+  which Curator records as skipped. A path under a root that cannot be canonicalised or `stat`ed
   right now (unmounted share, `EIO`, `ENOTCONN`) is `503
   {"code":"path_unreadable", "retry_after_s": 60}`, transient. Today both are
   the same 422 (`scan.rs:113-125, 279-280`), so an unmounted share discards a
@@ -891,8 +1137,10 @@ recommend preserve-and-opt-in over a silent migration.)*
 `200 {"roots": [...], "visible": [...], "missing": [...]}`; needs
 `scan:trigger`. Probe paths are accepted only when each is a configured
 library root or a descendant of one; anything else is reported as
-`outside_roots`, never `stat`ed. The answer adds `"features": [...]`
-(`removed_paths`, §4.4; `offload`, §4.5); an empty `probe_paths` reads the features alone.
+`outside_roots`, never `stat`ed. The answer includes `"features": [...]`
+with supported capabilities such as `removed_paths`, `probe_only` and `offload`.
+Specify 1–64 paths per request. Curator checks longer root lists in batches
+and uses `["/"]` when it only needs to read capabilities. This connection test starts no library scan.
 
 ### 5.4 Not in this contract
 
@@ -938,7 +1186,7 @@ accepted, partially placed publication.
 
 | Curator | Cinema | Works because |
 |---|---|---|
-| new | old | `wait_ms`, `request_key` and `probe_paths` are ignored by old cinema; 202 is handled; the status poll gets 403 and the sub-delivery shows `queued (cinema does not report results)`; the Test falls back to the legacy probe (§4.3); old cinema's single 422 is treated as permanent as today |
+| new | old | `wait_ms`, `request_key` and `probe_paths` are ignored by old cinema; 202 is handled; the status poll gets 403 and the sub-delivery shows `queued (cinema does not report results)`; the Test falls back to the legacy probe (§4.3); old cinema's 422 with a roots list settles the delivery as skipped |
 | old | new | nothing changes for old curator |
 | new (0.48.0+) | without `removed_paths` | a move sends the new folder only and says the old entry stays until cinema's next scan (§4.4) |
 
@@ -990,3 +1238,48 @@ transfer is durably failed, payload removed, salvage absent and all stage and
 publication custody settled. The open audit row remains, and no successful
 latency is invented. Closed successful samples and legacy delivery audit
 receipts are unchanged.
+
+## 8. Shared disk I/O view (advisory)
+
+[ADR 0032](adr/0032-storage-io-and-after-watching.md). Curator owns the device
+map and serves `GET /api/v1/system/io` (owner or API key). Field names are
+snake_case; this is the shape a peer serves too:
+
+```json
+{
+  "app": "curator",
+  "generated_at": "2026-12-08T16:21:00Z",
+  "devices": [{
+    "device_id": "qnap-20t", "label": "20T", "kind": "usb",
+    "state": "saturated", "latency_ms": 310, "read_bps": 0, "write_bps": 6291456,
+    "free_bytes": 230854492160, "total_bytes": 19791209299968,
+    "stores": [{ "name": "20T", "path": "/20t", "state": "saturated", "root_id": 1 }]
+  }],
+  "claims": [{
+    "app": "curator", "device_id": "qnap-20t", "class": "import", "kind": "import",
+    "title": "Quem Ama Cuida S01E162", "bytes_est": 8268055552,
+    "started": "2026-12-08T16:20:41Z", "ttl": 60
+  }]
+}
+```
+
+- `state`: `ok | strained | saturated | unknown`. NFS latency per operation,
+  strained above 50 ms (back below 30), saturated above 250 ms (back below
+  150), three samples to change, `ok` after 60 s idle.
+- `class`: `playback > import > offload > scan`. A claim lives while its work
+  runs; a reader drops one older than `ttl` seconds.
+- A store's `name` is a display label, unique within one report but not
+  stable: adding a store that shares its folder name lengthens it
+  (`movies` becomes `disk1/movies`). Key on `root_id` or `path`, never `name`.
+- A peer claim is placed on a Curator device by `device_id`, else by the
+  peer device's store paths. An undeclared NFS store's `device_id` is its
+  export as mounted (`nas:/20T`), so a peer that reports the export matches
+  directly. `started` and `generated_at` are RFC 3339 times.
+- `?include=peers` adds `peers: [{name, state: ok|unknown, fetched_at, error,
+  devices, claims}]`, each claim with the `curator_device_id` it was placed on.
+  Curator reads each enabled Cinema notifier's `/api/v1/system/io` every 30 s;
+  older than 60 s is `unknown`.
+- **Advisory only.** The one behaviour: Curator's offloads and after-watching
+  runs wait while an `import` or `playback` claim is live on the same device.
+  Missing peer data never blocks anything; nothing on the playback or
+  download path reads this.

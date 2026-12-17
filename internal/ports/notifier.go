@@ -7,8 +7,7 @@ import (
 )
 
 // ErrNotifyPermanent marks a delivery failure that retrying cannot fix: a
-// path outside every library root, a key without the scope, a revoked
-// credential. Wrap it and the delivery queue stops immediately instead of
+// malformed request, a key without the scope, or a revoked credential. Wrap it and the delivery queue stops immediately instead of
 // spending its whole backoff schedule postponing the moment somebody reads
 // the reason.
 var ErrNotifyPermanent = errors.New("permanent delivery failure")
@@ -43,6 +42,12 @@ const FeatureOffload = "offload"
 // paths that left a folder (contract amendment 4.2).
 const FeatureRemovedPaths = "removed_paths"
 
+// FeatureProbeOnly means Cinema can probe listed files without walking their directory.
+const FeatureProbeOnly = "probe_only"
+
+// ScanLinkedEvent identifies an outbox delivery created by a library scan.
+const ScanLinkedEvent = "scan"
+
 // HasFeature reports whether the notifier said it supports f.
 func (c NotifierConfig) HasFeature(f string) bool {
 	for _, x := range c.Features {
@@ -53,16 +58,19 @@ func (c NotifierConfig) HasFeature(f string) bool {
 	return false
 }
 
+// FileRemovedEvent reconciles an operator's confirmed disk deletion with Cinema.
+const FileRemovedEvent = "file_removed"
+
 // Notification is one event rendered for the outside world. The JSON shape
 // is the webhook wire format — lowercase, stable.
 type Notification struct {
-	Event string `json:"event"` // grab | import | moved | offload | failed | health | test
+	Event string `json:"event"` // grab | import | scan | moved | offload | failed | health | test
 	Title string `json:"title"`
 	Body  string `json:"body"`
 	// Fields carries structured extras (release, quality, item title…).
 	Fields map[string]string `json:"fields,omitempty"`
-	// Import is the machine-readable half of an import event: what landed,
-	// where, and what it is. Present only on `import`.
+	// Import is the machine-readable part of a file event: what landed,
+	// where, and what it is.
 	//
 	// Chat notifiers have no use for it and ignore it; the webhook passes it
 	// through, which is the point of a webhook. A media server that can be
@@ -206,11 +214,17 @@ type PathTester interface {
 	TestPaths(ctx context.Context, roots []string) (note string, err error)
 }
 
+// ScanOutsideRoots records a scan declined because the host does not cover
+// its path. No request was queued.
+const ScanOutsideRoots = "outside_roots"
+
 // NotifyResult is what the far side said about one request.
 type NotifyResult struct {
-	State     string // queued | running | done | failed
+	State     string // queued | running | done | failed | outside_roots
 	RequestID string
 	WaitingOn string
+	// WaitSupported confirms Cinema honored the request to wait for completion.
+	WaitSupported bool
 	// Files is the per-file report; FilesReported is false when the far
 	// side sent no per-file report at all (an older Cinema), which is a
 	// different answer from an empty one.
@@ -285,7 +299,7 @@ const (
 	// RetryNewAttempt: a confirmed retryable result (503 path_unreadable, a
 	// failed or vanished request); the next try needs a fresh scan.
 	RetryNewAttempt
-	// RetryNever: retrying cannot help (401/403, 400, 422 path_outside_roots).
+	// RetryNever: retrying cannot help (401/403, 400).
 	RetryNever
 	// RetryUnsupported: the far side does not report results (an older
 	// Cinema refused the status read); the request itself was accepted.
@@ -308,4 +322,11 @@ func (e *NotifyError) Error() string { return e.Msg }
 // Is makes errors.Is(err, ErrNotifyPermanent) true for a RetryNever error.
 func (e *NotifyError) Is(target error) bool {
 	return target == ErrNotifyPermanent && e.Retry == RetryNever
+}
+
+// SystemIOSource is an optional notifier capability (ADR 0032): the peer's
+// GET /api/v1/system/io report, undecoded. Advisory: a failure is shown as
+// unknown and never blocks anything.
+type SystemIOSource interface {
+	SystemIO(ctx context.Context) ([]byte, error)
 }

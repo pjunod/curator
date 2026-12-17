@@ -161,6 +161,8 @@ test('a season can be monitored and unmonitored from the item page', async ({ pa
 
   await page.goto(`/library/${seriesId}`)
   await page.locator('.item-seasons > details > summary').click()
+  // Every season starts collapsed; open the one this test uses.
+  await page.getByRole('button', { name: /Season 1\b/ }).click()
   const box = page.getByLabel('Monitor Season 1')
   await expect(box).toBeVisible()
   await expect(box).toBeChecked()
@@ -191,6 +193,9 @@ test('the season disclosure and its controls do not fight each other', async ({
   await page.locator('.item-seasons > details > summary').click()
 
   const toggle = page.getByRole('button', { name: /Season 1/ })
+  // Every season starts collapsed.
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
 
   // Toggling monitoring leaves the episode table open.

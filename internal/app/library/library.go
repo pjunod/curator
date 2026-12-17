@@ -88,8 +88,11 @@ func (MediaAdded) EventType() string { return "media.added" }
 
 // Service wires storage, the metadata providers, and the bus.
 type Service struct {
-	db   *sqlite.DB
-	meta ports.MetadataProvider
+	// scanClaim, when set, records a scan claim on every store's device for
+	// the length of a scan and returns its release (ADR 0032).
+	scanClaim func() func()
+	db        *sqlite.DB
+	meta      ports.MetadataProvider
 	// series is the rest of the chain from ADR 0011, in order, consulted
 	// only when the link before it has nothing usable. TMDB (meta) is the
 	// always-present last link and is not in here.
@@ -1363,10 +1366,7 @@ func (s *Service) gradeOne(ctx context.Context, item *domain.MediaItem) {
 	for _, r := range records {
 		byID[r.FileID] = r
 	}
-	var worst quality.Quality
-	var verified, have bool
-	audio := quality.Audio{Known: true}
-	var common map[string]bool
+	var fold sqlite.WeakestLink
 	for _, f := range item.Files {
 		if f.CopyID != 0 {
 			continue // a deliberate 720p second copy is not the main copy's problem
@@ -1375,36 +1375,15 @@ func (s *Service) gradeOne(ctx context.Context, item *domain.MediaItem) {
 		if !ok || !rec.Known {
 			continue
 		}
-		if !have || quality.Rank(rec.Quality) < quality.Rank(worst) {
-			worst, verified, have = rec.Quality, rec.SourceVerified(), true
-		}
-		// Languages are weakest-link too (ADR 0022): known only when every
-		// file is, carrying only what every file carries.
-		fa := rec.AudioOf()
-		if !fa.Known {
-			audio.Known = false
-			continue
-		}
-		fileHas := map[string]bool{}
-		for _, l := range fa.Languages {
-			fileHas[l] = true
-		}
-		if common == nil {
-			common = fileHas
-			continue
-		}
-		for l := range common {
-			if !fileHas[l] {
-				delete(common, l)
-			}
-		}
+		fold.Add(rec.Quality, rec.SourceVerified(), rec.AudioOf(), rec.HDROf())
 	}
-	item.Quality, item.QualityVerified = worst, verified
-	if have && audio.Known {
-		for l := range common {
-			audio.Languages = append(audio.Languages, l)
-		}
-		sort.Strings(audio.Languages)
+	// The same weakest-link rule as the list (sqlite.WeakestLink): languages
+	// per ADR 0022 and the HDR tier per ADR 0031. Leaving HDR out here made
+	// the item page call an HDR10 file under a Dolby Vision profile "met"
+	// while the grid beside it said "seeking".
+	worst, verified, audio, tier := fold.Result()
+	item.Quality, item.QualityVerified, item.HDR = worst, verified, tier
+	if audio.Known {
 		item.Audio = audio
 	}
 
@@ -1594,3 +1573,6 @@ func (s *Service) DeleteRootFolder(ctx context.Context, id int64) error {
 	}
 	return s.db.DeleteRootFolder(ctx, id)
 }
+
+// SetScanClaim installs the advisory scan claim (ADR 0032).
+func (s *Service) SetScanClaim(hold func() func()) { s.scanClaim = hold }

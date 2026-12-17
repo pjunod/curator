@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
 )
@@ -223,6 +224,32 @@ func TestItemStatusInCinemaFromPerFileReadBack(t *testing.T) {
 	retried, _ := db.ListItemDeliveries(ctx, movieID, 10)
 	if len(retried[0].FileResults) != 0 {
 		t.Fatalf("retry kept the old file results: %+v", retried[0].FileResults)
+	}
+}
+
+func TestCinemaStagesIgnoreHostsWithoutTheLibrary(t *testing.T) {
+	file := domain.MediaFile{Path: "/movies/Film.mkv"}
+	expected := []ports.ExpectedFile{{Path: file.Path}}
+	outside := sqlite.Delivery{ID: 1, Status: "ok", RemoteState: ports.ScanOutsideRoots, ExpectedFiles: expected}
+	outside.NotifierID = 2
+	visible := sqlite.Delivery{ID: 2, NotifierID: 1, Status: "ok", VisibleAt: 123, ExpectedFiles: expected}
+	stages := make([]StatusStage, 6)
+	cinemaStages(stages, []sqlite.Delivery{outside}, []domain.MediaFile{file})
+	if stages[4].State != StatusTodo || stages[5].State != StatusTodo {
+		t.Fatalf("skipped request looked like a notification: %+v", stages)
+	}
+	facts := statusFacts{deliveries: []sqlite.Delivery{outside, visible},
+		byPath: map[string][]int{file.Path: {0, 1}}}
+	files := []domain.MediaFile{file}
+	cinema := cinemaStages(stages, facts.deliveriesFor(nil, files), files)
+	if cinema.DeliveryID != visible.ID || stages[4].State != StatusDone || stages[5].State != StatusDone {
+		t.Fatalf("skipped request hid confirmation from another host: %+v, %+v", cinema, stages)
+	}
+	uncovered := domain.MediaFile{Path: "/other/Second.mkv"}
+	outside.ExpectedFiles = []ports.ExpectedFile{{Path: uncovered.Path}}
+	cinemaStages(stages, []sqlite.Delivery{outside, visible}, []domain.MediaFile{file, uncovered})
+	if stages[5].State != StatusTodo || !strings.Contains(stages[5].Detail, "1 file outside") {
+		t.Fatalf("confirmation of one file hid an uncovered file: %+v", stages[5])
 	}
 }
 

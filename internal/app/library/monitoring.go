@@ -9,7 +9,7 @@ import (
 
 func validateMonitor(mode string) error {
 	switch mode {
-	case "", "all", "latest", "future", "new_seasons", "first_season", "none":
+	case "", "all", "latest", "future", "new_seasons", "first_season", "none", domain.MonitorBinge:
 		return nil
 	default:
 		return fmt.Errorf("%w: unknown monitoring mode %q", ErrInvalidInput, mode)
@@ -63,16 +63,7 @@ func applyMonitorPreset(item *domain.MediaItem, mode string) {
 }
 
 func monitorNewSeason(item domain.MediaItem, number int) bool {
-	if number == 0 || item.Monitor == "none" {
-		return false
-	}
-	if item.Monitor == "first_season" {
-		return number == item.MonitorSeason
-	}
-	if item.Monitor == "latest" || item.Monitor == "new_seasons" {
-		return number >= item.MonitorSeason
-	}
-	return true
+	return item.PolicyWantsSeason(number)
 }
 
 func monitorNewEpisode(item domain.MediaItem, e domain.Episode) bool {

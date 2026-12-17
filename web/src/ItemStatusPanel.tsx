@@ -41,6 +41,7 @@ import {
   stateClass,
   statusPollMs,
   updatedAgo,
+  withNextTry,
 } from './itemStatus'
 
 // "Where it stands": the item's path from search to cinema, at the top of the
@@ -273,7 +274,7 @@ function Headline({ s }: { s: ItemStatus }) {
           {s.headline.title}
           {s.headline.at ? <span className="muted"> · {fmtWhen(s.headline.at)}</span> : null}
         </div>
-        {s.headline.detail && <div className="muted small">{s.headline.detail}</div>}
+        {(s.headline.detail || s.headline.nextAt) && <div className="muted small">{withNextTry(s.headline.detail, s.headline.nextAt)}</div>}
       </div>
     </div>
   )
@@ -289,7 +290,7 @@ export function Track({ stages, label }: { stages: StatusStage[]; label: string 
             {STAGE_NAMES[st.key]}
           </span>
           <span className="when">{st.at ? fmtWhen(st.at) : st.state === 'active' ? 'now' : ''}</span>
-          {st.detail && <span className="det">{st.detail}</span>}
+          {(st.detail || st.nextAt) && <span className="det">{withNextTry(st.detail, st.nextAt)}</span>}
         </li>
       ))}
     </ol>
@@ -386,9 +387,18 @@ function SeriesSeasons({ itemId, seasons, onInteractiveSearch }: {
     <div className="item-seasons-status">
       {seasons.map((sn) => (
         <div key={sn.season} className="item-season-status">
-          {/* Named for this panel: the Seasons section below has its own
+          {/* A season announced with no episodes has nothing to open: a plain
+              row, not a disclosure that expands to nothing. */}
+          {sn.known === 0 ? (
+            <div className="item-season-h">
+              <span className="dot s-wait" aria-hidden="true" />
+              <b>{sn.season === 0 ? 'Specials' : `Season ${sn.season}`}</b>
+              <span className="muted small">{sn.summary}</span>
+            </div>
+          ) : (
+          /* Named for this panel: the Seasons section below has its own
               "Season N" disclosure, and two controls with one name are one
-              control too many for a screen reader. */}
+              control too many for a screen reader. */
           <button type="button" className="item-season-h" aria-expanded={!!open[sn.season]}
             aria-label={`Where it stands for ${sn.season === 0 ? 'specials' : `season ${sn.season}`}: ${sn.summary}`}
             onClick={() => setOpen((o) => ({ ...o, [sn.season]: !o[sn.season] }))}>
@@ -396,6 +406,13 @@ function SeriesSeasons({ itemId, seasons, onInteractiveSearch }: {
             <b>{sn.season === 0 ? 'Specials' : `Season ${sn.season}`}</b>
             <span className="muted small">{sn.summary}</span>
           </button>
+          )}
+          {sn.notMonitored > 0 && (
+            <p className="muted small">
+              Curator will not acquire {sn.notMonitored === 1 ? 'this aired episode' : `these ${sn.notMonitored} aired episodes`} while
+              season {sn.season} is unticked. Use <b>Monitor and search</b> under Seasons.
+            </p>
+          )}
           {sn.download && (
             <div className="item-pack">
               <span className="small">

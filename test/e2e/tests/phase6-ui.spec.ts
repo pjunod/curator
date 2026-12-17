@@ -37,7 +37,7 @@ test('display picker: layout, palette, and appearance persist independently', as
 })
 
 test('sidebar search finds media and settings sections', async ({ page }) => {
-  await page.goto('/dashboard')
+  await page.goto('/')
   const box = page.getByRole('searchbox', { name: 'Search media and settings' })
 
   await box.fill('test movie')
@@ -115,7 +115,7 @@ test('saved indexers and clients: per-row Test with stored credentials', async (
   const indexerRow = page.locator('#indexers tbody').getByRole('row').filter({
     has: page.getByRole('cell', { name: idx[0].name, exact: true }),
   })
-  await indexerRow.getByRole('button', { name: 'Test', exact: true }).click()
+  await indexerRow.getByRole('button', { name: 'Test reachability', exact: true }).click()
   await expect(indexerRow.getByText('✓ reachable', { exact: true })).toBeVisible()
 
   const clientRow = page.locator('#downloadclients tbody').getByRole('row').filter({

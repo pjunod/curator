@@ -287,9 +287,7 @@ func (s *Service) checkActivityReceipt(ctx context.Context, dl sqlite.Download, 
 	if !found {
 		return fmt.Errorf("no Runner receipt found for this transfer. Inspect the original job in Runner")
 	}
-	if adm.RequestToken != dl.Transfer || dl.Handle != "" && adm.JobID != dl.Handle ||
-		dl.RunnerInstanceID != "" && adm.RunnerInstanceID != dl.RunnerInstanceID ||
-		dl.RunnerAdmissionGeneration != "" && adm.Generation != dl.RunnerAdmissionGeneration {
+	if !matchesRunnerReceipt(dl, adm) {
 		return fmt.Errorf("receipt belongs to a different Runner job; inspect the original transfer")
 	}
 	terminal, ok := admissionTerminal(adm)

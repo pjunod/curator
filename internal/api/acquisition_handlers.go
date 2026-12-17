@@ -559,6 +559,99 @@ func (s *Server) TestIndexer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// searchTestSample is how many releases a search test shows: enough to see
+// that results are real and in the right categories, not a results page.
+const searchTestSample = 5
+
+// TestIndexerSearch implements POST /indexers/search-test: the search test
+// for the add form's config. A config that is not saved has no allowance to
+// charge. One that is the same endpoint and key as a saved indexer is that
+// indexer, whatever form it came from, so it is charged and honours retry
+// delays like the saved row's own search test.
+func (s *Server) TestIndexerSearch(w http.ResponseWriter, r *http.Request) {
+	var in apigen.IndexerSearchTestInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	query := ""
+	if in.Query != nil {
+		query = strings.TrimSpace(*in.Query)
+	}
+	cfg := indexerInputToConfig(in.Indexer)
+	saved, err := s.deps.Store.ListIndexers(r.Context())
+	if err != nil {
+		s.acqErr(w, err)
+		return
+	}
+	started := time.Now()
+	for _, existing := range saved {
+		if existing.URL == cfg.URL && existing.APIKey == cfg.APIKey {
+			cfg.ID = existing.ID
+			page, err := s.deps.Acquisition.SearchTestIndexer(r.Context(), cfg, query)
+			writeSearchTest(w, cfg.URL, query, started, page, err)
+			return
+		}
+	}
+	page, err := acquisition.SearchTestPage(r.Context(), s.deps.IndexerFactory(cfg), query)
+	writeSearchTest(w, cfg.URL, query, started, page, err)
+}
+
+// TestIndexerSearchById implements POST /indexers/{id}/search-test with the
+// saved config, charged like a manual search.
+func (s *Server) TestIndexerSearchById(w http.ResponseWriter, r *http.Request, id int64) {
+	var in apigen.IndexerSearchTestQuery
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid body")
+			return
+		}
+	}
+	cfg, err := s.deps.Store.GetIndexer(r.Context(), id)
+	if err != nil {
+		s.acqErr(w, err)
+		return
+	}
+	query := ""
+	if in.Query != nil {
+		query = strings.TrimSpace(*in.Query)
+	}
+	started := time.Now()
+	page, err := s.deps.Acquisition.SearchTestIndexer(r.Context(), cfg, query)
+	writeSearchTest(w, cfg.URL, query, started, page, err)
+}
+
+func writeSearchTest(w http.ResponseWriter, rawURL, query string, started time.Time, page ports.IndexerPage, err error) {
+	if err != nil {
+		writeError(w, http.StatusBadRequest, httpx.Diagnose(err, rawURL).Error())
+		return
+	}
+	releases := page.Releases
+	// The count is what matched, when the indexer says; otherwise what came
+	// back on the one page this test asked for.
+	count := len(releases)
+	if page.MetadataKnown && page.Total > count {
+		count = page.Total
+	}
+	out := apigen.IndexerSearchTestResult{
+		Query: query, Count: count, DurationMs: time.Since(started).Milliseconds(),
+		Releases: make([]apigen.IndexerSearchTestRelease, 0, min(len(releases), searchTestSample)),
+	}
+	for _, rel := range releases[:min(len(releases), searchTestSample)] {
+		sample := apigen.IndexerSearchTestRelease{Title: rel.Title, Size: rel.Size}
+		if !rel.PublishDate.IsZero() {
+			published := rel.PublishDate
+			sample.PublishDate = &published
+		}
+		if rel.SeedersKnown {
+			seeders := rel.Seeders
+			sample.Seeders = &seeders
+		}
+		out.Releases = append(out.Releases, sample)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // DeleteIndexer implements DELETE /indexers/{id}.
 func (s *Server) DeleteIndexer(w http.ResponseWriter, r *http.Request, id int64) {
 	if err := s.deps.Store.DeleteIndexer(r.Context(), id); err != nil {
@@ -602,6 +695,8 @@ func clientInputToConfig(in apigen.DownloadClientInput) ports.ClientConfig {
 	}
 	if in.Mode != nil {
 		cfg.Mode = string(*in.Mode)
+	} else if cfg.Type == "nzbd" || cfg.Type == "runner-torrent" {
+		cfg.Mode = "push"
 	}
 	if in.PathMappings != nil {
 		for _, m := range *in.PathMappings {
@@ -743,6 +838,9 @@ func (s *Server) UpdateDownloadClient(w http.ResponseWriter, r *http.Request, id
 	}
 	cfg := clientInputToConfig(in)
 	cfg.ID = id
+	if in.Mode == nil {
+		cfg.Mode = existing.Mode
+	}
 	if cfg.Password == "" || cfg.Password == "••••" {
 		cfg.Password = existing.Password
 	}
@@ -1016,6 +1114,9 @@ func (s *Server) queueItems(ctx context.Context, rows []sqlite.Download) ([]apig
 			importState := apigen.QueueItemImportState(state)
 			item.ImportState = &importState
 		}
+		if wait := s.deps.Acquisition.ImportWait(d.ID); wait != "" {
+			item.ImportWait = &wait
+		}
 		if len(d.Handoff) > 0 {
 			steps := make([]apigen.HandoffEntry, 0, len(d.Handoff))
 			for _, h := range d.Handoff {
@@ -1160,6 +1261,9 @@ func (s *Server) PlanImport(w http.ResponseWriter, r *http.Request) {
 	if in.RemoveOriginal != nil {
 		req.RemoveOriginal = *in.RemoveOriginal
 	}
+	if in.QualitySource != nil {
+		req.QualitySource = string(*in.QualitySource)
+	}
 	for _, f := range in.Files {
 		file := acquisition.ItemImportFile{Path: f.Path, Season: -1}
 		if f.Season != nil {
@@ -1234,6 +1338,9 @@ func (s *Server) ManualImport(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.RemoveOriginal != nil {
 		req.RemoveOriginal = *in.RemoveOriginal
+	}
+	if in.QualitySource != nil {
+		req.QualitySource = string(*in.QualitySource)
 	}
 	id, err := s.deps.Acquisition.QueueManualImport(r.Context(), req)
 	if err != nil {
@@ -1638,8 +1745,8 @@ func (s *Server) TestNotifier(w http.ResponseWriter, r *http.Request) {
 
 // runNotifierTest runs a notifier's Test and writes the answer. A notifier
 // that can check paths (Cinema, contract section 4.3) is handed the library
-// roots Curator places files under, so a root it cannot see fails the Test
-// here instead of one import at a time.
+// roots Curator places files under, so the result can show this host's
+// coverage alongside the result of the connection test.
 func (s *Server) runNotifierTest(w http.ResponseWriter, r *http.Request, id int64, n ports.Notifier) {
 	var note string
 	var err error

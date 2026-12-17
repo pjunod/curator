@@ -133,6 +133,25 @@ refused with `hdr_rejected`. A measured tier always outranks a claimed tier
 of the same rank, and an unknown tier (probe failed, name silent) never
 ranks above a measured one.
 
+**Amendment (2026-12-13): leaving SDR outranks source.** When the on-disk
+file is measured SDR and the profile has an HDR order, a release at the same
+resolution whose *measured* tier the order ranks above SDR is an upgrade
+regardless of source, provided the profile accepts it (target cap, floor,
+language, refusals). A name claim, however outright, only makes such a
+release `Measurable` for the pre-flight probe; the probe decides. Between
+HDR tiers source still precedes the HDR tier, and resolution is never
+traded. Going from no HDR to HDR changes the picture; Remux against an
+encode is a bitrate difference. Its mirror keeps the two from cycling: a
+release surely SDR (measured or stated) never replaces a file whose tier the
+order ranks above SDR, however much better its source, so a file that left
+SDR is not taken back for the Remux it replaced. Pre-flight probes a release
+whose name is sure whenever the decision is `Measurable`. Prompted by a Game of Thrones season search that refused every
+Dolby Vision release over an SDR file with "DV P8 does not improve on SDR",
+which also exposed two defects fixed with it: refusals blamed the HDR order
+for resolution or source downgrades it never judged, and an equal-quality
+HDR release was never probed while the quality target was unmet. §5's
+derivation likewise ties SDR with every tier a device shows only as SDR.
+
 The `met` rule follows ADR 0013 §5: an on-disk file whose HDR tier is
 unknown counts as met on that axis. A file is an upgrade target on the HDR
 axis only when its measured tier is below the profile's top tier and
@@ -266,6 +285,34 @@ What the first slice settled while building §1–§2:
 - **The disc master** (`media_items.disc_el`) is written inside the same
   database writes that store a measurement, so no path forgets it; FEL is
   sticky. Pre-flight records it only from a release matched to the title.
+
+### 10. Corrections: HDR-only upgrades and stream-signalled HDR10
+
+Found when an HDR10 remux under a profile preferring Dolby Vision refused
+every DV remux as "already at the target resolution":
+
+- **Every wantable carries the measured tier.** Search, Wanted and
+  automation built movie and episode wantables without it, and unknown
+  counts as met. Disk state now reaches a wantable through one helper per
+  kind (`onEpisode`, `movieOnDisk`), so an axis cannot be dropped by one of
+  several struct literals.
+- **An HDR-only upgrade the name can only suggest is measured, not
+  refused.** A DV claim is never sure, so the rule above ("needs sure
+  evidence") refused it before pre-flight could look. `Decide` now returns
+  `hdr_unmeasured` with `Measurable` when some tier the claim could be would
+  be an upgrade; interactive search, automatic search, RSS and season plans
+  probe it and decide on the measurement, and keep the refusal when none is
+  had. A season plan keeps an episode such a release can only suggest an
+  upgrade for only when the measurement accepts it for that episode, and RSS
+  queues a season search only for a release its name already accepts. Only
+  usenet releases can be probed, so a torrent never makes an HDR-only
+  upgrade.
+- **HDR10/HLG signalled only in the bitstream** (an MKV without a Colour
+  element, an MP4 without `colr`) is read from the HEVC SPS VUI; a transfer
+  the container states still wins. Prober revision 3 re-reads HEVC records
+  that found no HDR10/HLG.
+- **The item page and the grid share one weakest-link fold**
+  (`sqlite.WeakestLink`), so they cannot disagree about the HDR axis.
 
 ## Consequences
 

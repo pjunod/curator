@@ -148,17 +148,52 @@ func (s *Service) syncSubscribers(ctx context.Context, running map[int64]context
 // subscribeTo consumes one client's event stream until ctx ends.
 func (s *Service) subscribeTo(ctx context.Context, cfg ports.ClientConfig, sub ports.Subscriber) {
 	link := s.linkFor(cfg)
-	events, err := sub.Subscribe(ctx)
+	streamCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	connection := func(err error) {
+		if err != nil {
+			s.noteLink(link, func(l *ClientLink) { l.Connected, l.LastError = false, err.Error() })
+			return
+		}
+		s.noteLink(link, func(l *ClientLink) {
+			l.Connected, l.Since, l.LastError = true, time.Now(), ""
+		})
+		s.noteContact(cfg.ID, nil)
+		s.log.Info("subscribe: live on the event stream", "client", clientLabel(cfg))
+	}
+	var events <-chan ports.ClientEvent
+	var err error
+	if observed, ok := sub.(ports.ConnectionSubscriber); ok {
+		events, err = observed.SubscribeWithConnection(streamCtx, connection)
+	} else {
+		events, err = sub.Subscribe(streamCtx)
+		if err == nil {
+			connection(nil)
+		}
+	}
 	if err != nil {
 		s.noteLink(link, func(l *ClientLink) { l.Connected, l.LastError = false, err.Error() })
 		s.log.Warn("subscribe: could not open the event stream",
 			"client", clientLabel(cfg), "err", err)
 		return
 	}
-	s.noteLink(link, func(l *ClientLink) {
-		l.Connected, l.Since, l.LastError = true, time.Now(), ""
-	})
-	s.log.Info("subscribe: live on the event stream", "client", clientLabel(cfg))
+	catchUp := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-streamCtx.Done():
+				return
+			case <-catchUp:
+				s.handleEvent(streamCtx, cfg, ports.ClientEvent{Kind: ports.EventReset}, nil, nil)
+			}
+		}
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
 
 	pending := map[int64]float64{}
 	flushed := time.Now()
@@ -183,8 +218,22 @@ func (s *Service) subscribeTo(ctx context.Context, cfg ports.ClientConfig, sub p
 			// only kind there is between polls. Without this the contact
 			// clock would age out on a client that is working perfectly.
 			s.noteContact(cfg.ID, nil)
+			if ev.Kind == ports.EventReset {
+				select {
+				case catchUp <- struct{}{}:
+				default:
+				}
+				continue
+			}
 			s.handleEvent(ctx, cfg, ev, pending, &flushed)
 		}
+	}
+}
+
+func (s *Service) reconcileStreamGap(ctx context.Context, cfg ports.ClientConfig) {
+	s.log.Info("subscribe: stream gap; reconciling by poll", "client", clientLabel(cfg))
+	if err := s.refreshQueue(ctx, cfg.ID); err != nil {
+		s.log.Warn("subscribe: reconcile poll failed", "err", err)
 	}
 }
 
@@ -199,10 +248,7 @@ func (s *Service) handleEvent(ctx context.Context, cfg ports.ClientConfig, ev po
 	if ev.Kind == ports.EventReset {
 		// We may have missed events. The poll is the reconcile, so ask it
 		// to run now instead of waiting out its interval.
-		s.log.Info("subscribe: stream gap; reconciling by poll", "client", clientLabel(cfg))
-		if err := s.RefreshQueue(ctx); err != nil {
-			s.log.Warn("subscribe: reconcile poll failed", "err", err)
-		}
+		s.reconcileStreamGap(ctx, cfg)
 		return
 	}
 	if _, runner := runnerFeedsOf(s.newClient(cfg)); runner {

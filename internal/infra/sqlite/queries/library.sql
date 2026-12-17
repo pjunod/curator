@@ -310,20 +310,17 @@ SELECT * FROM ignored_paths ORDER BY path;
 -- name: DeleteIgnoredPath :exec
 DELETE FROM ignored_paths WHERE path = ?;
 
--- name: RecordPlurxWatched :exec
-INSERT INTO plurx_watched (media_item_id, username, season, episode, watched_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?);
-
 -- name: ListPlurxWatched :many
+-- Counting watches only: watched and not unwatched since.
 SELECT * FROM plurx_watched
- WHERE media_item_id = ?
+ WHERE media_item_id = ? AND watched_at > 0 AND unwatched_at < watched_at
  ORDER BY watched_at DESC
  LIMIT ?;
 
 -- name: RecentlyWatchedItems :many
 SELECT media_item_id, MAX(watched_at) AS last_watched
   FROM plurx_watched
- WHERE watched_at >= ?
+ WHERE watched_at >= ? AND unwatched_at < watched_at
  GROUP BY media_item_id;
 
 -- name: FindItemByTmdb :one

@@ -190,7 +190,7 @@ func (s *Service) RepairFolder(ctx context.Context, id int64, expectedPath, path
 		return folderTakenErr(err, path)
 	}
 	item.Path, item.RootFolderID = path, selectedRoot.ID
-	if _, _, err := s.scanItem(ctx, item, item.Copies); err != nil {
+	if _, _, err := s.scanItem(ctx, item, scanPrimaryRequired); err != nil {
 		return fmt.Errorf("folder saved, but scanning it failed: %w", err)
 	}
 	s.dropFromOutstanding(ctx, path)

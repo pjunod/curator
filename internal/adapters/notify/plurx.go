@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,13 +79,15 @@ func (p *Plurx) Send(ctx context.Context, n ports.Notification) error {
 	var failures []string
 	permanent := true
 	for _, dir := range n.Import.Dirs {
-		res, err := p.scan(ctx, dir, n.Import, "", false)
+		res, err := p.scan(ctx, dir, n.Import, "", "")
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", dir, err))
 			permanent = permanent && errors.Is(err, ports.ErrNotifyPermanent)
 			continue
 		}
-		if line := outcomeLine(res); line != "" {
+		if res.State == ports.ScanOutsideRoots {
+			p.delivery = append(p.delivery, res.NotTold)
+		} else if line := outcomeLine(res); line != "" {
 			p.delivery = append(p.delivery, line)
 		}
 	}
@@ -112,8 +115,12 @@ func (p *Plurx) SendScan(ctx context.Context, n ports.Notification) (ports.Notif
 	if n.Import == nil || len(n.Import.Dirs) != 1 {
 		return ports.NotifyResult{}, &ports.NotifyError{Retry: ports.RetryNever, Msg: "plurx: a sub-delivery names exactly one directory"}
 	}
+	if n.Event == ports.ScanLinkedEvent && !p.hasFeature(ports.FeatureProbeOnly) && !p.hasFeature(ports.FeatureRemovedPaths) {
+		// Early Cinema ignores probe_only and would walk the directory.
+		return ports.NotifyResult{State: "done", NotTold: "Cinema does not support exact file probes; its next regular scan can discover these files"}, nil
+	}
 	dir := n.Import.Dirs[0]
-	return p.scan(ctx, dir, n.Import, n.IdempotencyKey, n.Event == "moved" || n.Event == "offload")
+	return p.scan(ctx, dir, n.Import, n.IdempotencyKey, n.Event)
 }
 
 // waitMs is how long Cinema may hold a request for its targeted result. It
@@ -160,14 +167,14 @@ func (p *Plurx) hasFeature(f string) bool {
 // LearnedFeatures implements ports.FeatureReporter: what the last Test learned.
 func (p *Plurx) LearnedFeatures() []string { return p.learned }
 
-// ProbeFeatures implements ports.FeatureProber: the connection test's answer
-// with no paths to check, read for its features. An older Cinema refuses the
-// body with a 422 and supports none of them.
+// ProbeFeatures uses a non-mutating path test and reads only its capabilities.
+// Cinema requires a nonempty list, and reports "/" as outside when it is not
+// a configured root. An older Cinema refuses this body with a 422.
 func (p *Plurx) ProbeFeatures(ctx context.Context) ([]string, error) {
 	if p.URL == "" || p.APIKey == "" {
 		return nil, fmt.Errorf("plurx: url and apiKey required")
 	}
-	body, err := json.Marshal(map[string]any{"probe_paths": []string{}, "source": "monarr"})
+	body, err := json.Marshal(plurxScanRequest{ProbePaths: []string{"/"}, Source: "monarr"})
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +267,7 @@ const NotToldNoOffload = "cinema not told: it supports neither offload nor remov
 // owns is the CLASSIFICATION — whether trying again could possibly help, and
 // whether the next try needs a fresh attempt — because that knowledge lives
 // with the status codes.
-func (p *Plurx) scan(ctx context.Context, dir string, info *ports.ImportInfo, key string, moved bool) (ports.NotifyResult, error) {
+func (p *Plurx) scan(ctx context.Context, dir string, info *ports.ImportInfo, key, event string) (ports.NotifyResult, error) {
 	req := scanBody(dir, info)
 	sentRemoved := false
 	if key != "" {
@@ -283,7 +290,7 @@ func (p *Plurx) scan(ctx context.Context, dir string, info *ports.ImportInfo, ke
 				// same way, so nothing is sent (settled with the old-cinema note).
 				return ports.NotifyResult{State: "done", FilesReported: true, NotTold: NotToldNoOffload}, nil
 			}
-		} else if moved || len(info.RemovedPaths) > 0 {
+		} else if event == "moved" || event == "offload" || len(info.RemovedPaths) > 0 {
 			if p.hasFeature(ports.FeatureRemovedPaths) {
 				req.Event, req.RemovedPaths, req.ProbeOnly, sentRemoved = "moved", info.RemovedPaths, true, true
 			} else {
@@ -295,6 +302,8 @@ func (p *Plurx) scan(ctx context.Context, dir string, info *ports.ImportInfo, ke
 				}
 				req.Path = commonDir(req.ExpectedFiles)
 			}
+		} else if event == ports.ScanLinkedEvent {
+			req.ProbeOnly = true
 		}
 	}
 	body, err := json.Marshal(req)
@@ -306,20 +315,23 @@ func (p *Plurx) scan(ctx context.Context, dir string, info *ports.ImportInfo, ke
 		return ports.NotifyResult{}, err
 	}
 	res, err := classifyScan(req.Path, status, raw, header, key != "")
-	res.RemovedPathsSent = sentRemoved
+	res.RemovedPathsSent = sentRemoved && res.State != ports.ScanOutsideRoots
 	return res, err
 }
 
 // ReadResult implements ports.ResultReader: GET /api/v1/scan/requests/{id},
 // which a scan:trigger key may read for the requests it created.
 func (p *Plurx) ReadResult(ctx context.Context, requestID string) (ports.NotifyResult, error) {
-	status, raw, _, err := p.do(ctx, http.MethodGet, "/api/v1/scan/requests/"+url.PathEscape(requestID), nil)
+	path := "/api/v1/scan/requests/" + url.PathEscape(requestID) + "?wait_ms=" + strconv.Itoa(waitMs)
+	status, raw, headers, err := p.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return ports.NotifyResult{}, err
 	}
 	switch status {
 	case http.StatusOK:
-		return parseAnswer(raw)
+		res, err := parseAnswer(raw)
+		res.WaitSupported = headers.Get("X-Cinema-Scan-Wait") == "1"
+		return res, err
 	case http.StatusForbidden:
 		// Either an older Cinema, which lets only status:read keys read
 		// requests (the scan was accepted, its result will never be
@@ -369,9 +381,9 @@ func (p *Plurx) do(ctx context.Context, method, path string, body []byte) (int, 
 }
 
 // classifyScan reads POST /api/v1/scan's answer (contract section 4.1):
-// permanent only on 401/403, 400 and 422 path_outside_roots; 503
-// path_unreadable is a confirmed retryable result; 429, other 5xx and
-// anything unrecognised are transient on the same key.
+// 401/403 and 400 are permanent failures. An outside-root refusal means
+// this host has no scan to run. A 503 path_unreadable is a confirmed
+// retryable result; 429 and other unrecognised replies reuse the same key.
 //
 // keyed says the POST carried a request_key. Cinema answers a request whose
 // scan FAILED with a 500 — inside wait_ms, and on every replay of that key —
@@ -394,11 +406,13 @@ func classifyScan(dir string, status int, raw []byte, header http.Header, keyed 
 	case status == http.StatusOK || status == http.StatusAccepted:
 		return parseAnswer(raw)
 	case status == http.StatusUnprocessableEntity && (body.Code == "path_outside_roots" || (body.Code == "" && body.Roots != nil)):
-		// The 422 carries plurx's library roots. Carrying that message
-		// through verbatim is the difference between "422" and being able
-		// to see, in Monarr's own log, that plurx has /media mounted where
-		// Monarr has /data/media.
-		return ports.NotifyResult{}, never(fmt.Sprintf("plurx does not have %s under any library root — %s", dir, summarize(raw)))
+		// Cinema checks its current libraries before enqueueing a scan, even
+		// when its configuration has changed since the connection test.
+		note := fmt.Sprintf("skipped %s because it is outside this Cinema host's library roots", dir)
+		if body.Roots != nil && len(*body.Roots) > 0 {
+			note += " (" + strings.Join(*body.Roots, ", ") + ")"
+		}
+		return ports.NotifyResult{State: ports.ScanOutsideRoots, NotTold: note}, nil
 	case status == http.StatusBadRequest:
 		return ports.NotifyResult{}, never("plurx refused the request body (400): " + summarize(raw))
 	case status == http.StatusUnauthorized:
@@ -566,10 +580,8 @@ func (p *Plurx) Test(ctx context.Context) error {
 	return nil // it somehow matched a root; the connection works either way
 }
 
-// TestPaths implements ports.PathTester (contract section 4.3): send the
-// library roots as probe_paths and fail, with Curator's and Cinema's paths
-// side by side, when Cinema cannot see one. Today a mount mismatch is found
-// one import at a time; this finds it at setup.
+// TestPaths implements ports.PathTester. Coverage is advisory because each
+// Cinema host may have its own libraries, and they can change after the test.
 //
 // An older Cinema requires `path`, and its JSON extractor rejects the body
 // with a 422 of its own — no `roots`, unlike the handler's "not under any
@@ -579,63 +591,69 @@ func (p *Plurx) TestPaths(ctx context.Context, roots []string) (string, error) {
 	if p.URL == "" || p.APIKey == "" {
 		return "", fmt.Errorf("plurx: url and apiKey required")
 	}
-	body, err := json.Marshal(plurxScanRequest{ProbePaths: roots, Source: "monarr"})
-	if err != nil {
-		return "", err
-	}
-	status, raw, header, err := p.do(ctx, http.MethodPost, "/api/v1/scan", body)
-	if err != nil {
-		return "", err
-	}
-	var probe struct {
-		Roots        []string  `json:"roots"`
-		Visible      *[]string `json:"visible"`
-		Missing      []string  `json:"missing"`
-		OutsideRoots []string  `json:"outside_roots"`
-	}
-	_ = json.Unmarshal(raw, &probe)
-	switch status {
-	case http.StatusOK:
-		p.learned = answerFeatures(raw)
-	case http.StatusUnprocessableEntity:
-		p.learned = []string{}
-	}
-	switch {
-	case status == http.StatusOK && probe.Visible != nil:
-		return "", probeFailure(roots, probe.Roots, probe.Missing, probe.OutsideRoots)
-	case status == http.StatusUnprocessableEntity && probe.Roots == nil:
-		if err := p.Test(ctx); err != nil {
+	const maxProbePaths = 64 // Cinema's limit per connection-test request.
+	var cinemaRoots, missing, outside []string
+	var visible int
+	for batch := range slices.Chunk(roots, maxProbePaths) {
+		body, err := json.Marshal(plurxScanRequest{ProbePaths: batch, Source: "monarr"})
+		if err != nil {
 			return "", err
 		}
-		return "connected; checking the library paths needs a newer cinema", nil
-	case status == http.StatusUnprocessableEntity:
-		return "", nil // the handler spoke, as the legacy probe counts it
-	case status == http.StatusOK:
-		return "connected; cinema did not report on the library paths", nil
+		status, raw, header, err := p.do(ctx, http.MethodPost, "/api/v1/scan", body)
+		if err != nil {
+			return "", err
+		}
+		var probe struct {
+			Roots        []string  `json:"roots"`
+			Visible      *[]string `json:"visible"`
+			Missing      []string  `json:"missing"`
+			OutsideRoots []string  `json:"outside_roots"`
+		}
+		_ = json.Unmarshal(raw, &probe)
+		switch status {
+		case http.StatusOK:
+			p.learned = answerFeatures(raw)
+			if probe.Visible == nil {
+				return "connected; cinema did not report on the library paths", nil
+			}
+			cinemaRoots = probe.Roots
+			visible += len(*probe.Visible)
+			missing = append(missing, probe.Missing...)
+			outside = append(outside, probe.OutsideRoots...)
+		case http.StatusUnprocessableEntity:
+			p.learned = []string{}
+			if probe.Roots != nil {
+				return "", nil // the handler spoke, as in the legacy probe
+			}
+			if err := p.Test(ctx); err != nil {
+				return "", err
+			}
+			return "connected; checking the library paths needs a newer cinema", nil
+		default:
+			_, err := classifyScan("probe_paths", status, raw, header, false)
+			if err == nil {
+				err = fmt.Errorf("plurx returned %d to the path check: %s", status, summarize(raw))
+			}
+			return "", err
+		}
 	}
-	_, err = classifyScan("probe_paths", status, raw, header, false)
-	if err == nil {
-		err = fmt.Errorf("plurx returned %d to the path check: %s", status, summarize(raw))
-	}
-	return "", err
+	return coverageNote(len(roots), visible, cinemaRoots, missing, outside), nil
 }
 
-// probeFailure names every library root Cinema cannot see, beside what
-// Cinema does have.
-func probeFailure(asked, cinemaRoots, missing, outside []string) error {
-	if len(missing) == 0 && len(outside) == 0 {
-		return nil
+// coverageNote distinguishes unconfigured paths from configured but unreadable ones.
+func coverageNote(total, visible int, cinemaRoots, missing, outside []string) string {
+	if visible == total && len(missing) == 0 && len(outside) == 0 {
+		return ""
 	}
-	theirs := "none"
-	if len(cinemaRoots) > 0 {
-		theirs = strings.Join(cinemaRoots, ", ")
+	lines := []string{fmt.Sprintf("connected with %d of %d Curator library roots visible", visible, total)}
+	if len(outside) > 0 {
+		lines = append(lines, "outside this host's library roots: "+strings.Join(outside, ", "))
 	}
-	lines := make([]string, 0, len(missing)+len(outside))
-	for _, m := range outside {
-		lines = append(lines, fmt.Sprintf("Curator %s ↔ cinema: not under any of its library roots (%s)", m, theirs))
+	if len(missing) > 0 {
+		lines = append(lines, "currently unreadable: "+strings.Join(missing, ", "))
 	}
-	for _, m := range missing {
-		lines = append(lines, fmt.Sprintf("Curator %s ↔ cinema: under its library root but it cannot see it", m))
+	if len(outside) > 0 && len(cinemaRoots) > 0 {
+		lines = append(lines, "Cinema roots: "+strings.Join(cinemaRoots, ", "))
 	}
-	return fmt.Errorf("cinema cannot see %d of %d library root(s): %s", len(lines), len(asked), strings.Join(lines, "; "))
+	return strings.Join(lines, ". ")
 }

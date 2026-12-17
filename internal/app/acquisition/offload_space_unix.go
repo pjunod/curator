@@ -84,3 +84,16 @@ func offloadFileIdentity(info os.FileInfo, file bool) string {
 	}
 	return id
 }
+
+// storeDeviceNumber is the filesystem device number holding path, the same
+// identity offloadPathIdentity starts with, or "" when it cannot be read.
+func storeDeviceNumber(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return fmt.Sprintf("%d", st.Dev)
+	}
+	return ""
+}

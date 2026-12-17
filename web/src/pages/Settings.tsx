@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from '@tanstack/react-router'
 import type { RootFolder, RootKind } from '../api'
+import { LibraryStores } from '../LibraryStores'
 import {
   addRootFolder,
   deleteRootFolder,
@@ -282,6 +283,7 @@ export function SettingsPage() {
           </button>
         </div>
         {addRoot.isError && <div className="banner warning">{String((addRoot.error as Error).message)}</div>}
+        <LibraryStores />
 
         <h3 id="scan" style={{ marginTop: 18 }}>Disk scan</h3>
         <div className="form-row">

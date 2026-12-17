@@ -5,8 +5,8 @@ import { ActionDialog, ActionNotice, focusActionTrigger } from '../ActionDialog'
 import { ImportFileDialog } from '../ImportFileDialog'
 import { PathInput } from '../PathInput'
 import {
-  ApiError, fmtBytes, fmtRelative, getLibrary, getLibraryItem, getManualImportDefaultPath,
-  manualImport, resolveQueueReservation, scanImportPath, type QueueItem, type ScannedFile, type Stage,
+  ApiError, fmtBytes, fmtRelative, getLibrary, getLibraryItem, getManualImportDefaultPath, getOpenSearches,
+  manualImport, resolveQueueReservation, scanImportPath, type OpenSearch, type QueueItem, type ScannedFile, type Stage,
 } from '../api'
 import {
   activityFileScope, activityIdentityKey, activityOperationChange, createActivitySelection, getActivityJobLog,
@@ -16,6 +16,9 @@ import {
   type ActivityScope, type ActivitySelection, type ActivityTargets, type ActivityView,
 } from '../activityActions'
 import { fmtDuration } from '../queueTime'
+import { DisksView, StorageView, storageActivityKey } from '../StorageActivity'
+import { getStorageActivity } from '../storageIO'
+import { fmtNextTry } from '../itemStatus'
 import '../ImportQueue.css'
 import '../Activity.css'
 
@@ -49,7 +52,9 @@ function StageProgress({ d }: { d: QueueItem }) {
     return <p className="muted">Transfer {Math.round(d.progress * 100)}% · import pending</p>
   }
   if (d.importState === 'queued') {
-    return <span className="muted">Waiting for an import worker</span>
+    return d.importWait
+      ? <span className="storage-warning">{d.importWait}</span>
+      : <span className="muted">Waiting for an import worker</span>
   }
   if (d.importState === 'running' && !d.stage) {
     return <span className="muted">Starting importer…</span>
@@ -130,6 +135,14 @@ export function ActivityPage() {
   const qc = useQueryClient()
   const hash = useLocation({ select: location => location.hash.replace(/^#/, '') })
   const [view, setView] = useState<ActivityView>(() => hash === 'history' || hash === 'attention' ? hash : 'progress')
+  // Storage and Disks sit beside the job views (ADR 0032); the job query
+  // keeps running for the tab counts.
+  const [panel, setPanel] = useState<'jobs' | 'storage' | 'disks' | 'searches'>(() => hash === 'storage' || hash === 'disks' || hash === 'searches' ? hash : 'jobs')
+  const [storageSearch, setStorageSearch] = useState('')
+  const [storageRoot, setStorageRoot] = useState(0)
+  const storageAll = useQuery({ queryKey: storageActivityKey(0, ''), queryFn: () => getStorageActivity(), refetchInterval: 4000, retry: false })
+  // A store removed while chosen falls back to every store, as the select shows.
+  const storageRootShown = storageAll.data?.stores.some(s => s.rootId === storageRoot) ? storageRoot : 0
   const [scope, setScope] = useState<ActivityScope>(() => new URLSearchParams(window.location.search).get('scope') === 'imports' ? 'imports' : 'all')
   const [linkedJob] = useState(() => new URLSearchParams(window.location.search).get('job'))
   const [search, setSearch] = useState(() => linkedJob && /^\d+$/.test(linkedJob) ? `#${linkedJob}` : '')
@@ -148,6 +161,23 @@ export function ActivityPage() {
     retry: false,
   })
   const data = query.data
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    const stream = new EventSource('/api/v1/events')
+    const refresh = () => void qc.invalidateQueries({ queryKey: ['activity'] })
+    // Re-read the committed view after subscribing, including after a gap.
+    stream.onopen = refresh
+    stream.onmessage = (message) => {
+      try {
+        const { type } = JSON.parse(message.data)
+        if (type === 'activity.changed' || type === 'release.grabbed' ||
+            type === 'import.completed' || type === 'import.failed') refresh()
+      } catch {
+        // Ignore malformed frames. The snapshot remains the source of truth.
+      }
+    }
+    return () => stream.close()
+  }, [qc])
   useEffect(() => {
     if (linkedJob && search === `#${linkedJob}` && data?.total === 0) {
       const found = VIEWS.find(([key]) => data.counts[key] > 0)
@@ -175,7 +205,9 @@ export function ActivityPage() {
   }, [completedIds, qc])
 
   useEffect(() => {
+    if (hash === 'storage' || hash === 'disks' || hash === 'searches') setPanel(hash)
     if (hash === 'history' || hash === 'attention') {
+      setPanel('jobs')
       setView(hash)
       setOffset(0)
       setSelection(emptySelection())
@@ -254,6 +286,7 @@ export function ActivityPage() {
   }
 
   function changeView(next: ActivityView) {
+    setPanel('jobs')
     setView(next)
     setOffset(0)
     setSelection(emptySelection())
@@ -290,16 +323,37 @@ export function ActivityPage() {
     })
   }
 
+  const activityTabs = <nav className="activity-tabs" aria-label="Activity views">
+    {VIEWS.map(([key, text]) => <button key={key} aria-pressed={panel === 'jobs' && view === key} disabled={chooseAll.isPending} onClick={() => changeView(key)}>{text} <span>{data?.counts[key] ?? '…'}</span></button>)}
+    <button aria-pressed={panel === 'storage'} disabled={chooseAll.isPending} onClick={() => setPanel('storage')}>Storage <span>{storageAll.data?.operations.length ?? '…'}</span></button>
+    <button aria-pressed={panel === 'disks'} disabled={chooseAll.isPending} onClick={() => setPanel('disks')}>Disks</button>
+    <button aria-pressed={panel === 'searches'} disabled={chooseAll.isPending} onClick={() => setPanel('searches')}>Searches</button>
+  </nav>
+
+  if (panel === 'searches') return <div className="activity-feed">
+    <header className="page-head activity-page-head">
+      <div className="activity-head-inline"><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads, imports and storage.</p></div>
+    </header>
+    {activityTabs}
+    <SearchesView />
+  </div>
+
   return <div className="activity-feed">
     <header className="page-head activity-page-head">
-      <div><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads and imports.</p></div>
+      <div className="activity-head-inline"><h1 ref={heading} tabIndex={-1}>Activity</h1><p className="muted">Downloads, imports and storage.</p></div>
       <button onClick={event => open(event, { kind: 'manual' })}>Import files…</button>
     </header>
     {manualQueued > 0 && <ActionNotice revision={manualQueued}>Import queued. Follow its progress in Activity.</ActionNotice>}
-    <nav className="activity-tabs" aria-label="Activity views">
-      {VIEWS.map(([key, text]) => <button key={key} aria-pressed={view === key} disabled={chooseAll.isPending} onClick={() => changeView(key)}>{text} <span>{data?.counts[key] ?? '…'}</span></button>)}
-    </nav>
-    <div className="activity-toolbar">
+    {activityTabs}
+    {panel === 'storage' && <><div className="activity-toolbar">
+      <input type="search" aria-label="Find a title or release" placeholder="Find a title or release" value={storageSearch} onChange={event => setStorageSearch(event.target.value)} />
+      <select aria-label="Store" value={storageRootShown} onChange={event => setStorageRoot(Number(event.target.value))}>
+        <option value={0}>All stores</option>
+        {storageAll.data?.stores.map(s => <option key={s.rootId} value={s.rootId} title={s.path}>{s.name}</option>)}
+      </select>
+    </div><StorageView root={storageRootShown} search={storageSearch} /></>}
+    {panel === 'disks' && <DisksView />}
+    {panel === 'jobs' && <><div className="activity-toolbar">
       <input type="search" aria-label="Find a title or release" placeholder="Find a title or release" value={search} disabled={chooseAll.isPending}
         onChange={event => { setSearch(event.target.value); setOffset(0); setSelection(emptySelection()); chooseAll.reset() }} />
       <label>Show <select aria-label="Activity scope" value={scope} disabled={chooseAll.isPending}
@@ -403,6 +457,7 @@ export function ActivityPage() {
       </div>
       {view === 'history' && data.retentionDays > 0 && <p className="muted small">History is retained for {data.retentionDays} days.</p>}
     </footer>}
+    </>}
     {dialog?.kind === 'submit' && <ActionDialog
       title={dialog.draft.confirm ? `Delete ${dialog.draft.total} ${dialog.draft.total === 1 ? 'job' : 'jobs'} and files?` : dialog.draft.label}
       returnFocus={opener} onClose={close}>
@@ -436,6 +491,52 @@ export function ActivityPage() {
       {release.error && <p role="alert" className="error-text">{release.error.message}</p>}
     </ActionDialog>}
   </div>
+}
+
+const ASKED_BY: Record<OpenSearch['askedBy'], string> = { you: 'You', automatic: 'Automatic', backlog: 'Backlog', retry: 'Retry' }
+
+function searchState(s: OpenSearch) {
+  if (s.state === 'comparing') return 'Comparing'
+  if (s.state === 'queued') return s.position ? `Queued #${s.position}` : 'Queued'
+  return 'Waiting'
+}
+
+// Season searches that are queued or running, polled every 30 s. The server
+// orders them: comparing first, then waiting, then the queue in run order.
+function SearchesView() {
+  const query = useQuery({
+    queryKey: ['open-searches'],
+    queryFn: getOpenSearches,
+    refetchInterval: 30_000,
+    retry: false,
+  })
+  const searches = query.data?.searches ?? []
+  return <>
+    {query.isLoading && <p role="status">Loading searches…</p>}
+    {query.isError && <div className="banner warning" role="alert">
+      {query.error.message} {query.data ? `Showing searches from ${new Date(query.dataUpdatedAt).toLocaleTimeString()}.` : 'Searches are unavailable.'}{' '}
+      <button onClick={() => void query.refetch()}>Refresh searches</button>
+    </div>}
+    {query.data && searches.length === 0 && <section className="activity-empty"><h2>No searches in progress.</h2></section>}
+    {searches.length > 0 && <div className="activity-searches">
+      <table aria-label="Searches in progress">
+        <thead>
+          <tr><th>Title</th><th>Season</th><th>Asked by</th><th>State</th><th>Why</th><th>Indexers</th><th>Next try</th></tr>
+        </thead>
+        <tbody>
+          {searches.map(s => <tr key={s.jobId}>
+            <td>{s.title}</td>
+            <td><Link to="/library/$id" params={{ id: String(s.mediaItemId) }}>{s.season === 0 ? 'Specials' : `Season ${s.season}`}</Link></td>
+            <td>{ASKED_BY[s.askedBy] ?? s.askedBy}</td>
+            <td>{searchState(s)}</td>
+            <td>{s.state === 'comparing' ? 'comparing releases' : s.detail}</td>
+            <td>{s.since ? `${s.answered} of ${s.indexers} · ${s.releases}` : 'not started'}</td>
+            <td>{s.nextAt ? fmtNextTry(s.nextAt) : '—'}</td>
+          </tr>)}
+        </tbody>
+      </table>
+    </div>}
+  </>
 }
 
 function activityStatus(item: ActivityItem, view: ActivityView) {

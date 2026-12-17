@@ -251,3 +251,50 @@ func TestLegacyCopyRemoveSearchCannotBypassReplacementScope(t *testing.T) {
 		t.Fatalf("copy row was removed before review: %v", err)
 	}
 }
+
+func TestFileRemovalRetainsOnlyTheEpisodesOnTheSurvivingCopy(t *testing.T) {
+	svc, db, itemID := seriesSetup(t, &fakeClient{})
+	ctx := context.Background()
+	item, err := db.GetMediaItemFull(ctx, itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := item.Seasons[0].Episodes[0].ID, item.Seasons[0].Episodes[1].ID
+	if err := db.SetEpisodeMonitored(ctx, itemID, second, true); err != nil {
+		t.Fatal(err)
+	}
+	copyFolder := t.TempDir()
+	copyID, err := db.AddMediaCopy(ctx, domain.MediaCopy{
+		MediaItemID: itemID, Path: copyFolder, QualityProfileID: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, _ := acq2AddFile(t, svc, itemID, 0, item.Path, "Test.Show.S01E01-E02.mkv", "")
+	alternate, _ := acq2AddFile(t, svc, itemID, copyID, copyFolder, "Test.Show.S01E01.mkv", "")
+	if err := db.ReplaceFileEpisodeLinks(ctx, original, []int64{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceFileEpisodeLinks(ctx, alternate, []int64{first}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RemoveFile(ctx, itemID, original, RemoveFileRequest{FromDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	wanted, err := svc.Wanted(ctx)
+	if err != nil || len(wanted) != 1 || string(wanted[0].ID()) != "episode:"+itoa(itemID)+":1:2" {
+		t.Fatalf("wanted = %+v, %v, want only the episode without a surviving copy", wanted, err)
+	}
+	item, err = db.GetMediaItemFull(ctx, itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := svc.target(ctx, item, 1, 1)
+	if err != nil || !target.OnDisk() {
+		t.Fatalf("automatic search target = %+v, %v, want retained coverage", target, err)
+	}
+	states, err := svc.episodeStates(ctx, item, 0)
+	if err != nil || states[first].HasFile {
+		t.Fatalf("physical primary copy = %+v, %v, want separate from retained coverage", states, err)
+	}
+}

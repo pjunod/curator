@@ -775,7 +775,7 @@ func (q *Queries) GetMediaItemByKindTvdb(ctx context.Context, arg GetMediaItemBy
 }
 
 const getRootFolder = `-- name: GetRootFolder :one
-SELECT id, path, added_at, kind FROM root_folders WHERE id = ?
+SELECT id, path, added_at, kind, device_id, device_kind, free_floor_bytes, import_concurrency FROM root_folders WHERE id = ?
 `
 
 func (q *Queries) GetRootFolder(ctx context.Context, id int64) (RootFolder, error) {
@@ -786,6 +786,10 @@ func (q *Queries) GetRootFolder(ctx context.Context, id int64) (RootFolder, erro
 		&i.Path,
 		&i.AddedAt,
 		&i.Kind,
+		&i.DeviceID,
+		&i.DeviceKind,
+		&i.FreeFloorBytes,
+		&i.ImportConcurrency,
 	)
 	return i, err
 }
@@ -1183,7 +1187,7 @@ func (q *Queries) ListAllMediaCopies(ctx context.Context) ([]MediaCopy, error) {
 }
 
 const listAllMediaFiles = `-- name: ListAllMediaFiles :many
-SELECT id, media_item_id, path, size, added_at, quality, copy_id, media_info, quality_provenance, quality_confidence, probed_at, source_release, source_indexer, audio_languages, file_generation, source_generation, source_transfer, source_payload_generation, source_guid, source_indexer_id, source_file_generation, hdr_tier FROM media_files ORDER BY path
+SELECT id, media_item_id, path, size, added_at, quality, copy_id, media_info, quality_provenance, quality_confidence, probed_at, source_release, source_indexer, audio_languages, file_generation, source_generation, source_transfer, source_payload_generation, source_guid, source_indexer_id, source_file_generation, hdr_tier, binge_plan_id FROM media_files ORDER BY path
 `
 
 func (q *Queries) ListAllMediaFiles(ctx context.Context) ([]MediaFile, error) {
@@ -1218,6 +1222,7 @@ func (q *Queries) ListAllMediaFiles(ctx context.Context) ([]MediaFile, error) {
 			&i.SourceIndexerID,
 			&i.SourceFileGeneration,
 			&i.HdrTier,
+			&i.BingePlanID,
 		); err != nil {
 			return nil, err
 		}
@@ -1439,7 +1444,7 @@ func (q *Queries) ListMediaCopies(ctx context.Context, mediaItemID int64) ([]Med
 }
 
 const listMediaFilesForItem = `-- name: ListMediaFilesForItem :many
-SELECT id, media_item_id, path, size, added_at, quality, copy_id, media_info, quality_provenance, quality_confidence, probed_at, source_release, source_indexer, audio_languages, file_generation, source_generation, source_transfer, source_payload_generation, source_guid, source_indexer_id, source_file_generation, hdr_tier FROM media_files WHERE media_item_id = ? ORDER BY path
+SELECT id, media_item_id, path, size, added_at, quality, copy_id, media_info, quality_provenance, quality_confidence, probed_at, source_release, source_indexer, audio_languages, file_generation, source_generation, source_transfer, source_payload_generation, source_guid, source_indexer_id, source_file_generation, hdr_tier, binge_plan_id FROM media_files WHERE media_item_id = ? ORDER BY path
 `
 
 func (q *Queries) ListMediaFilesForItem(ctx context.Context, mediaItemID sql.NullInt64) ([]MediaFile, error) {
@@ -1474,6 +1479,7 @@ func (q *Queries) ListMediaFilesForItem(ctx context.Context, mediaItemID sql.Nul
 			&i.SourceIndexerID,
 			&i.SourceFileGeneration,
 			&i.HdrTier,
+			&i.BingePlanID,
 		); err != nil {
 			return nil, err
 		}
@@ -1716,8 +1722,8 @@ func (q *Queries) ListMediaItemsByKind(ctx context.Context, kind string) ([]Medi
 }
 
 const listPlurxWatched = `-- name: ListPlurxWatched :many
-SELECT id, media_item_id, username, season, episode, watched_at, created_at FROM plurx_watched
- WHERE media_item_id = ?
+SELECT id, media_item_id, issuer, user_id, legacy_username, username, season, episode, started_at, watched_at, unwatched_at, skipped_at, watch_source, last_seq, created_at, updated_at FROM plurx_watched
+ WHERE media_item_id = ? AND watched_at > 0 AND unwatched_at < watched_at
  ORDER BY watched_at DESC
  LIMIT ?
 `
@@ -1727,6 +1733,7 @@ type ListPlurxWatchedParams struct {
 	Limit       int64
 }
 
+// Counting watches only: watched and not unwatched since.
 func (q *Queries) ListPlurxWatched(ctx context.Context, arg ListPlurxWatchedParams) ([]PlurxWatched, error) {
 	rows, err := q.db.QueryContext(ctx, listPlurxWatched, arg.MediaItemID, arg.Limit)
 	if err != nil {
@@ -1739,11 +1746,20 @@ func (q *Queries) ListPlurxWatched(ctx context.Context, arg ListPlurxWatchedPara
 		if err := rows.Scan(
 			&i.ID,
 			&i.MediaItemID,
+			&i.Issuer,
+			&i.UserID,
+			&i.LegacyUsername,
 			&i.Username,
 			&i.Season,
 			&i.Episode,
+			&i.StartedAt,
 			&i.WatchedAt,
+			&i.UnwatchedAt,
+			&i.SkippedAt,
+			&i.WatchSource,
+			&i.LastSeq,
 			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1759,7 +1775,7 @@ func (q *Queries) ListPlurxWatched(ctx context.Context, arg ListPlurxWatchedPara
 }
 
 const listRootFolders = `-- name: ListRootFolders :many
-SELECT id, path, added_at, kind FROM root_folders ORDER BY path
+SELECT id, path, added_at, kind, device_id, device_kind, free_floor_bytes, import_concurrency FROM root_folders ORDER BY path
 `
 
 func (q *Queries) ListRootFolders(ctx context.Context) ([]RootFolder, error) {
@@ -1776,6 +1792,10 @@ func (q *Queries) ListRootFolders(ctx context.Context) ([]RootFolder, error) {
 			&i.Path,
 			&i.AddedAt,
 			&i.Kind,
+			&i.DeviceID,
+			&i.DeviceKind,
+			&i.FreeFloorBytes,
+			&i.ImportConcurrency,
 		); err != nil {
 			return nil, err
 		}
@@ -1826,7 +1846,7 @@ func (q *Queries) ListSeasons(ctx context.Context, mediaItemID int64) ([]Season,
 const recentlyWatchedItems = `-- name: RecentlyWatchedItems :many
 SELECT media_item_id, MAX(watched_at) AS last_watched
   FROM plurx_watched
- WHERE watched_at >= ?
+ WHERE watched_at >= ? AND unwatched_at < watched_at
  GROUP BY media_item_id
 `
 
@@ -1856,32 +1876,6 @@ func (q *Queries) RecentlyWatchedItems(ctx context.Context, watchedAt int64) ([]
 		return nil, err
 	}
 	return items, nil
-}
-
-const recordPlurxWatched = `-- name: RecordPlurxWatched :exec
-INSERT INTO plurx_watched (media_item_id, username, season, episode, watched_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
-`
-
-type RecordPlurxWatchedParams struct {
-	MediaItemID int64
-	Username    string
-	Season      int64
-	Episode     int64
-	WatchedAt   int64
-	CreatedAt   int64
-}
-
-func (q *Queries) RecordPlurxWatched(ctx context.Context, arg RecordPlurxWatchedParams) error {
-	_, err := q.db.ExecContext(ctx, recordPlurxWatched,
-		arg.MediaItemID,
-		arg.Username,
-		arg.Season,
-		arg.Episode,
-		arg.WatchedAt,
-		arg.CreatedAt,
-	)
-	return err
 }
 
 const setEpisodeMonitored = `-- name: SetEpisodeMonitored :execrows

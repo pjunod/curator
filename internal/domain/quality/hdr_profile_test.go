@@ -170,3 +170,83 @@ func TestHDRTiesRankAsOne(t *testing.T) {
 		t.Errorf("Sentence =\n %q\nwant\n %q", got, want)
 	}
 }
+
+// Every pair of the default order, both sides measured at equal quality: a
+// tier upgrades exactly the tiers listed after it, and never its equal or
+// better. This is the "which presentation is better" table end to end.
+func TestDefaultOrderUpgradesPairwise(t *testing.T) {
+	p := quality.Profile{Name: "Default", Target: q(quality.SourceRemux, 2160), UpgradesAllowed: true, HDROrder: hdr.Tiers}
+	have := q(quality.SourceRemux, 2160)
+	for i, release := range hdr.Tiers {
+		for j, held := range hdr.Tiers {
+			got := p.Upgrade(have, nil, hdr.Measure(release), have, true, quality.Audio{}, held)
+			if want := i < j; got != want {
+				t.Errorf("%s over %s: upgrade=%v, want %v", release.Label(), held.Label(), got, want)
+			}
+		}
+	}
+}
+
+// Leaving SDR outranks source at the same resolution, with a measurement on
+// both sides; it never crosses resolutions, never acts on a name, and never
+// applies between tiers the device shows identically.
+func TestLeavingSDRGuards(t *testing.T) {
+	p := uhdReference()
+	remux, encode, web1080 := q(quality.SourceRemux, 2160), q(quality.SourceBluray, 2160), q(quality.SourceWEBDL, 1080)
+	stated := hdr.Evidence{Tier: hdr.TierDVP8, Confidence: hdr.ConfidenceHigh}
+	tied := uhdReference()
+	tied.HDROrder = append(tied.HDROrder, hdr.TierSDR)
+	tied.HDRTies = [][]hdr.Tier{{hdr.TierDVP8, hdr.TierHDR10Plus, hdr.TierHDR10, hdr.TierSDR}}
+	for _, tc := range []struct {
+		name    string
+		p       quality.Profile
+		release quality.Quality
+		ev      hdr.Evidence
+		held    hdr.Tier
+		want    bool
+	}{
+		{"measured P8 encode over SDR remux", p, encode, hdr.Measure(hdr.TierDVP8), hdr.TierSDR, true},
+		{"stated P8 is not enough", p, encode, stated, hdr.TierSDR, false},
+		{"over HDR10 source still wins", p, encode, hdr.Measure(hdr.TierDVP8), hdr.TierHDR10, false},
+		{"lower resolution never", p, web1080, hdr.Measure(hdr.TierDVP8), hdr.TierSDR, false},
+		{"unknown on disk is not SDR", p, encode, hdr.Measure(hdr.TierDVP8), hdr.TierUnknown, false},
+		{"P5 refused", p, encode, hdr.Measure(hdr.TierDVP5), hdr.TierSDR, false},
+		{"no HDR order, no opinion", quality.Profile{Target: remux, UpgradesAllowed: true}, encode, hdr.Measure(hdr.TierDVP8), hdr.TierSDR, false},
+		{"tied with SDR on the device", tied, encode, hdr.Measure(hdr.TierDVP8), hdr.TierSDR, false},
+	} {
+		if got := tc.p.Upgrade(tc.release, nil, tc.ev, remux, true, quality.Audio{}, tc.held); got != tc.want {
+			t.Errorf("%s: upgrade=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The two SDR rules never undo each other: a DV encode that replaced an SDR
+// Remux under a Remux target is not swapped back for an SDR Remux (measured or
+// stated), while an HDR10 Remux still wins on source and nothing returns.
+func TestSDRRulesDoNotCycle(t *testing.T) {
+	p := uhdReference()
+	remux, web := q(quality.SourceRemux, 2160), q(quality.SourceWEBDL, 2160)
+	stated := hdr.Claimed(hdr.Claim{SDR: true})
+	if !p.Upgrade(web, nil, hdr.Measure(hdr.TierDVP8), remux, true, quality.Audio{}, hdr.TierSDR) {
+		t.Fatal("a measured DV P8 WEB-DL should leave an SDR Remux")
+	}
+	for name, ev := range map[string]hdr.Evidence{"measured": hdr.Measure(hdr.TierSDR), "stated": stated} {
+		if p.Upgrade(remux, nil, ev, web, true, quality.Audio{}, hdr.TierDVP8) {
+			t.Errorf("%s SDR Remux took the DV P8 WEB-DL back to SDR", name)
+		}
+	}
+	// A partly-known Dolby Vision file is read at its best: protected too.
+	if p.Upgrade(remux, nil, hdr.Measure(hdr.TierSDR), web, true, quality.Audio{}, hdr.TierDV) {
+		t.Error("measured SDR Remux replaced a Dolby Vision file of unknown profile")
+	}
+	if !p.Upgrade(remux, nil, hdr.Measure(hdr.TierHDR10), web, true, quality.Audio{}, hdr.TierDVP8) {
+		t.Error("an HDR10 Remux should still win on source over a DV P8 WEB-DL")
+	}
+	if p.Upgrade(web, nil, hdr.Measure(hdr.TierDVP8), remux, true, quality.Audio{}, hdr.TierHDR10) {
+		t.Error("a DV P8 WEB-DL took an HDR10 Remux: between HDR tiers source comes first")
+	}
+	// A name silent on HDR still upgrades by name; the import measures it.
+	if !p.Upgrade(remux, nil, hdr.Evidence{}, web, true, quality.Audio{}, hdr.TierDVP8) {
+		t.Error("an unnamed Remux should still be grabbed on its name")
+	}
+}

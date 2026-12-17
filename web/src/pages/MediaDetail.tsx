@@ -1,6 +1,6 @@
 import { DolbyVisionFacts } from '../HDRBadges'
 import { AvailabilityBadge } from '../AvailabilityBadge'
-import { SERIES_MONITOR_MODES, monitorLabel, type SeriesMonitorMode } from '../monitoring'
+import { ADDABLE_MONITOR_MODES, SERIES_MONITOR_MODES, monitorLabel, type SeriesMonitorMode } from '../monitoring'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -10,6 +10,7 @@ import {
   addLibraryAlias,
   addMediaCopy,
   autoSearchItem,
+  bookTypeForSource,
   completeness,
   deleteLibraryItem,
   deleteLibraryAlias,
@@ -40,6 +41,7 @@ import {
   rescanManualEntry,
   setEpisodeMonitored,
   setSeasonMonitored,
+  getItemStatus,
   reacquire,
   updateLibraryItem,
   updateMediaCopy,
@@ -52,8 +54,14 @@ import { ActionDialog, ActionNotice, focusActionTrigger } from '../ActionDialog'
 import { ImportFileDialog } from '../ImportFileDialog'
 import { RematchDialog } from '../RematchDialog'
 import { OffloadDialog, OffloadOperations } from '../OffloadDialog'
+import { TitleStorageActivity } from '../StorageActivity'
+import { AfterWatchingPanel } from '../AfterWatching'
+import { BingeSeriesPanel } from '../Binge'
 import { ItemStatusPanel } from '../ItemStatusPanel'
 import { seasonOffload } from '../libraryPresence'
+import { statusPollMs } from '../itemStatus'
+import { airedYears } from '../airedYears'
+import { iso } from '../calendar'
 import { ReleaseSearch } from './ReleaseSearch'
 import { Pager, PageSizePicker, clampPage, sliceForPage } from '../Pager'
 import { mapReplacementObservationsByFileID } from '../replacementObservations'
@@ -331,14 +339,6 @@ function CopiesPanel(props: { item: MediaItemDetail }) {
       {msg && <p className={msg.startsWith('✕') ? 'error-text' : 'ok-text'}>{msg}</p>}
     </section>
   )
-}
-
-const EBOOK_SOURCES = new Set(['pdf', 'mobi', 'azw3', 'epub'])
-const AUDIOBOOK_SOURCES = new Set(['mp3', 'wma', 'aac', 'ogg', 'opus', 'm4a', 'm4b', 'flac', 'wav'])
-const bookTypeForSource = (source: string): BookType | undefined => {
-  if (EBOOK_SOURCES.has(source)) return 'ebook'
-  if (AUDIOBOOK_SOURCES.has(source)) return 'audiobook'
-  return undefined
 }
 
 // BookEditionsPanel makes medium a first-class target. Ebook and audiobook
@@ -630,7 +630,8 @@ function EditPanel(props: {
             Episode monitoring
             <select aria-label="Episode monitoring" value={monitor} onChange={(e) => setMonitor(e.target.value as SeriesMonitorMode | '')}>
               <option value="">Keep selections — {monitorLabel(item.monitor)}</option>
-              {SERIES_MONITOR_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              {/* Binge plan is only ever set by a plan; a show in it keeps it through "Keep selections". */}
+              {ADDABLE_MONITOR_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
             <small>{monitor ? SERIES_MONITOR_MODES.find((option) => option.value === monitor)?.description : 'Keep your season and episode checkboxes.'} {monitor && 'Saving reapplies this choice to existing selections. Specials start unselected.'}</small>
           </label>
@@ -1284,6 +1285,15 @@ export function MediaDetailPage() {
     queryKey: ['library-item', id],
     queryFn: () => getLibraryItem(Number(id)),
   })
+  // The status panel's own query (same key, one request): which unticked
+  // seasons the series' mode selects but that have aired episodes missing.
+  // The server decides that, so the Seasons list and the panel agree.
+  const itemStatus = useQuery({
+    queryKey: ['item-status', Number(id)],
+    queryFn: () => getItemStatus(Number(id)),
+    refetchInterval: (q) => statusPollMs(q.state.data),
+    enabled: item.data?.kind === 'series',
+  })
   const seasonMatch=/^#?season-(\d+)$/.exec(location.hash)
   const requestedSeason=seasonMatch?Number(seasonMatch[1]):undefined
   const seasonReady=requestedSeason!==undefined&&item.data?.seasons.some(season=>season.number===requestedSeason)
@@ -1430,8 +1440,10 @@ export function MediaDetailPage() {
     },
   })
 
-  // First season only: a later season arrives unmonitored. "Monitor and search"
-  // ticks it and searches, in one click, and says what happened.
+  // An unmonitored season that should be acquired — a later season under First
+  // season only, or any unticked season with aired episodes missing.
+  // "Monitor and search" ticks it and searches, in one click, and says what
+  // happened.
   const monitorAndSearch = useMutation({
     mutationFn: async (v: { season: number; label: string }) => {
       await setSeasonMonitored(Number(id), v.season, true)
@@ -1440,6 +1452,7 @@ export function MediaDetailPage() {
     onSuccess: (res, v) => {
       setAutoMsg(`${v.label} monitored. ${describeAutoSearch(res)}`)
       void qc.invalidateQueries({ queryKey: ['library-item', id] })
+      void qc.invalidateQueries({ queryKey: ['item-status'] })
       void qc.invalidateQueries({ queryKey: ['library'] })
       void qc.invalidateQueries({ queryKey: ['wanted'] })
     },
@@ -1514,7 +1527,7 @@ export function MediaDetailPage() {
         )}
         <div className="detail-info">
           <h1>
-            {m.title} <span className="muted">({m.year || '—'})</span>
+            {m.title} <span className="muted title-years">({airedYears(m, iso(new Date())) || '—'})</span>
           </h1>
           <div className="detail-facts muted">
             <span className="pill pill-neutral">
@@ -1774,6 +1787,8 @@ export function MediaDetailPage() {
         />
       )}
 
+      <TitleStorageActivity itemId={m.id} reacquiring={reacq.isPending}
+        onReacquire={(request, label) => reacq.mutate({ request, label })} />
       {m.kind === 'series' && (
         <section className="panel item-seasons">
           <details key={m.id}>
@@ -1787,11 +1802,14 @@ export function MediaDetailPage() {
                 behaves the same everywhere. */}
             {m.seasons.map((s) => {
               const have = s.episodes.filter((e) => e.hasFile).length
-              const open = openSeasons[s.number] ?? s.number === 1
+              const open = openSeasons[s.number] ?? false
               const label = s.number === 0 ? 'Specials' : `Season ${s.number}`
               // The season flag only means "new episodes inherit it"; what is offloaded is
               // each episode's own flag (a re-acquired episode of a flagged season is wanted).
               const { episodes: episodesOffloaded, fully: seasonOffloaded } = seasonOffload(s)
+              // An unticked season with aired episodes missing is never acquired;
+              // offer the one-click fix instead of leaving it to be noticed.
+              const missingAired = s.monitored ? 0 : itemStatus.data?.seasons?.find((st) => st.season === s.number)?.notMonitored ?? 0
               return (
                 <div key={s.number} className="season" id={`season-${s.number}`} style={{scrollMarginTop:100}}>
                   <div className="season-head">
@@ -1823,7 +1841,7 @@ export function MediaDetailPage() {
                       </span>{' '}
                       {label}{' '}
                       <span className="muted">
-                        {have}/{s.episodes.length} on disk{s.monitored ? '' : ' · unmonitored'}
+                        {have}/{s.episodes.length} on disk{s.monitored ? '' : missingAired > 0 ? ` · unmonitored, ${missingAired} aired missing` : ' · unmonitored'}
                       </span>
                       {seasonOffloaded && <> <span className="pill pill-warning">offloaded</span></>}
                     </button>
@@ -1831,7 +1849,7 @@ export function MediaDetailPage() {
                       <button className="btn-accent" disabled={reacq.isPending} onClick={() => reacq.mutate({ request: { scope: 'season', season: s.number }, label })}>Re-acquire</button>
                     ) : (
                       <>
-                        {m.monitor === 'first_season' && !s.monitored && s.number > 0 && (
+                        {!s.monitored && s.number > 0 && (m.monitor === 'first_season' || missingAired > 0) && (
                           <button className="btn-accent" disabled={monitorAndSearch.isPending} title="Monitor this season and search for it now"
                             onClick={() => monitorAndSearch.mutate({ season: s.number, label })}>
                             {monitorAndSearch.isPending ? 'Searching…' : 'Monitor and search'}
@@ -1920,6 +1938,8 @@ export function MediaDetailPage() {
           </details>
         </section>
       )}
+      {m.kind === 'series' && <BingeSeriesPanel key={`binge-${m.id}`} item={m} />}
+      {m.kind === 'series' && <AfterWatchingPanel key={`after-watching-${m.id}`} itemId={m.id} title={m.title} />}
 
       <FilesPanel key={`files-${m.id}`} item={m} onChanged={() => {
         void qc.invalidateQueries({ queryKey: ['library-item', id] })

@@ -52,7 +52,7 @@ test('storage comparison previews impact, waits for refresh and accepts exact re
     await route.fulfill({ json: { root: root.path, expectedIdentity, observedIdentity, reviewToken: `exact-review-${previews}`, expectedDescription: 'ext4 · original volume', observedDescription: 'ext4 · replacement volume', existingPayloads: 2, existingRequests: 3, inFlightRequests: 1, activeImports: 0 } })
   })
   await page.route('**/api/v1/downloads/inventory/storage-change/accept', async route => { submitted = route.request().postDataJSON(); accepted = true; await route.fulfill({ status: 204 }) })
-  await page.goto('/system#storage')
+  await page.goto('/settings#library-folders')
   await page.getByRole('button', { name: 'Review replacement storage' }).click()
   const dialog = page.getByRole('dialog', { name: 'Review replacement storage' })
   await expect(dialog.getByText(/Existing jobs keep their original storage requirements/)).toBeVisible()

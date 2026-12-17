@@ -60,7 +60,7 @@ test('a frozen cross-page delete survives route changes and reload with truthful
   expect(action).toMatchObject({ action: 'delete', selection: { id: 'attention-51', excludeIds: [51] } })
   expect(action).not.toHaveProperty('targets')
 
-  await page.goto('/system#storage')
+  await page.goto('/system')
   await page.goto('/activity')
   await page.reload()
   const resume = page.getByRole('button', { name: 'Action results' })

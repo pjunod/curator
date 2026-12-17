@@ -8,7 +8,9 @@ import (
 
 	apigen "github.com/pjunod/monarr/internal/api/gen"
 	"github.com/pjunod/monarr/internal/app/acquisition"
+	"github.com/pjunod/monarr/internal/app/binge"
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
@@ -31,6 +33,8 @@ import (
 //     It only ever brings files back; nothing here deletes anything, and
 //     Offload itself is started from Monarr's own UI, never from here.
 //     `reacquire_status` is its read-only companion.
+//   - **Binge plans** (ADR 0033) have their own events, answered by
+//     plurxBinge: they change plans and members, never files directly.
 func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 	var body apigen.PlurxWebhookJSONRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -42,11 +46,27 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 		s.plurxReacquire(w, r, body)
 		return
 	}
-	if body.Event != "" && body.Event != "watched" {
+	if isBingeEvent(body.Event) {
+		s.plurxBinge(w, r, body)
+		return
+	}
+	kindOfEvent := body.Event
+	if kindOfEvent == "" {
+		kindOfEvent = sqlite.WatchWatched
+	}
+	switch kindOfEvent {
+	case sqlite.WatchWatched, sqlite.WatchStarted, sqlite.WatchUnwatched, sqlite.WatchSkipped:
+	default:
 		// Unknown events are accepted and dropped rather than rejected: a
-		// newer plurx sending something this build does not understand is
-		// not a failure worth making it retry forever.
+		// newer Cinema sending something this build does not understand is
+		// not a failure worth making it retry forever. A reply without
+		// `state` is also how Cinema tells this Curator has no binge plans.
 		writeJSON(w, http.StatusOK, map[string]any{"matched": false})
+		return
+	}
+
+	issuer, userID, ok := s.plurxIdentity(w, r, body)
+	if !ok {
 		return
 	}
 
@@ -69,44 +89,100 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 		imdb = *body.Imdb
 	}
 	if tmdb == 0 && imdb == "" {
-		writeError(w, http.StatusBadRequest, "a tmdb or imdb id is required — Monarr matches on ids, never on titles")
+		writeError(w, http.StatusBadRequest, "a tmdb or imdb id is required — Curator matches on ids, never on titles")
 		return
 	}
 
 	itemID, err := s.deps.Store.FindItemByIDs(r.Context(), kind, tmdb, imdb)
 	if err != nil {
-		// Not in the library. Say so plainly and do not make plurx retry it.
+		// Not in the library. Say so plainly and do not make Cinema retry it.
 		s.deps.Log.Debug("plurx webhook: no such item",
-			"kind", kind, "tmdb", tmdb, "imdb", imdb)
+			"kind", kind, "tmdb", logging.SafeInt(tmdb), "imdb", logging.Safe(imdb))
 		writeJSON(w, http.StatusOK, map[string]any{"matched": false})
 		return
 	}
 
-	watchedAt := time.Now()
-	if body.WatchedAt != nil {
-		watchedAt = time.Unix(*body.WatchedAt, 0)
+	at := time.Now()
+	switch {
+	case body.At != nil:
+		at = time.Unix(*body.At, 0)
+	case body.WatchedAt != nil:
+		at = time.Unix(*body.WatchedAt, 0)
 	}
-	rec := sqlite.PlurxWatch{
+	ev := sqlite.PlurxWatchEvent{
+		Kind:        kindOfEvent,
 		MediaItemID: itemID,
-		WatchedAt:   watchedAt,
+		Issuer:      issuer,
+		UserID:      userID,
+		At:          at,
 	}
 	if body.User != nil {
-		rec.Username = *body.User
+		ev.Username = *body.User
 	}
 	if body.Season != nil {
-		rec.Season = int64(*body.Season)
+		ev.Season = int64(*body.Season)
 	}
 	if body.Episode != nil {
-		rec.Episode = int64(*body.Episode)
+		ev.Episode = int64(*body.Episode)
 	}
-	if err := s.deps.Store.RecordPlurxWatched(r.Context(), rec); err != nil {
+	if body.Seq != nil {
+		ev.Seq = *body.Seq
+	}
+	if body.Source != nil && body.Source.Valid() {
+		ev.Source = string(*body.Source)
+	}
+	applied, err := s.deps.Store.ApplyPlurxWatchEvent(r.Context(), ev)
+	if err != nil {
 		s.acqErr(w, err)
 		return
 	}
-	s.deps.Log.Info("plurx: watched",
-		"item", itemID, "kind", body.Kind, "user", rec.Username,
-		"season", rec.Season, "episode", rec.Episode)
-	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "mediaItemId": itemID})
+	if applied && userID != "" && kind == domain.KindSeries {
+		// A paused member who plays the show is active again (ADR 0033 §4)
+		// at once rather than at the next reconcile pass. The watch is
+		// already recorded, so a failure here is the pass's to repair.
+		if err := s.bingeService().TouchShow(r.Context(), itemID, binge.Person{Issuer: issuer, UserID: userID}); err != nil {
+			s.deps.Log.Warn("plurx webhook: binge plan not re-evaluated", "item", itemID, "err", logging.SafeErr(err))
+		}
+	}
+	s.deps.Log.Info("plurx: watch event",
+		"event", logging.Safe(kindOfEvent), "item", itemID, "kind", logging.Safe(string(body.Kind)),
+		"user", logging.Safe(ev.Username), "identified", userID != "",
+		"season", ev.Season, "episode", ev.Episode, "seq", ev.Seq, "applied", applied)
+	writeJSON(w, http.StatusOK, map[string]any{"matched": true, "mediaItemId": itemID, "applied": applied})
+}
+
+// plurxIdentity checks a watch event's (issuer, user_id) against the
+// connected Cinema (contract §4.8) and returns the identity to record, or
+// empty strings when it cannot be trusted.
+//
+// An identity that cannot be verified, because no Cinema connection is
+// configured or the issuer is a different one, is not refused: the event is
+// kept by username, as an old Cinema's would be, and can never count for a
+// plan. Refusing it would make Cinema fail it for good and lose the watch.
+// Plan events, which cannot be kept without an identity, are refused instead.
+func (s *Server) plurxIdentity(w http.ResponseWriter, r *http.Request, body apigen.PlurxWebhookJSONRequestBody) (string, string, bool) {
+	if body.Issuer == nil || *body.Issuer == "" || body.UserId == nil || *body.UserId == "" {
+		return "", "", true
+	}
+	conn, err := s.deps.Store.CinemaConnection(r.Context())
+	if errors.Is(err, sqlite.ErrNotFound) || (err == nil && (conn.Issuer == "" || conn.ClientSecret == "")) {
+		return "", "", true
+	}
+	if err != nil {
+		s.acqErr(w, err)
+		return "", "", false
+	}
+	if conn.Issuer != *body.Issuer {
+		// A watch from another issuer is still a watch: Cinema was reinstalled
+		// or restored with a new instance id, or Curator holds a stale
+		// connection. Refusing it would make Cinema drop it for good (a 4xx is
+		// final), so it is kept by username, which can never count for a plan,
+		// and the mismatch is logged for the owner to reconnect.
+		s.deps.Log.Warn("plurx webhook: issuer is not the connected Cinema; keeping the watch by username",
+			"issuer", logging.Safe(*body.Issuer), "connected", logging.Safe(conn.Issuer))
+		return "", "", true
+	}
+	return *body.Issuer, *body.UserId, true
 }
 
 // plurxReacquire answers reacquire and reacquire_status (contract §4.6, §4.7).
@@ -150,7 +226,7 @@ func (s *Server) plurxReacquire(w http.ResponseWriter, r *http.Request, body api
 	}
 	itemID, err := s.deps.Store.FindItemByIDs(r.Context(), kind, tmdb, imdb)
 	if err != nil {
-		s.deps.Log.Debug("plurx webhook: no such item", "event", body.Event, "kind", kind, "tmdb", tmdb, "imdb", imdb)
+		s.deps.Log.Debug("plurx webhook: no such item", "event", logging.Safe(body.Event), "kind", kind, "tmdb", logging.SafeInt(tmdb), "imdb", logging.Safe(imdb))
 		notFound(0)
 		return
 	}
@@ -206,7 +282,8 @@ func (s *Server) plurxReacquire(w http.ResponseWriter, r *http.Request, body api
 	if body.User != nil {
 		user = *body.User
 	}
-	s.deps.Log.Info("plurx: "+body.Event, "item", itemID, "scope", scope, "user", user, "state", res.State)
+	s.deps.Log.Info("plurx: request event", "event", logging.Safe(body.Event), "item", itemID, "scope", logging.Safe(scope),
+		"user", logging.Safe(user), "state", res.State)
 	out := map[string]any{"matched": true, "mediaItemId": itemID, "state": res.State}
 	if res.Message != "" {
 		out["message"] = res.Message
