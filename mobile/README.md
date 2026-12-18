@@ -136,7 +136,10 @@ dependencies are behind the Expo SDK* open with a link to open the pull
 request. Actions may not open pull requests in this repository, so a person
 or agent opens it and merges it through the normal required checks. If the
 fix alone does not pass, nothing is pushed and the issue asks for a manual
-alignment. The issue closes itself once `main` matches the SDK again.
+alignment. If Tests cannot be started on the branch, the issue
+says so; opening the pull request starts them. While the alignment is
+unchanged, later runs only make sure the issue exists. The issue closes
+itself once `main` matches the SDK again.
 
 ## Build installable and store binaries
 

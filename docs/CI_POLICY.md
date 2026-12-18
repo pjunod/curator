@@ -53,9 +53,9 @@ The check's name and its required status do not change. Drift that comes
 from an Expo release is found by the daily **Expo SDK alignment** workflow,
 which pushes a proven fix to `bot/expo-sdk-align` and tracks it in an issue
 ([mobile/README.md](../mobile/README.md#expo-sdk-alignment)). That job's token
-can push that branch, start workflows and write issues; it cannot open pull
-requests or approve them, and the fix reaches `main` only as a normal pull
-request.
+can push unprotected branches (it pushes only that one), start workflows and
+write issues; it cannot open or approve pull requests or push the protected
+`main`, so the fix reaches `main` only as a normal pull request.
 
 ## CI uses fresh hosted virtual machines
 

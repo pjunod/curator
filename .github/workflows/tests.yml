@@ -252,7 +252,7 @@ jobs:
           esac
           full=true
           if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null \
-            && changed="$(git diff --name-only "$base" HEAD)" \
+            && changed="$(git diff --no-renames --name-only "$base" HEAD)" \
             && ! printf '%s\n' "$changed" | grep -qxE 'mobile/package(-lock)?\.json'; then
             full=false
           fi
