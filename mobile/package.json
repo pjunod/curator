@@ -35,7 +35,7 @@
     "expo-doctor": "1.21.9",
     "react-test-renderer": "19.3.0",
     "typescript": "~6.0.3",
-    "vitest": "^4.1.0"
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "uuid": "11.1.1",
