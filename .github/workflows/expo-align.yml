@@ -1,0 +1,151 @@
+name: Expo SDK alignment
+
+# Expo publishes patch releases of its SDK packages; Expo Doctor then asks
+# for them. Pull requests that leave mobile dependencies alone skip that
+# comparison (tests.yml), so this job keeps mobile aligned instead: it
+# applies `expo install --fix`, proves the result with the mobile checks,
+# pushes it to bot/expo-sdk-align, starts the Tests workflow there, and keeps
+# one issue open with a link to open the pull request. Actions may not open
+# pull requests in this repository, so a person or agent opens and merges it
+# through the normal protected path.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: expo-align
+  cancel-in-progress: false
+
+env:
+  BRANCH: bot/expo-sdk-align
+  ISSUE_TITLE: "Mobile dependencies are behind the Expo SDK"
+
+jobs:
+  align:
+    name: Align mobile with the Expo SDK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # push the alignment branch
+      actions: write # start Tests on it
+      issues: write # keep the tracking issue current
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.13
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Compare with the published SDK
+        id: drift
+        working-directory: mobile
+        run: |
+          npm ci
+          if npx expo install --check; then
+            echo "behind=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "behind=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Apply and prove the alignment
+        id: fix
+        if: steps.drift.outputs.behind == 'true'
+        working-directory: mobile
+        run: |
+          npx expo install --fix
+          npm ci
+          npx expo install --check
+          npm run check
+          npm run doctor
+          npm run export
+
+      - name: Push the alignment branch and start Tests
+        id: push
+        if: steps.drift.outputs.behind == 'true' && steps.fix.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf mobile/dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add mobile/package.json mobile/package-lock.json mobile/app.json
+          git commit -m "chore(mobile): align with the published Expo SDK patches" \
+            -m "Applied by the Expo SDK alignment workflow: npx expo install --fix."
+          # An unchanged alignment is already on the branch and in the issue.
+          if git fetch --no-tags --depth=1 origin "$BRANCH" 2>/dev/null \
+            && git diff --quiet FETCH_HEAD HEAD -- mobile; then
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh auth setup-git
+          git push --force origin "$BRANCH"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          for attempt in 1 2 3; do
+            if gh workflow run tests.yml --ref "$BRANCH"; then
+              echo "dispatched=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "dispatched=false" >> "$GITHUB_OUTPUT"
+
+      - name: Report on the tracking issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEHIND: ${{ steps.drift.outputs.behind }}
+          FIXED: ${{ steps.fix.outcome }}
+          PUSH: ${{ steps.push.outcome }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+          DISPATCHED: ${{ steps.push.outputs.dispatched }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMPARE_URL: ${{ github.server_url }}/${{ github.repository }}/compare/main...bot/expo-sdk-align?expand=1
+        run: |
+          # The comparison itself failed, or the push did: the run's own
+          # failure reports that.
+          [ -n "$BEHIND" ] || exit 0
+          [ "$PUSH" != failure ] || exit 0
+          issue="$(gh issue list --state open --author app/github-actions \
+            --search "in:title \"$ISSUE_TITLE\"" --json number,title \
+            --jq "map(select(.title == env.ISSUE_TITLE))[0].number // empty")"
+          if [ "$BEHIND" = false ]; then
+            if [ -n "$issue" ]; then
+              gh issue close "$issue" --comment "Mobile matches the published Expo SDK again ($RUN_URL)."
+            fi
+            exit 0
+          fi
+          manual="\`npx expo install --fix\` alone did not pass the mobile checks"
+          if [ "$FIXED" = success ]; then
+            # Comment on a new push; an unchanged alignment only needs an
+            # issue to exist.
+            if [ "$PUSHED" != true ] && [ -n "$issue" ]; then
+              exit 0
+            fi
+            body="Expo published SDK patches that mobile does not have yet. \`npx expo install --fix\` was applied and passed the mobile checks, Expo Doctor and the bundle export; it is on \`$BRANCH\`. [Open the pull request]($COMPARE_URL), then merge it through the normal checks. Run: $RUN_URL"
+            if [ "$PUSHED" = true ] && [ "$DISPATCHED" != true ]; then
+              body="$body"$'\n\n'"Tests could not be started on the branch; opening the pull request starts them."
+            fi
+          else
+            body="Expo published SDK patches that mobile does not have yet, and $manual, so nothing was pushed. Align mobile by hand (mobile/README.md, Expo SDK alignment). Run: $RUN_URL"
+            # Say it once, not every day.
+            if [ -n "$issue" ] && gh issue view "$issue" --json body,comments \
+              --jq '.comments[-1].body // .body' | grep -qF "$manual"; then
+              exit 0
+            fi
+          fi
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body "$body"
+          fi

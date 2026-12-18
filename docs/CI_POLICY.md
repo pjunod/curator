@@ -43,6 +43,20 @@ remains historical evidence until it leaves the rolling window. A smaller
 metadata-only test path would need real validation and stable required-check
 semantics before adoption; marking omitted tests successful is not a policy.
 
+## Upstream Expo patches do not fail unrelated changes
+
+The required **Mobile (iOS + Android bundles)** check runs every Expo Doctor
+check, but its dependency version comparison, which follows the SDK patches
+Expo publishes, runs only when the change edits `mobile/package.json` or
+`mobile/package-lock.json`, or when the job cannot list the changed files.
+The check's name and its required status do not change. Drift that comes
+from an Expo release is found by the daily **Expo SDK alignment** workflow,
+which pushes a proven fix to `bot/expo-sdk-align` and tracks it in an issue
+([mobile/README.md](../mobile/README.md#expo-sdk-alignment)). That job's token
+can push unprotected branches (it pushes only that one), start workflows and
+write issues; it cannot open or approve pull requests or push the protected
+`main`, so the fix reaches `main` only as a normal pull request.
+
 ## CI uses fresh hosted virtual machines
 
 Every job selects `ubuntu-24.04`, a standard GitHub-hosted VM. Each job gets
