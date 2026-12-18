@@ -112,6 +112,32 @@ means Metro compiled the application for both native runtimes; it does not
 produce signed store archives. The root repository gate still applies to
 changes that touch shared server or web behavior.
 
+## Expo SDK alignment
+
+Expo Doctor's dependency check compares installed packages with the SDK
+patches Expo has published *today*, so an Expo patch release can make an
+unchanged tree fail. CI therefore runs that one check only when a change
+edits `mobile/package.json` or `mobile/package-lock.json` (or when the base
+cannot be determined); every other Expo Doctor check always runs. A change
+that edits mobile dependencies while Expo has newer patches out must align
+them too:
+
+```bash
+cd mobile
+npx expo install --fix     # move Expo-managed packages to the SDK's patches
+npx expo install --check   # confirm nothing is left
+```
+
+The **Expo SDK alignment** workflow (`.github/workflows/expo-align.yml`) does
+this daily on `main`. When Expo has published patches, it applies the fix,
+proves it with the mobile checks, Expo Doctor and the bundle export, pushes it
+to `bot/expo-sdk-align`, starts Tests there and keeps the issue *Mobile
+dependencies are behind the Expo SDK* open with a link to open the pull
+request. Actions may not open pull requests in this repository, so a person
+or agent opens it and merges it through the normal required checks. If the
+fix alone does not pass, nothing is pushed and the issue asks for a manual
+alignment. The issue closes itself once `main` matches the SDK again.
+
 ## Build installable and store binaries
 
 The checked-in [`eas.json`](eas.json) has two profiles:

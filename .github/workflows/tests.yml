@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Expo SDK alignment (expo-align.yml) starts the suite on its bot branch.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -223,6 +225,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -230,8 +233,36 @@ jobs:
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
+      # Expo Doctor compares installed packages with the SDK patches Expo
+      # publishes today, so an upstream patch release would fail every PR.
+      # A change that edits mobile dependencies keeps that comparison; for
+      # anything else upstream drift is expo-align.yml's job. Fails closed:
+      # if the changed files cannot be listed, the full check runs.
+      - name: Decide whether this change edits mobile dependencies
+        id: deps
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base=""
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$PUSH_BEFORE" ;;
+          esac
+          full=true
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null \
+            && changed="$(git diff --name-only "$base" HEAD)" \
+            && ! printf '%s\n' "$changed" | grep -qxE 'mobile/package(-lock)?\.json'; then
+            full=false
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "Full Expo dependency version check: $full"
+
       - name: Install, test, and validate Expo configuration
         working-directory: mobile
+        env:
+          EXPO_DOCTOR_SKIP_DEPENDENCY_VERSION_CHECK: ${{ steps.deps.outputs.full == 'true' && '0' || '1' }}
         run: |
           npm ci
           npm run check
