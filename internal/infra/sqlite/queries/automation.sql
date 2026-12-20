@@ -96,8 +96,12 @@ UPDATE notifier_deliveries
 
 -- name: ListItemDeliveries :many
 -- An item's Cinema sub-deliveries, newest first (the status panel).
+-- notifier_deliveries_item is a partial index (WHERE media_item_id != 0):
+-- the planner uses it only when the query repeats that term, because it
+-- cannot prove a bound parameter is non-zero. Without it this is a scan of
+-- every delivery.
 SELECT * FROM notifier_deliveries
- WHERE media_item_id = ? AND idempotency_key != ''
+ WHERE media_item_id = ? AND media_item_id != 0 AND idempotency_key != ''
  ORDER BY id DESC
  LIMIT ?;
 

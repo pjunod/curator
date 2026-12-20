@@ -45,9 +45,101 @@ type IndexedWork struct {
 
 // IdentityIndex is an immutable all-library snapshot. Now is captured by the
 // operation so age-based freshness changes even without a database revision.
+//
+// Copies share Works and the lookup tables, and callers evaluate one snapshot
+// from several goroutines at once (the RSS sweep and season searches), so
+// nothing here may be written after NewIdentityIndex returns.
 type IdentityIndex struct {
-	Works map[int64]IndexedWork
-	Now   time.Time
+	Works  map[int64]IndexedWork
+	Now    time.Time
+	lookup *identityLookup
+}
+
+// identityLookup narrows a release to the works that can possibly match it.
+// A title, alias or ID hit requires an exact normalized key, so the works
+// worth examining are exactly those filed under the release's keys. Without
+// it every Evaluate re-normalized every title and alias in the library, and
+// an RSS pass or season search is one Evaluate per (release, wanted) pair.
+type identityLookup struct {
+	titles  map[domain.MediaKind]map[string][]int64 // normalized title -> works
+	aliases map[domain.MediaKind]map[string][]int64 // normalized work-scope alias -> works
+	ids     map[domain.MediaKind]map[string][]int64 // provider|value -> works
+}
+
+func newIdentityLookup(works map[int64]IndexedWork) *identityLookup {
+	lk := &identityLookup{
+		titles:  map[domain.MediaKind]map[string][]int64{},
+		aliases: map[domain.MediaKind]map[string][]int64{},
+		ids:     map[domain.MediaKind]map[string][]int64{},
+	}
+	file := func(table map[domain.MediaKind]map[string][]int64, kind domain.MediaKind, key string, itemID int64) {
+		if key == "" {
+			return
+		}
+		byKey := table[kind]
+		if byKey == nil {
+			byKey = map[string][]int64{}
+			table[kind] = byKey
+		}
+		for _, existing := range byKey[key] {
+			if existing == itemID {
+				return
+			}
+		}
+		byKey[key] = append(byKey[key], itemID)
+	}
+	for itemID, work := range works {
+		file(lk.titles, work.Kind, NormalizeTitle(work.Identity.Title), itemID)
+		for _, alias := range work.Identity.Aliases {
+			if alias.Scope == "work" {
+				file(lk.aliases, work.Kind, NormalizeTitle(alias.Title), itemID)
+			}
+		}
+		for _, provider := range idProviders {
+			if value := externalValue(work.Identity.IDs, provider); value != "" {
+				file(lk.ids, work.Kind, provider+"|"+value, itemID)
+			}
+		}
+	}
+	return lk
+}
+
+var idProviders = []string{"tvdb", "imdb", "tmdb"}
+
+// indexView is one evaluation's reading of the snapshot: the shared index
+// plus, when the target is not in it, the target itself. The target always
+// takes part in its own evaluation; it is never written into the shared map.
+type indexView struct {
+	index  IdentityIndex
+	lookup *identityLookup
+	extra  *IndexedWork
+}
+
+func (v indexView) work(itemID int64) (IndexedWork, bool) {
+	if v.extra != nil && v.extra.ItemID == itemID {
+		return *v.extra, true
+	}
+	work, ok := v.index.Works[itemID]
+	return work, ok
+}
+
+// candidates lists, once each, the works filed under any of keys in table,
+// plus the evaluation's extra work.
+func (v indexView) candidates(table map[domain.MediaKind]map[string][]int64, kind domain.MediaKind, keys ...string) []int64 {
+	var out []int64
+	seen := map[int64]bool{}
+	for _, key := range keys {
+		for _, itemID := range table[kind][key] {
+			if !seen[itemID] {
+				seen[itemID] = true
+				out = append(out, itemID)
+			}
+		}
+	}
+	if v.extra != nil && v.extra.Kind == kind && !seen[v.extra.ItemID] {
+		out = append(out, v.extra.ItemID)
+	}
+	return out
 }
 
 // NewIdentityIndex builds the matching view from all video library items,
@@ -68,6 +160,7 @@ func NewIdentityIndex(items []domain.MediaItem, now time.Time) IdentityIndex {
 			},
 		}
 	}
+	idx.lookup = newIdentityLookup(idx.Works)
 	return idx
 }
 
@@ -89,13 +182,13 @@ func Evaluate(e ReleaseEvidence, want domain.Wantable, index IdentityIndex) Matc
 	if index.Now.IsZero() {
 		index.Now = time.Now()
 	}
-	if index.Works == nil {
-		index.Works = map[int64]IndexedWork{}
+	view := indexView{index: index, lookup: index.lookup}
+	if view.lookup == nil {
+		// Built by hand rather than by NewIdentityIndex: file it now.
+		view.lookup = newIdentityLookup(index.Works)
 	}
 	if _, ok := index.Works[want.MediaItemID()]; !ok {
-		index.Works[want.MediaItemID()] = IndexedWork{
-			ItemID: want.MediaItemID(), Kind: kindOf(want), Identity: target,
-		}
+		view.extra = &IndexedWork{ItemID: want.MediaItemID(), Kind: kindOf(want), Identity: target}
 	}
 
 	var warnings []string
@@ -133,13 +226,13 @@ func Evaluate(e ReleaseEvidence, want domain.Wantable, index IdentityIndex) Matc
 		}
 		return rejected("year_conflict", fmt.Sprintf("Release year %d differs from library year %d", actual, target.Year))
 	}
-	titleHits := collectTitleHits(index, kindOf(want), literalKey, variants, e.Parsed)
-	idItems, matchedID, idErr := resolveReleaseIDs(index, kindOf(want), e.IDs)
+	titleHits := collectTitleHits(view, kindOf(want), literalKey, variants, e.Parsed)
+	idItems, matchedID, idErr := resolveReleaseIDs(view, kindOf(want), e.IDs)
 	if idErr != "" {
 		return rejected("id_conflict", idErr)
 	}
 
-	selection := selectIdentity(index, titleHits, idItems, variants)
+	selection := selectIdentity(view, titleHits, idItems, variants)
 	if selection.code != "" {
 		decision := rejected(selection.code, selection.reason)
 		decision.Warnings = warnings
@@ -214,7 +307,7 @@ func hasAuthoritativeCountry(identity domain.MediaIdentity) bool {
 	return false
 }
 
-func collectTitleHits(index IdentityIndex, kind domain.MediaKind, literal string, variants []TitleVariant, parsed parser.Parsed) []titleHit {
+func collectTitleHits(view indexView, kind domain.MediaKind, literal string, variants []TitleVariant, parsed parser.Parsed) []titleHit {
 	best := map[int64]titleHit{}
 	add := func(hit titleHit) {
 		old, exists := best[hit.itemID]
@@ -222,11 +315,35 @@ func collectTitleHits(index IdentityIndex, kind domain.MediaKind, literal string
 			best[hit.itemID] = hit
 		}
 	}
-	for itemID, work := range index.Works {
+	// A work can only hit if its title or a work alias equals the literal
+	// key, or its title equals a country variant's base; examine only those.
+	var bases []string
+	for _, variant := range variants {
+		if variant.Rule == "literal" || variant.Country == "" || variant.Conflict {
+			continue
+		}
+		bases = append(bases, NormalizeTitle(variant.Base))
+	}
+	seen := map[int64]bool{}
+	var candidates []int64
+	for _, group := range [][]int64{
+		view.candidates(view.lookup.titles, kind, append([]string{literal}, bases...)...),
+		view.candidates(view.lookup.aliases, kind, literal),
+	} {
+		for _, itemID := range group {
+			if !seen[itemID] {
+				seen[itemID] = true
+				candidates = append(candidates, itemID)
+			}
+		}
+	}
+	for _, itemID := range candidates {
+		work, _ := view.work(itemID)
 		if work.Kind != kind || !yearCompatible(kind, parsed, work.Identity.Year) {
 			continue
 		}
-		if key := NormalizeTitle(work.Identity.Title); key != "" && key == literal {
+		titleKey := NormalizeTitle(work.Identity.Title)
+		if titleKey != "" && titleKey == literal {
 			add(titleHit{itemID: itemID, tier: 1, title: work.Identity.Title, method: "title"})
 		}
 		for _, alias := range work.Identity.Aliases {
@@ -248,7 +365,7 @@ func collectTitleHits(index IdentityIndex, kind domain.MediaKind, literal string
 				continue
 			}
 			base := NormalizeTitle(variant.Base)
-			if base == "" || NormalizeTitle(work.Identity.Title) != base {
+			if base == "" || titleKey != base {
 				continue
 			}
 			if qualifierSupported(work.Identity, variant.Country, base) {
@@ -281,7 +398,7 @@ type identitySelection struct {
 	reason        string
 }
 
-func selectIdentity(index IdentityIndex, hits []titleHit, idItems []int64, variants []TitleVariant) identitySelection {
+func selectIdentity(view indexView, hits []titleHit, idItems []int64, variants []TitleVariant) identitySelection {
 	if len(idItems) == 1 {
 		for _, hit := range hits {
 			if hit.itemID == idItems[0] {
@@ -307,19 +424,20 @@ func selectIdentity(index IdentityIndex, hits []titleHit, idItems []int64, varia
 			matchedTitle: hit.title, country: hit.country}
 	}
 	if len(tied) == 2 && bestTier == 1 && variantCountry(variants) == "" {
-		return originalConvention(index, tied)
+		return originalConvention(view, tied)
 	}
 	return identitySelection{code: "ambiguous_identity",
 		reason: "This name identifies multiple library items; a matching ID is needed"}
 }
 
-func originalConvention(index IdentityIndex, tied []titleHit) identitySelection {
+func originalConvention(view indexView, tied []titleHit) identitySelection {
 	qualified := [2]bool{}
 	qualifiedAlias := ""
 	var snapshots []time.Time
 	for i, hit := range tied {
-		identity := index.Works[hit.itemID].Identity
-		if !snapshotsComplete(identity, index.Now) {
+		work, _ := view.work(hit.itemID)
+		identity := work.Identity
+		if !snapshotsComplete(identity, view.index.Now) {
 			return identitySelection{code: "ambiguous_identity",
 				reason: "Regional naming convention cannot be used with incomplete or stale identity metadata"}
 		}
@@ -352,7 +470,7 @@ func originalConvention(index IdentityIndex, tied []titleHit) identitySelection 
 	}
 }
 
-func resolveReleaseIDs(index IdentityIndex, kind domain.MediaKind, ids domain.ExternalIDs) ([]int64, *domain.ExternalRef, string) {
+func resolveReleaseIDs(view indexView, kind domain.MediaKind, ids domain.ExternalIDs) ([]int64, *domain.ExternalRef, string) {
 	selected := map[int64]bool{}
 	var matched *domain.ExternalRef
 	for _, candidate := range []domain.ExternalRef{
@@ -364,7 +482,8 @@ func resolveReleaseIDs(index IdentityIndex, kind domain.MediaKind, ids domain.Ex
 			continue
 		}
 		var found []int64
-		for itemID, work := range index.Works {
+		for _, itemID := range view.candidates(view.lookup.ids, kind, candidate.Provider+"|"+candidate.Value) {
+			work, _ := view.work(itemID)
 			if work.Kind == kind && externalValue(work.Identity.IDs, candidate.Provider) == candidate.Value {
 				found = append(found, itemID)
 			}

@@ -5,6 +5,17 @@ import (
 	"time"
 )
 
+const itemsWithUnrequestedFilesQuery = `SELECT DISTINCT f.media_item_id FROM media_files f
+ LEFT JOIN cinema_confirm_sweeps s ON s.media_item_id = f.media_item_id
+ WHERE f.media_item_id > ? AND f.added_at < ?
+   AND (s.swept_at IS NULL OR f.added_at > s.swept_at)
+   AND NOT EXISTS (
+     SELECT 1 FROM notifier_deliveries dl, json_each(dl.expected_files_json) j
+      WHERE dl.media_item_id = f.media_item_id AND dl.media_item_id != 0
+        AND dl.idempotency_key != ''
+        AND json_extract(j.value, '$.path') = f.path)
+ ORDER BY f.media_item_id LIMIT ?`
+
 // ItemsWithUnrequestedFiles returns, in id order after afterID, up to limit
 // items holding a library file that none of the item's Cinema
 // sub-deliveries names as an expected file: files imported before deliveries
@@ -12,16 +23,13 @@ import (
 // files the status panel shows as "no scan request on record". A file added
 // at or after addedBefore is left to the import that wrote it, and an item
 // the sweep already asked about is skipped unless a file arrived since.
+//
+// The "dl.media_item_id != 0" term is what lets the correlated subquery use
+// notifier_deliveries_item, a partial index (WHERE media_item_id != 0): the
+// planner cannot infer it from the join. Without it every candidate file
+// scans every delivery, and the sweep runs every 15 minutes.
 func (d *DB) ItemsWithUnrequestedFiles(ctx context.Context, afterID, addedBefore int64, limit int) ([]int64, error) {
-	rows, err := d.R.QueryContext(ctx, `SELECT DISTINCT f.media_item_id FROM media_files f
- LEFT JOIN cinema_confirm_sweeps s ON s.media_item_id = f.media_item_id
- WHERE f.media_item_id > ? AND f.added_at < ?
-   AND (s.swept_at IS NULL OR f.added_at > s.swept_at)
-   AND NOT EXISTS (
-     SELECT 1 FROM notifier_deliveries dl, json_each(dl.expected_files_json) j
-      WHERE dl.media_item_id = f.media_item_id AND dl.idempotency_key != ''
-        AND json_extract(j.value, '$.path') = f.path)
- ORDER BY f.media_item_id LIMIT ?`, afterID, addedBefore, limit)
+	rows, err := d.R.QueryContext(ctx, itemsWithUnrequestedFilesQuery, afterID, addedBefore, limit)
 	if err != nil {
 		return nil, err
 	}
