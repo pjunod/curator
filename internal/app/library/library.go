@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
 	identityinput "github.com/pjunod/monarr/internal/domain/identity"
@@ -106,6 +107,8 @@ type Service struct {
 	// inline, so the queue stays an addition rather than a dependency.
 	queue       JobEnqueuer
 	identitySem chan struct{}
+	// now is the clock for ratings freshness; tests replace it.
+	now func() time.Time
 }
 
 // New returns a Service. bus may be nil (tests).
@@ -113,7 +116,7 @@ func New(db *sqlite.DB, meta ports.MetadataProvider, b *bus.Bus, log *slog.Logge
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{db: db, meta: meta, bus: b, log: log, identitySem: make(chan struct{}, 2)}
+	return &Service{db: db, meta: meta, bus: b, log: log, identitySem: make(chan struct{}, 2), now: time.Now}
 }
 
 // WithBooks attaches the book metadata provider (ADR 0006) and returns s.
@@ -179,18 +182,19 @@ func (s *Service) enrichAiring(ctx context.Context, item *domain.MediaItem, stor
 }
 
 // enrichRatings merges provider-external ratings (RT/IMDb/Metacritic via
-// OMDb) into the item, keyed by IMDb id. Best-effort by contract: no key,
-// no id, or an upstream hiccup all mean "no extra ratings".
-func (s *Service) enrichRatings(ctx context.Context, item *domain.MediaItem) {
+// OMDb) into the item, keyed by IMDb id, and stamps RatingsFetchedAt. It
+// reports whether the provider answered. Best-effort by contract: no key,
+// no id, or an upstream hiccup all mean "no extra ratings" and false.
+func (s *Service) enrichRatings(ctx context.Context, item *domain.MediaItem) bool {
 	if s.ratings == nil || item.IDs.IMDB == "" {
-		return
+		return false
 	}
 	extra, err := s.ratings.Ratings(ctx, item.IDs.IMDB)
 	if err != nil {
 		if !errors.Is(err, ports.ErrProviderNotConfigured) {
 			s.log.Warn("library: ratings enrichment failed", "imdb", item.IDs.IMDB, "err", err)
 		}
-		return
+		return false
 	}
 	have := map[string]bool{}
 	for _, r := range item.Ratings {
@@ -201,6 +205,70 @@ func (s *Service) enrichRatings(ctx context.Context, item *domain.MediaItem) {
 			item.Ratings = append(item.Ratings, r)
 		}
 	}
+	item.RatingsFetchedAt = s.now().UnixMilli()
+	return true
+}
+
+// ratingsMaxAge is how long fetched external ratings are kept before a
+// refresh asks the provider again. OMDb allows 1 request/s and a daily
+// quota; asking for every item on every 12-hourly refresh made the task
+// take a second per item. Ratings move slowly, so a week is plenty.
+const ratingsMaxAge = 7 * 24 * time.Hour
+
+// ratingsSpread shortens each item's window by a fixed amount up to this,
+// derived from its id, so items fetched in the same run come due over
+// several runs instead of all at once.
+const ratingsSpread = 24 * time.Hour
+
+// ratingsDue reports whether stored external ratings should be fetched
+// again. Never fetched is due; so is a timestamp from the future, which
+// only a wrong clock could have written.
+func ratingsDue(stored domain.MediaItem, now time.Time) bool {
+	if stored.RatingsFetchedAt <= 0 {
+		return true
+	}
+	age := now.Sub(time.UnixMilli(stored.RatingsFetchedAt))
+	if age < -time.Hour {
+		return true
+	}
+	spread := time.Duration(uint64(stored.ID) * 0x9E3779B97F4A7C15 % uint64(ratingsSpread))
+	return age >= ratingsMaxAge-spread
+}
+
+// refreshRatings sets the external ratings on a freshly hydrated item.
+// While the stored ones are fresh they are kept and the provider is not
+// asked, unless force is set (an explicit refresh of one item). A provider
+// failure also keeps them: a hiccup must not blank ratings we already know,
+// just as enrichAiring keeps a known slot. Stored ratings are only kept for
+// the same IMDb id; a different id is a different work.
+func (s *Service) refreshRatings(ctx context.Context, item *domain.MediaItem, stored domain.MediaItem, force bool) {
+	sameWork := stored.IDs.IMDB != "" && stored.IDs.IMDB == item.IDs.IMDB
+	if sameWork && !force && !ratingsDue(stored, s.now()) {
+		keepExternalRatings(item, stored)
+		return
+	}
+	if s.enrichRatings(ctx, item) {
+		return
+	}
+	if sameWork {
+		keepExternalRatings(item, stored)
+	}
+}
+
+// keepExternalRatings carries the stored external ratings, and when they
+// were fetched, onto item, which came from the metadata provider and has
+// none.
+func keepExternalRatings(item *domain.MediaItem, stored domain.MediaItem) {
+	have := map[string]bool{}
+	for _, r := range item.Ratings {
+		have[r.Source] = true
+	}
+	for _, r := range stored.Ratings {
+		if ports.IsExternalRatingSource(r.Source) && !have[r.Source] {
+			item.Ratings = append(item.Ratings, r)
+		}
+	}
+	item.RatingsFetchedAt = stored.RatingsFetchedAt
 }
 
 func (s *Service) publish(e bus.Event) {
@@ -917,8 +985,13 @@ func (s *Service) UpdateItem(ctx context.Context, id int64, req UpdateRequest) (
 // RefreshItem re-hydrates one item from its metadata provider: cached
 // fields (overview, poster, status, rating, …) update in place, series gain
 // newly announced seasons/episodes, and library placement (monitored flags,
-// profile, folder) is untouched. Nothing is ever deleted.
+// profile, folder) is untouched. Nothing is ever deleted. An explicit
+// refresh also asks the ratings provider, however fresh the ratings are.
 func (s *Service) RefreshItem(ctx context.Context, id int64) (domain.MediaItem, error) {
+	return s.refreshItem(ctx, id, true)
+}
+
+func (s *Service) refreshItem(ctx context.Context, id int64, forceRatings bool) (domain.MediaItem, error) {
 	stored, err := s.db.GetMediaItemFull(ctx, id)
 	if err != nil {
 		return domain.MediaItem{}, err
@@ -982,7 +1055,7 @@ func (s *Service) RefreshItem(ctx context.Context, id int64) (domain.MediaItem, 
 		fresh.PosterPath = stored.PosterPath
 	}
 	fresh.Source = stored.Source
-	s.enrichRatings(ctx, &fresh)
+	s.refreshRatings(ctx, &fresh, stored, forceRatings)
 	s.enrichAiring(ctx, &fresh, stored)
 
 	// Season flags are the user's: known seasons keep their stored flag,
@@ -1218,7 +1291,8 @@ func (s *Service) RefreshAll(ctx context.Context) error {
 		if item.IsManual() {
 			continue
 		}
-		if _, err := s.RefreshItem(ctx, item.ID); err != nil {
+		// The scheduled pass leaves fresh ratings alone (ratingsMaxAge).
+		if _, err := s.refreshItem(ctx, item.ID, false); err != nil {
 			// No provider key yet is a setup state, not a task failure.
 			if errors.Is(err, ports.ErrProviderNotConfigured) {
 				continue

@@ -127,7 +127,7 @@ func (q *Queries) DeleteRootFolder(ctx context.Context, id int64) error {
 }
 
 const findItemByImdb = `-- name: FindItemByImdb :one
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE kind = ? AND imdb_id = ? LIMIT 1
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE kind = ? AND imdb_id = ? LIMIT 1
 `
 
 type FindItemByImdbParams struct {
@@ -180,12 +180,13 @@ func (q *Queries) FindItemByImdb(ctx context.Context, arg FindItemByImdbParams) 
 		&i.Origin,
 		&i.OffloadedAt,
 		&i.DiscEl,
+		&i.RatingsFetchedAt,
 	)
 	return i, err
 }
 
 const findItemByTmdb = `-- name: FindItemByTmdb :one
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE kind = ? AND tmdb_id = ? LIMIT 1
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE kind = ? AND tmdb_id = ? LIMIT 1
 `
 
 type FindItemByTmdbParams struct {
@@ -238,12 +239,13 @@ func (q *Queries) FindItemByTmdb(ctx context.Context, arg FindItemByTmdbParams) 
 		&i.Origin,
 		&i.OffloadedAt,
 		&i.DiscEl,
+		&i.RatingsFetchedAt,
 	)
 	return i, err
 }
 
 const findMediaItemsByKindImdb = `-- name: FindMediaItemsByKindImdb :many
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE kind = ? AND imdb_id = ? AND imdb_id != '' ORDER BY id
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE kind = ? AND imdb_id = ? AND imdb_id != '' ORDER BY id
 `
 
 type FindMediaItemsByKindImdbParams struct {
@@ -302,6 +304,7 @@ func (q *Queries) FindMediaItemsByKindImdb(ctx context.Context, arg FindMediaIte
 			&i.Origin,
 			&i.OffloadedAt,
 			&i.DiscEl,
+			&i.RatingsFetchedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -317,7 +320,7 @@ func (q *Queries) FindMediaItemsByKindImdb(ctx context.Context, arg FindMediaIte
 }
 
 const findMediaItemsByKindTmdb = `-- name: FindMediaItemsByKindTmdb :many
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE kind = ? AND tmdb_id = ? AND tmdb_id != 0 ORDER BY id
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE kind = ? AND tmdb_id = ? AND tmdb_id != 0 ORDER BY id
 `
 
 type FindMediaItemsByKindTmdbParams struct {
@@ -376,6 +379,7 @@ func (q *Queries) FindMediaItemsByKindTmdb(ctx context.Context, arg FindMediaIte
 			&i.Origin,
 			&i.OffloadedAt,
 			&i.DiscEl,
+			&i.RatingsFetchedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -391,7 +395,7 @@ func (q *Queries) FindMediaItemsByKindTmdb(ctx context.Context, arg FindMediaIte
 }
 
 const findMediaItemsByKindTvdb = `-- name: FindMediaItemsByKindTvdb :many
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE kind = ? AND tvdb_id = ? AND tvdb_id != 0 ORDER BY id
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE kind = ? AND tvdb_id = ? AND tvdb_id != 0 ORDER BY id
 `
 
 type FindMediaItemsByKindTvdbParams struct {
@@ -450,6 +454,7 @@ func (q *Queries) FindMediaItemsByKindTvdb(ctx context.Context, arg FindMediaIte
 			&i.Origin,
 			&i.OffloadedAt,
 			&i.DiscEl,
+			&i.RatingsFetchedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -543,7 +548,7 @@ func (q *Queries) GetMediaCopy(ctx context.Context, arg GetMediaCopyParams) (Med
 }
 
 const getMediaItem = `-- name: GetMediaItem :one
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE id = ?
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE id = ?
 `
 
 func (q *Queries) GetMediaItem(ctx context.Context, id int64) (MediaItem, error) {
@@ -591,12 +596,13 @@ func (q *Queries) GetMediaItem(ctx context.Context, id int64) (MediaItem, error)
 		&i.Origin,
 		&i.OffloadedAt,
 		&i.DiscEl,
+		&i.RatingsFetchedAt,
 	)
 	return i, err
 }
 
 const getMediaItemByKindOlid = `-- name: GetMediaItemByKindOlid :one
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE kind = ? AND olid = ?
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE kind = ? AND olid = ?
 `
 
 type GetMediaItemByKindOlidParams struct {
@@ -649,12 +655,13 @@ func (q *Queries) GetMediaItemByKindOlid(ctx context.Context, arg GetMediaItemBy
 		&i.Origin,
 		&i.OffloadedAt,
 		&i.DiscEl,
+		&i.RatingsFetchedAt,
 	)
 	return i, err
 }
 
 const getMediaItemByKindTmdb = `-- name: GetMediaItemByKindTmdb :one
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE kind = ? AND tmdb_id = ?
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE kind = ? AND tmdb_id = ?
 `
 
 type GetMediaItemByKindTmdbParams struct {
@@ -707,12 +714,13 @@ func (q *Queries) GetMediaItemByKindTmdb(ctx context.Context, arg GetMediaItemBy
 		&i.Origin,
 		&i.OffloadedAt,
 		&i.DiscEl,
+		&i.RatingsFetchedAt,
 	)
 	return i, err
 }
 
 const getMediaItemByKindTvdb = `-- name: GetMediaItemByKindTvdb :one
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE kind = ? AND tvdb_id = ? AND tvdb_id != 0
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE kind = ? AND tvdb_id = ? AND tvdb_id != 0
 `
 
 type GetMediaItemByKindTvdbParams struct {
@@ -770,6 +778,7 @@ func (q *Queries) GetMediaItemByKindTvdb(ctx context.Context, arg GetMediaItemBy
 		&i.Origin,
 		&i.OffloadedAt,
 		&i.DiscEl,
+		&i.RatingsFetchedAt,
 	)
 	return i, err
 }
@@ -931,10 +940,10 @@ INSERT INTO media_items (
     source,
     tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin,
     overview, poster_path, backdrop_path, genres, status, release_date, runtime,
-    rating, rating_votes, ratings,
+    rating, rating_votes, ratings, ratings_fetched_at,
     airs_time, airs_timezone, network,
     monitored, quality_profile_id, download_priority, root_folder_id, path, ended, added_at, updated_at, monitor, monitor_since, monitor_season
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
@@ -962,6 +971,7 @@ type InsertMediaItemParams struct {
 	Rating           float64
 	RatingVotes      int64
 	Ratings          string
+	RatingsFetchedAt int64
 	AirsTime         string
 	AirsTimezone     string
 	Network          string
@@ -1003,6 +1013,7 @@ func (q *Queries) InsertMediaItem(ctx context.Context, arg InsertMediaItemParams
 		arg.Rating,
 		arg.RatingVotes,
 		arg.Ratings,
+		arg.RatingsFetchedAt,
 		arg.AirsTime,
 		arg.AirsTimezone,
 		arg.Network,
@@ -1584,7 +1595,7 @@ func (q *Queries) ListMediaItemStats(ctx context.Context, today string) ([]ListM
 }
 
 const listMediaItems = `-- name: ListMediaItems :many
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items ORDER BY sort_title, year
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items ORDER BY sort_title, year
 `
 
 func (q *Queries) ListMediaItems(ctx context.Context) ([]MediaItem, error) {
@@ -1638,6 +1649,7 @@ func (q *Queries) ListMediaItems(ctx context.Context) ([]MediaItem, error) {
 			&i.Origin,
 			&i.OffloadedAt,
 			&i.DiscEl,
+			&i.RatingsFetchedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1653,7 +1665,7 @@ func (q *Queries) ListMediaItems(ctx context.Context) ([]MediaItem, error) {
 }
 
 const listMediaItemsByKind = `-- name: ListMediaItemsByKind :many
-SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el FROM media_items WHERE kind = ? ORDER BY sort_title, year
+SELECT id, kind, title, sort_title, year, tmdb_id, imdb_id, tvdb_id, isbn13, olid, asin, overview, poster_path, backdrop_path, genres, status, release_date, runtime, monitored, root_folder_id, path, ended, added_at, updated_at, quality_profile_id, author, rating, rating_votes, ratings, source, download_priority, airs_time, airs_timezone, network, book_type, monitor, monitor_since, monitor_season, origin, offloaded_at, disc_el, ratings_fetched_at FROM media_items WHERE kind = ? ORDER BY sort_title, year
 `
 
 func (q *Queries) ListMediaItemsByKind(ctx context.Context, kind string) ([]MediaItem, error) {
@@ -1707,6 +1719,7 @@ func (q *Queries) ListMediaItemsByKind(ctx context.Context, kind string) ([]Medi
 			&i.Origin,
 			&i.OffloadedAt,
 			&i.DiscEl,
+			&i.RatingsFetchedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2065,36 +2078,37 @@ UPDATE media_items SET
     imdb_id = ?, tvdb_id = ?, isbn13 = ?, asin = ?,
     overview = ?, poster_path = ?, backdrop_path = ?, genres = ?,
     status = ?, release_date = ?, runtime = ?,
-    rating = ?, rating_votes = ?, ratings = ?, ended = ?,
+    rating = ?, rating_votes = ?, ratings = ?, ratings_fetched_at = ?, ended = ?,
     airs_time = ?, airs_timezone = ?, network = ?, updated_at = ?
 WHERE id = ?
 `
 
 type UpdateMediaItemMetadataParams struct {
-	Title        string
-	SortTitle    string
-	Year         int64
-	Author       string
-	ImdbID       string
-	TvdbID       int64
-	Isbn13       string
-	Asin         string
-	Overview     string
-	PosterPath   string
-	BackdropPath string
-	Genres       string
-	Status       string
-	ReleaseDate  string
-	Runtime      int64
-	Rating       float64
-	RatingVotes  int64
-	Ratings      string
-	Ended        int64
-	AirsTime     string
-	AirsTimezone string
-	Network      string
-	UpdatedAt    int64
-	ID           int64
+	Title            string
+	SortTitle        string
+	Year             int64
+	Author           string
+	ImdbID           string
+	TvdbID           int64
+	Isbn13           string
+	Asin             string
+	Overview         string
+	PosterPath       string
+	BackdropPath     string
+	Genres           string
+	Status           string
+	ReleaseDate      string
+	Runtime          int64
+	Rating           float64
+	RatingVotes      int64
+	Ratings          string
+	RatingsFetchedAt int64
+	Ended            int64
+	AirsTime         string
+	AirsTimezone     string
+	Network          string
+	UpdatedAt        int64
+	ID               int64
 }
 
 // The metadata.refresh path: re-hydrated provider fields only. Library
@@ -2119,6 +2133,7 @@ func (q *Queries) UpdateMediaItemMetadata(ctx context.Context, arg UpdateMediaIt
 		arg.Rating,
 		arg.RatingVotes,
 		arg.Ratings,
+		arg.RatingsFetchedAt,
 		arg.Ended,
 		arg.AirsTime,
 		arg.AirsTimezone,
