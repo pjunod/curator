@@ -178,6 +178,7 @@ type BingePlan struct {
 	CreatedAt            int64
 	UpdatedAt            int64
 	EndedBy              string
+	OpenJoin             int64
 }
 
 type BingeReacquire struct {
