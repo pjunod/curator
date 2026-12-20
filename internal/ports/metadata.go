@@ -180,6 +180,18 @@ type RatingsProvider interface {
 	Ratings(ctx context.Context, imdbID string) ([]domain.Rating, error)
 }
 
+// IsExternalRatingSource reports whether a stored rating came from the
+// RatingsProvider rather than the item's metadata provider. Those are the
+// ratings a refresh keeps while they are fresh or the provider fails.
+// Migration 0103 names the same sources.
+func IsExternalRatingSource(source string) bool {
+	switch source {
+	case "imdb", "rt", "metacritic":
+		return true
+	}
+	return false
+}
+
 // Airing is a series' broadcast slot as its source publishes it: a
 // network-local wall-clock time, the timezone that clock is in, and the
 // channel's display name. Any field may be empty, and empty means unknown —

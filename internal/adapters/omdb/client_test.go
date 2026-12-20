@@ -86,3 +86,28 @@ func TestRatingsUnconfiguredAndErrors(t *testing.T) {
 		t.Errorf("not found: rs=%v err=%v", rs, err)
 	}
 }
+
+// Failures OMDb reports inside a 200 must surface as errors: a refresh
+// treats a nil answer as "this title has no external ratings".
+func TestRatingsSoftFailuresAreErrors(t *testing.T) {
+	for _, msg := range []string{"Request limit reached!", "Something went wrong."} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"Response":"False","Error":"` + msg + `"}`))
+		}))
+		rs, err := New(srv.URL, staticKey("k")).Ratings(context.Background(), "tt3")
+		srv.Close()
+		if err == nil {
+			t.Errorf("%q: want an error, got rs=%v", msg, rs)
+		}
+	}
+	for _, msg := range []string{"Movie not found!", "Incorrect IMDb ID."} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"Response":"False","Error":"` + msg + `"}`))
+		}))
+		rs, err := New(srv.URL, staticKey("k")).Ratings(context.Background(), "tt4")
+		srv.Close()
+		if err != nil || rs != nil {
+			t.Errorf("%q is absence: rs=%v err=%v", msg, rs, err)
+		}
+	}
+}

@@ -120,6 +120,10 @@ type MediaItem struct {
 	Rating       float64
 	RatingVotes  int // 0 = no rating known; Rating is provider-scale (TMDB /10, Open Library /5)
 	Ratings      []Rating
+	// RatingsFetchedAt (unix ms, 0 = never) is when the external ratings
+	// in Ratings (IMDb/RT/Metacritic, from the ratings provider) were last
+	// fetched. metadata.refresh skips the provider while they are fresh.
+	RatingsFetchedAt int64
 
 	// Broadcast slot, series only (ADR 0016). AirsTime is network-local
 	// wall clock ("21:00", 24h) and AirsTimezone an IANA name; the pair is

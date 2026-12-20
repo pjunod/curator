@@ -112,6 +112,7 @@ var requiredColumns = []struct{ table, column string }{
 	{"indexers", "daily_request_cap"}, {"indexers", "next_rss_at"},
 	{"indexer_request_usage", "requested_at"},
 	{"media_items", "monitor"}, {"media_items", "monitor_since"}, {"media_items", "monitor_season"},
+	{"media_items", "ratings_fetched_at"},
 	{"downloads", "transfer"},
 	{"completed_receipts", "path"},
 	{"completed_scans", "report"},

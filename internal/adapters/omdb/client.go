@@ -126,11 +126,13 @@ func (c *Client) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, e
 		return nil, fmt.Errorf("omdb: bad JSON: %w", err)
 	}
 	if out.Response != "True" {
-		// "Error getting data." / not found — absence, not failure.
-		if strings.Contains(strings.ToLower(out.Error), "api key") {
-			return nil, fmt.Errorf("omdb: %s", out.Error)
+		if notFound(out.Error) {
+			return nil, nil // absence, not failure
 		}
-		return nil, nil
+		// Anything else is a failure: a bad key, "Request limit reached!"
+		// once the daily quota is spent, or an outage. Reporting those as
+		// "no ratings" let a refresh store an empty answer as current.
+		return nil, fmt.Errorf("omdb: %s", out.Error)
 	}
 
 	ratings := parseRatings(out)
@@ -138,6 +140,15 @@ func (c *Client) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, e
 	c.cache[imdbID] = cacheEntry{ratings: ratings, expires: time.Now().Add(c.ttl)}
 	c.mu.Unlock()
 	return ratings, nil
+}
+
+// notFound reports whether an OMDb error says the title is unknown. OMDb
+// answers "Error getting data." for an IMDb id it has no record of, as well
+// as "Movie not found!" / "Series not found!" and "Incorrect IMDb ID.".
+func notFound(msg string) bool {
+	m := strings.ToLower(msg)
+	return strings.Contains(m, "not found") || strings.Contains(m, "incorrect imdb id") ||
+		strings.Contains(m, "error getting data")
 }
 
 func parseRatings(r omdbResp) []domain.Rating {

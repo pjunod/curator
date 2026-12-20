@@ -875,6 +875,7 @@ type MediaItem struct {
 	Origin           string
 	OffloadedAt      int64
 	DiscEl           string
+	RatingsFetchedAt int64
 }
 
 type MetadataMatchIssue struct {
