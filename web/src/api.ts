@@ -2734,5 +2734,7 @@ export const declineBingePlan = (id: number, reason: string) => send<BingePlan>(
 export const endBingePlan = (id: number) => send<BingePlan>('POST', `/binge/plans/${id}/end`)
 export const updateBingePlan = (id: number, patch: { pauseDays?: number; budgetBytes?: number }) =>
   send<BingePlan>('PATCH', `/binge/plans/${id}`, patch)
+export const removeBingeMember = (id: number, memberId: number) =>
+  send<BingePlan>('POST', `/binge/plans/${id}/members/${memberId}/remove`)
 export const decideBingeMember = (id: number, memberId: number, approve: boolean) =>
   send<BingePlan>('POST', `/binge/plans/${id}/members/${memberId}/${approve ? 'approve' : 'decline'}`)
