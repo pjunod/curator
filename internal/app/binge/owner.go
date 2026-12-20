@@ -183,94 +183,43 @@ func firstNonZero(vs ...int64) int64 {
 	return 0
 }
 
-// OwnerMember is a member an owner names when starting a plan: a Cinema
-// person seen in identified watch events.
-type OwnerMember struct {
-	UserID string
-	Name   string
-	From   Ep
-}
-
-// OwnerStartInput is a plan the owner starts in Curator (ADR 0033 phase 2).
-type OwnerStartInput struct {
-	TmdbID  int64
-	Members []OwnerMember
+// OpenInput turns binge on for a show (ADR 0033 §2, §11): from Add media's
+// Binge mode, by its tmdb id, or from the toggle on the show's page.
+type OpenInput struct {
+	TmdbID int64
 	ApproveInput
 }
 
-// People lists the Cinema people Curator has seen in identified watch
-// events from the connected Cinema: who an owner-started plan can name.
-func (s *Service) People(ctx context.Context) ([]sqlite.CinemaPerson, error) {
-	conn, err := s.db.CinemaConnection(ctx)
-	if errors.Is(err, sqlite.ErrNotFound) || err == nil && conn.Issuer == "" {
-		return []sqlite.CinemaPerson{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.db.CinemaPeople(ctx, conn.Issuer)
-}
-
-// OwnerStart starts a plan from Curator, approved by that act (§11). The
-// first member named is the requester; members must be people Curator has
-// seen from the connected Cinema, since membership is never invented. Each
-// is invited, not active: the owner's word is not their consent (§2), so
-// they count for nothing until their own binge_join accepts. The show is
-// added before the plan exists, so a show that cannot be added leaves no
-// plan behind and the owner can simply retry.
-func (s *Service) OwnerStart(ctx context.Context, in OwnerStartInput, approver string) (PlanView, error) {
-	if in.TmdbID <= 0 || len(in.Members) == 0 {
-		return PlanView{}, fmt.Errorf("%w: a show's tmdb id and at least one member are required", ErrInvalid)
+// Open turns binge on for a show: an approved plan, approved by that act,
+// with no requester and no members (OpenJoin). It waits, dormant and with
+// no clock, until a user of the connected Cinema joins from Cinema, and any
+// of them joins at once (§2). The show is added in the `binge` mode first
+// when Curator does not have it, so a show that cannot be added leaves no
+// plan behind and the owner can simply retry; a show Curator has is
+// switched to `binge` once its plan stands, so it wants exactly what the
+// plan admits (§8). Turning binge on for a show whose open plan Cinema
+// asked for answers that plan as a conflict: approve it instead.
+func (s *Service) Open(ctx context.Context, in OpenInput, approver string) (PlanView, error) {
+	if in.TmdbID <= 0 {
+		return PlanView{}, fmt.Errorf("%w: a show's tmdb id is required", ErrInvalid)
 	}
 	if err := s.validate(ctx, in.ApproveInput); err != nil {
 		return PlanView{}, err
 	}
 	conn, err := s.db.CinemaConnection(ctx)
 	if errors.Is(err, sqlite.ErrNotFound) || err == nil && conn.Issuer == "" {
-		return PlanView{}, fmt.Errorf("%w: connect Cinema first; members are Cinema people", ErrInvalid)
+		return PlanView{}, fmt.Errorf("%w: connect Cinema first; the people who binge join from Cinema", ErrInvalid)
 	}
 	if err != nil {
 		return PlanView{}, err
-	}
-	people, err := s.db.CinemaPeople(ctx, conn.Issuer)
-	if err != nil {
-		return PlanView{}, err
-	}
-	known := map[string]string{}
-	for _, p := range people {
-		known[p.UserID] = p.Name
-	}
-	now := s.now()
-	seen := map[string]bool{}
-	var members []domain.BingeMember
-	for i, om := range in.Members {
-		name, ok := known[om.UserID]
-		if !ok {
-			return PlanView{}, fmt.Errorf("%w: %q is not a Cinema person Curator has seen", ErrInvalid, om.UserID)
-		}
-		if seen[om.UserID] {
-			continue
-		}
-		seen[om.UserID] = true
-		if om.Name != "" {
-			name = om.Name
-		}
-		from := normalFrom(om.From)
-		m := domain.BingeMember{Issuer: conn.Issuer, UserID: om.UserID, Name: name, FromSeason: from.Season,
-			FromEpisode: from.Episode, JoinedBy: "approved", JoinedAt: now}
-		if i == 0 {
-			m.JoinedBy = "requester"
-		}
-		m.State = string(MemberInvited)
-		members = append(members, m)
 	}
 	item, added, err := s.addShow(ctx, in.TmdbID, in.ApproveInput)
 	if err != nil {
 		return PlanView{}, err
 	}
 	plan := defaultPlan(conn.Issuer, conn.Generation)
-	plan.TmdbID, plan.MediaItemID, plan.RequesterUserID, plan.RequesterName = in.TmdbID, item.ID, members[0].UserID, members[0].Name
-	plan, created, err := s.db.CreateBingePlan(ctx, plan, members[0], members[1:])
+	plan.TmdbID, plan.MediaItemID, plan.OpenJoin = in.TmdbID, item.ID, true
+	plan, created, err := s.db.CreateBingePlan(ctx, plan, domain.BingeMember{}, nil)
 	if err != nil {
 		return PlanView{}, err
 	}
@@ -278,14 +227,99 @@ func (s *Service) OwnerStart(ctx context.Context, in OwnerStartInput, approver s
 		return PlanView{}, fmt.Errorf("%w: the show already has an open plan", ErrConflict)
 	}
 	plan.AddedShow = added
+	// Opening approves bringing back what the owner had offloaded, as the
+	// dialog listed it (§6): that list, frozen now, and nothing offloaded
+	// later.
+	if err := s.freezeOffloaded(ctx, plan); err != nil {
+		return PlanView{}, err
+	}
 	approved, err := s.approveNew(ctx, plan, in.ApproveInput, approver)
 	if err != nil {
 		return PlanView{}, err
 	}
+	if !added {
+		if err := s.switchToBinge(ctx, item.ID); err != nil {
+			// The plan stands; the show keeps its own mode until the owner
+			// switches it, and the plan still admits its missing episodes.
+			s.log.Warn("binge: could not switch the show to the binge mode", "plan", approved.ID, "item", item.ID, "err", logging.SafeErr(err))
+		}
+	}
 	return s.view(ctx, approved, false)
 }
 
-// approveNew approves a plan OwnerStart has just created. Should that fail,
+// showOffloaded is every regular episode of the show the owner offloaded.
+func (s *Service) showOffloaded(ctx context.Context, itemID int64) ([]Ep, error) {
+	item, err := s.db.GetMediaItemFull(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+	var out []Ep
+	for _, e := range episodesOf(item, s.now()) {
+		if e.Offloaded {
+			out = append(out, e.Ep)
+		}
+	}
+	return out, nil
+}
+
+// freezeOffloaded records, for a plan being opened, the show's
+// owner-offloaded episodes as approved for re-acquiring (§6).
+func (s *Service) freezeOffloaded(ctx context.Context, plan domain.BingePlan) error {
+	eps, err := s.showOffloaded(ctx, plan.MediaItemID)
+	if err != nil || len(eps) == 0 {
+		return err
+	}
+	list := make([][2]int, 0, len(eps))
+	for _, e := range eps {
+		list = append(list, [2]int{e.Season, e.Episode})
+	}
+	return s.db.AddBingeReacquire(ctx, plan.ID, list)
+}
+
+// switchToBinge puts a show Curator already has into the `binge` mode,
+// monitored, so it wants exactly what its plan admits (§8).
+func (s *Service) switchToBinge(ctx context.Context, itemID int64) error {
+	if s.lib == nil {
+		return ErrUnavailable
+	}
+	current, err := s.db.GetMediaItemFull(ctx, itemID)
+	if err != nil {
+		return err
+	}
+	mode := domain.MonitorBinge
+	req := library.UpdateRequest{Monitor: &mode}
+	if !current.Monitored && !current.Offloaded() {
+		on := true
+		req.Monitored = &on
+	}
+	_, err = s.lib.UpdateItem(ctx, itemID, req)
+	return err
+}
+
+// ModeChanged is told when the owner changes a show's monitor mode from
+// one value to another. A show switched away from `binge` ends its
+// owner-opened plan: the mode is the toggle (§2, §8). Plans Cinema asked
+// for are unaffected; they never depended on the show's mode.
+func (s *Service) ModeChanged(ctx context.Context, itemID int64, from, to string) error {
+	if from != domain.MonitorBinge || to == domain.MonitorBinge {
+		return nil
+	}
+	plan, err := s.db.OpenBingePlanForShow(ctx, itemID, 0)
+	if errors.Is(err, sqlite.ErrNotFound) {
+		return nil
+	}
+	if err != nil || !plan.OpenJoin {
+		return err
+	}
+	defer s.lock(plan.ID)()
+	if plan, err = s.ownerPlan(ctx, plan.ID); err != nil || !Open(plan.State) {
+		return err
+	}
+	_, err = s.end(ctx, plan, EndOwner, "")
+	return err
+}
+
+// approveNew approves a plan Open has just created. Should that fail,
 // the plan is declined rather than left pending, so the show is free for a
 // retry.
 func (s *Service) approveNew(ctx context.Context, plan domain.BingePlan, in ApproveInput, approver string) (domain.BingePlan, error) {
@@ -296,7 +330,7 @@ func (s *Service) approveNew(ctx context.Context, plan domain.BingePlan, in Appr
 	}
 	if cur, gerr := s.db.GetBingePlan(ctx, plan.ID); gerr == nil && cur.State == StatePending {
 		cur.State, cur.Waiting, cur.EndedAt = StateDeclined, WaitingNone, s.now()
-		cur.DeclinedReason = "Curator could not approve the plan it started"
+		cur.DeclinedReason = "Curator could not turn binge on for the show"
 		if derr := s.db.SaveBingePlan(ctx, cur); derr != nil {
 			s.log.Warn("binge: could not decline an owner-started plan after its approval failed", "plan", plan.ID, "err", logging.SafeErr(derr))
 		}
@@ -524,6 +558,11 @@ type PlanDefaults struct {
 	// Reacquire is, for a pending plan named by id, the owner-offloaded
 	// episodes in its members' windows that approving it re-acquires (§6).
 	Reacquire []Ep `json:"reacquire"`
+	// Offloaded is, for a show Curator has and no plan named, every regular
+	// episode the owner offloaded. Turning binge on approves bringing them
+	// back as joiners' windows reach them (§6, §11), so the owner sees them
+	// before committing.
+	Offloaded []Ep `json:"offloaded"`
 }
 
 // Defaults answers PlanDefaults for a show by its tmdb id, under the
@@ -569,7 +608,14 @@ func (s *Service) Defaults(ctx context.Context, tmdbID, profileID, planID int64)
 		MediaItemID: plan.MediaItemID, RootFolderID: plan.RootFolderID, ProfileID: plan.ProfileID,
 		PauseDays: plan.PauseDays, Lookahead: plan.Lookahead, KeepAfter: plan.KeepAfter,
 		EpisodeBytes: s.episodeEstimate(ctx, plan), BudgetEstimate: s.Estimate(ctx, plan),
-		Reacquire: []Ep{},
+		Reacquire: []Ep{}, Offloaded: []Ep{},
+	}
+	if planID == 0 && plan.MediaItemID > 0 {
+		eps, err := s.showOffloaded(ctx, plan.MediaItemID)
+		if err != nil {
+			return PlanDefaults{}, err
+		}
+		d.Offloaded = append(d.Offloaded, eps...)
 	}
 	if planID > 0 && pending.State == StatePending {
 		// Approval adds a missing show first, so the plan may not name it yet.

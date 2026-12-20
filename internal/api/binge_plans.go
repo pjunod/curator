@@ -24,30 +24,13 @@ func (s *Server) CreateBingePlan(w http.ResponseWriter, r *http.Request) {
 	if !decodeHouseholdBody(w, r, &body) {
 		return
 	}
-	in := binge.OwnerStartInput{TmdbID: body.TmdbId}
-	for _, m := range body.Members {
-		om := binge.OwnerMember{UserID: m.UserId}
-		if m.Name != nil {
-			om.Name = *m.Name
-		}
-		if m.From != nil {
-			om.From = binge.Ep{Season: m.From.Season, Episode: m.From.Episode}
-		}
-		in.Members = append(in.Members, om)
-	}
+	in := binge.OpenInput{TmdbID: body.TmdbId}
 	in.ApproveInput = approveInput(body.RootFolderId, body.ProfileId, body.BudgetBytes, body.PauseDays)
-	plan, err := s.bingeService().OwnerStart(r.Context(), in, approverName(currentPrincipal(r)))
+	plan, err := s.bingeService().Open(r.Context(), in, approverName(currentPrincipal(r)))
 	s.writeBingePlan(w, plan, err)
 }
 
-func (s *Server) ListBingePeople(w http.ResponseWriter, r *http.Request) {
-	people, err := s.bingeService().People(r.Context())
-	if !s.bingeOwnerErr(w, err) {
-		writeJSON(w, http.StatusOK, people)
-	}
-}
-
-// GetBingeDefaults answers what an approval or an owner's start would
+// GetBingeDefaults answers what an approval or turning binge on would
 // freeze for a show, and the budget estimate, before the owner commits.
 func (s *Server) GetBingeDefaults(w http.ResponseWriter, r *http.Request, params apigen.GetBingeDefaultsParams) {
 	var profile, plan int64

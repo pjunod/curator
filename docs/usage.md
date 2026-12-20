@@ -1371,11 +1371,16 @@ the plan was decided elsewhere meanwhile, the review says so and stops
 offering a decision. A join that is not an accepted invitation can be
 approved or declined there, or later from **Review joins…**.
 
-**Start a binge…** (on the list, or on a show's page) starts a plan
-yourself: pick the show, the Cinema people Curator has seen watching
-(the first you pick is the requester), each person's first episode, and
-the same settings. The plan is approved by starting it, but each person is
-invited, not added: nothing is acquired until someone accepts in Cinema.
+**Binge is a show's toggle.** Turn it on from a show's **Binge plan**
+panel (**Turn binge on…**), or add a new series with **Binge** as its
+Episode monitoring in Add media (**Add a series to binge…** on the list
+opens it that way). The dialog shows the same settings as an approval and,
+for a show you have, the episodes you offloaded, which come back if a
+member needs them. Nobody is named: anyone in Cinema can join from the show
+in Cinema, at once, and nothing is acquired until someone does. The show
+wants only what the plan admits. Turn binge off with **Turn binge off…**
+on the panel, or by picking another Episode monitoring in **Edit**; either
+ends the plan and keeps its files as ordinary library files.
 
 A series page has a **Binge plan** panel. With an open plan it shows the
 lead, the trail, the window, how many people outside the plan are holding
@@ -1384,9 +1389,10 @@ state (ready, kept and why, downloading with progress, searching, waiting
 for space, offloaded, outside the window, not aired), marking the trail,
 the lead and whose next episode each is, and which offloaded episodes the
 approval re-acquires. **Budget and pause…** changes those two (saving one
-leaves the other as it was); **End plan…** ends it (downloads not yet imported are
-cancelled, its files stay as ordinary library files). Without an open plan
-the panel says how the last one ended and offers **Start a binge…**.
+leaves the other as it was); **End plan…** (**Turn binge off…** for binge
+you turned on) ends it (downloads not yet imported are cancelled, its files
+stay as ordinary library files). Without an open plan the panel says how
+the last one ended and offers **Turn binge on…**.
 
 Refresh preserves existing checkboxes. New episodes inherit the season's
 selection, constrained by the Future episodes date when applicable. Episodes

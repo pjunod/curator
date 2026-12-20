@@ -4491,15 +4491,16 @@ paths:
         "200": { description: The plans. }
     post:
       operationId: createBingePlan
-      summary: Start a plan in Curator, approved by that act (owner, ADR 0033 §11)
+      summary: Turn binge on for a show, approved by that act (owner, ADR 0033 §2, §11)
       description: >
-        Members are Cinema people Curator has seen in identified watch events
-        (GET /binge/people); the first is the requester. Each is `invited`,
-        not active: they count for nothing until their own `binge_join`
-        accepts, and until someone has, the plan is `dormant` with waiting
-        `invited` and no dormancy clock. The show is added to the library,
-        unmonitored, when Curator does not have it, before the plan is
-        created, so a show that cannot be added leaves no plan behind.
+        An owner-opened plan (`openJoin`): no requester and no members. It is
+        `dormant` with waiting `join` and no dormancy clock until a user of
+        the connected Cinema joins from Cinema, and any of them joins at
+        once; it ends when the owner ends it or switches the show out of the
+        `binge` mode, never for having no members. A show Curator does not
+        have is added in the `binge` mode before the plan is created, so a
+        show that cannot be added leaves no plan behind; a show Curator has
+        is switched to `binge` once the plan stands.
       requestBody:
         required: true
         content:
@@ -4507,7 +4508,7 @@ paths:
             schema: { $ref: '#/components/schemas/BingePlanStart' }
       responses:
         "200": { description: The approved plan. }
-        "400": { description: No members, an unknown person, or an invalid policy value. }
+        "400": { description: No show, no Cinema connection, or an invalid policy value. }
         "409": { description: The show already has an open plan. }
         "503": { description: The show could not be added to the library. }
   /binge/defaults:
@@ -4522,7 +4523,9 @@ paths:
         under the profile given or the default one. With `planId`, a
         pending plan of that show, `reacquire` lists the episodes the owner
         offloaded inside its members' windows, which approving it
-        re-acquires (§6); otherwise it is empty.
+        re-acquires (§6); otherwise it is empty. Without `planId`, for a
+        show Curator has, `offloaded` lists every regular episode the owner
+        offloaded, which turning binge on lets joiners' windows bring back.
       parameters:
         - { name: tmdbId, in: query, required: true, schema: { type: integer, format: int64, minimum: 1 } }
         - { name: profileId, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
@@ -4531,16 +4534,6 @@ paths:
         "200": { description: The defaults and estimate. }
         "400": { description: No show, an unknown profile, or a plan for another show. }
         "404": { description: No such plan. }
-  /binge/people:
-    get:
-      operationId: listBingePeople
-      summary: Cinema people seen in identified watch events (owner)
-      description: >
-        Who an owner-started plan can name: (user id, current name, last
-        seen) from the connected Cinema's identified watches. Empty without a
-        Cinema connection.
-      responses:
-        "200": { description: The people. }
   /binge/plans/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
@@ -4645,7 +4638,7 @@ paths:
         contract §4.8): `binge_start`, `binge_join`, `binge_leave`,
         `binge_end`, `holder` and `binge_sync` answer the plan's `state`;
         `binge_status` is a direct read of a show's plan, or of the asker's
-        plans (those they are invited to marked `invited: true`) and
+        plans, the owner-opened plans they may join (`open_plans`) and
         `plan_shows` when no show ids are given.
       requestBody:
         required: true
@@ -7675,9 +7668,8 @@ components:
         invitation:
           type: string
           description: >
-            binge_join only. The invitation id being accepted. A person the
-            owner invited when starting the plan in Curator accepts by joining
-            without one.
+            binge_join only. The invitation id being accepted. A join to an
+            owner-opened plan needs none.
         holder_ref:
           type: string
           description: holder only. Cinema's HMAC of the plan and the user; names no one.
@@ -7733,19 +7725,9 @@ components:
 
     BingePlanStart:
       type: object
-      required: [tmdbId, members]
+      required: [tmdbId]
       properties:
         tmdbId: { type: integer, format: int64, minimum: 1 }
-        members:
-          type: array
-          minItems: 1
-          items:
-            type: object
-            required: [userId]
-            properties:
-              userId: { type: string }
-              name: { type: string }
-              from: { $ref: '#/components/schemas/BingeEpisodeRef' }
         rootFolderId: { type: integer, format: int64, minimum: 0 }
         profileId: { type: integer, format: int64, minimum: 0 }
         budgetBytes: { type: integer, format: int64, minimum: 0 }

@@ -17,6 +17,7 @@ import (
 	"github.com/pjunod/monarr/internal/domain/downloadpriority"
 	"github.com/pjunod/monarr/internal/domain/mediainfo"
 	"github.com/pjunod/monarr/internal/domain/quality"
+	"github.com/pjunod/monarr/internal/infra/logging"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
 )
@@ -587,6 +588,12 @@ func (s *Server) UpdateLibraryItem(w http.ResponseWriter, r *http.Request, id in
 	}
 	setDownloadPriority := body.DownloadPriority != nil ||
 		(body.InheritDownloadPriority != nil && *body.InheritDownloadPriority)
+	var previousMode string
+	if monitor != nil {
+		if before, err := s.deps.Store.GetMediaItemFull(r.Context(), id); err == nil {
+			previousMode = before.Monitor
+		}
+	}
 	item, err := s.deps.Library.UpdateItem(r.Context(), id, library.UpdateRequest{
 		Monitored:           body.Monitored,
 		Monitor:             monitor,
@@ -603,6 +610,15 @@ func (s *Server) UpdateLibraryItem(w http.ResponseWriter, r *http.Request, id in
 		}
 		s.libraryErr(w, err)
 		return
+	}
+	// The binge mode is the show's binge toggle: switching out of it ends
+	// the plan the owner opened (ADR 0033 §2, §8).
+	if monitor != nil {
+		if err := s.bingeService().ModeChanged(r.Context(), id, previousMode, *monitor); err != nil {
+			s.deps.Log.Warn("library: could not end the show's binge plan after its mode changed", "item", id, "err", logging.SafeErr(err))
+			writeError(w, http.StatusInternalServerError, "the monitoring mode changed, but the show's binge plan could not be ended: end it from its Binge plan panel")
+			return
+		}
 	}
 	// Monitoring and profile edits change what is wanted.
 	if s.deps.Acquisition != nil {

@@ -1,6 +1,6 @@
 # ADR 0033 — Binge plans: acquire ahead of a named group, offload behind it
 
-**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0; acquisition built in 0.63.0; offload built in 0.64.0; screens built in 0.65.0; Runner priority built in 0.66.0) · **Date:** 2026-12-13 ·
+**Status:** accepted (phase 1 built in 0.60.2; plans core in 0.61.0; acquisition built in 0.63.0; offload built in 0.64.0; screens built in 0.65.0; Runner priority built in 0.66.0; binge as the show's toggle, amended 2026-12-19) · **Date:** 2026-12-13 ·
 **Contract:** [binge](../PIPELINE_CONTRACT.md#48-binge--watch-signals-and-binge_status-proposed) (section 4.8)
 
 **Amends:** [ADR 0028](0028-offload.md) (a second automatic starter of
@@ -85,21 +85,33 @@ open means not `ended` or `declined`.
   `binge_leave` when a user leaves, and when a Cinema user is deleted.
 - **Ending.** A plan ends when no active or paused member remains. It is
   `dormant` while members remain but none is active.
-- *Amended during build: owner-started plans invite.* An owner who starts a
-  plan in Curator (§11) names Cinema people Curator has seen in identified
-  watch events. Naming is not consent, so each named person is `invited`:
-  - An invited member counts for nothing (trail, window, pause clock, holds)
-    until they accept.
-  - Their own `binge_join` for that plan makes them active at once. It needs
-    no owner OK and uses no invitation slot.
-  - `binge_status` without show ids lists the plans the asker is invited
-    to, marked `invited: true`, so Cinema can offer them.
-  - Until a member is active, the plan is `dormant` with waiting `invited`.
-    The 30- and 90-day dormancy clocks start only once someone has accepted
-    at least once (`accepted_at`), so an unanswered invitation never ends the
-    plan.
-  - A plan with invited members remaining is not ended for having no
-    members.
+- *Amended 2026-12-19: binge is the show's toggle; the owner opens a plan
+  and names no one.* This replaces the owner-started invitations built in
+  0.65.0. Those named Cinema people from watch history, and Cinema sends a
+  non-member's named watches only when its server-wide setting is on, so the
+  list was usually empty and no plan could start. Naming people was also
+  weaker consent than letting them join.
+  - **Opening.** The owner turns binge on for a show: in Add media, with
+    Binge as the series' monitoring, or with the toggle on the show's page.
+    That approves a plan with no requester and no members (`open_join`).
+    From the show's page the settings and defaults are shown first (§11);
+    Add media opens it under the defaults, which the show's page changes.
+  - **A fourth way in.** Any user of the plan's Cinema connection who sends
+    `binge_join` for an opened plan is an active member at once. The owner's
+    act of opening it is the standing approval of joins, and of their
+    backfill (§6, §11). The budget and pause days bound what that costs.
+  - **Waiting.** With no active or paused member the plan is `dormant` with
+    waiting `join` and no dormancy clock, however long it waits.
+  - **Ending.** An opened plan is never ended for having no members or for
+    dormancy. The owner ends it, by switching the show out of the `binge`
+    mode or from its page, or completion does (§7).
+  - **Discovery.** `binge_status` without show ids lists the opened plans
+    the asker is not in under a separate `open_plans` key, so Cinema can
+    offer them without mistaking them for the asker's own.
+  - **Gap.** The owner has no way to remove one member; ending the plan is
+    the recourse against an unwanted joiner.
+  - **Migration.** Plans that had invitees become opened plans, and the
+    invitees are removed; none of them had consented.
 - **No Curator account is needed:** a member is a Cinema person. A Curator
   account linked to that identity (ADR 0030) sees the plan in its requests
   view, and linking grants nothing more.
@@ -277,6 +289,10 @@ and that rule applies again.
 - **Owner-offloaded episodes.** For a show already in the library, the
   approval lists any episodes the owner offloaded that fall inside a member's
   window. Approving re-acquires them, as ADR 0030 requires.
+  - *Amended 2026-12-19:* opening a plan (§2) lists every regular episode
+    the owner offloaded from the show, and approves re-acquiring any of
+    them that a joiner's window reaches. Episodes offloaded after opening
+    are not on that list.
 - **Cinema** shows the budget only as `waiting: space`, never in bytes.
 
 ### 7. States
@@ -380,6 +396,10 @@ So a plan adds:
     plan admits only the episodes in the window that are missing.
   - When a plan ends, the show stays in `binge` and wants nothing more, until
     the owner picks another mode.
+  - *Amended 2026-12-19:* the mode is also the owner's toggle. Opening a
+    plan for a show Curator has switches it to `binge`; switching a show
+    out of `binge` ends the plan the owner opened. Plans Cinema asked for
+    never depended on the show's mode and are not ended by a mode change.
 
 ### 9. Runner priority: reconciled, never forced
 
@@ -507,7 +527,8 @@ same webhook.
   with the window, bounded by the budget, which a frozen episode list cannot
   express.
 - **What needs the owner again:**
-  - a join that is not an accepted invitation;
+  - a join that is not an accepted invitation, unless the owner opened the
+    plan (§2);
   - a larger budget;
   - another root or profile.
 
@@ -520,6 +541,9 @@ same webhook.
 - **A plan the owner starts** in Curator, or from Cinema while signed in as a
   Cinema user linked to an active Curator owner account, is approved by that
   act. The settings and defaults are still shown first.
+  - *Amended 2026-12-19:* starting in Curator is opening the plan (§2): it
+    freezes no requester and no invitation count. Add media opens it under
+    the defaults; the show's page shows them first.
 
 ## Phases
 

@@ -1,7 +1,7 @@
 // What the owner's binge screens say about a plan (ADR 0033). Everything
 // here is a pure reading of the owner's plan view, so the screens and their
 // tests agree on one wording.
-import { fmtBytes, type BingeEp, type BingeEpisode, type BingeMember, type BingePlan, type SeasonInfo } from './api'
+import { fmtBytes, type BingeEp, type BingeEpisode, type BingeMember, type BingePlan } from './api'
 
 export const GIB = 1024 ** 3
 
@@ -87,7 +87,6 @@ export function memberFrom(m: Pick<BingeMember, 'fromSeason' | 'fromEpisode'>): 
 export const MEMBER_STATE_LABELS: Record<string, string> = {
   active: 'Watching',
   paused: 'Paused',
-  invited: 'Invited',
   pending: 'Asked to join',
   left: 'Left',
   declined: 'Join declined',
@@ -109,7 +108,7 @@ export function waitingText(plan: Pick<BingePlan, 'waiting' | 'waitingFor' | 'me
         ? `Waiting for the group: ${listNames(who)} ${who.length === 1 ? 'has' : 'have'} to catch up before the lead moves on.`
         : 'Waiting for the group to catch up before the lead moves on.'
     }
-    case 'invited': return 'Waiting for invited people to accept in Cinema. Nothing is acquired until someone does.'
+    case 'join': return 'Binge is on and waiting for someone to join from Cinema. Nothing is acquired until someone does.'
     case 'floor': return "Waiting for space: the plan's storage is below its free-space floor."
     case 'pack_over_budget': return 'Waiting: only a season pack was found, and it does not fit the budget.'
     case 'library_blocked': return 'Waiting: the library refused the import at its destination; Curator searches again daily.'
@@ -225,27 +224,6 @@ export function bySeason(episodes: BingeEpisode[]): { season: number; episodes: 
     group.episodes.push(e)
   }
   return out
-}
-
-/** Regular episodes a member can start from (specials never join a plan). */
-export function startChoices(seasons: SeasonInfo[] | undefined): BingeEp[] {
-  const out: BingeEp[] = []
-  for (const s of [...(seasons ?? [])].sort((a, b) => a.number - b.number)) {
-    if (s.number < 1) continue
-    for (const e of [...s.episodes].sort((a, b) => a.episodeNumber - b.episodeNumber)) {
-      out.push({ season: s.number, episode: e.episodeNumber })
-    }
-  }
-  return out
-}
-
-export function epKey(e: BingeEp): string {
-  return `${e.season}:${e.episode}`
-}
-
-export function parseEpKey(key: string): BingeEp {
-  const [season, episode] = key.split(':').map(Number)
-  return { season: season || 1, episode: episode || 1 }
 }
 
 /** Whole GiB, the unit budgets are read and typed in. */

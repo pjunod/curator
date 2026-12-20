@@ -907,9 +907,11 @@ is dropped and answered `{"matched":true,"applied":false}`.
 are answered with the plan's `state`. Unlike a watch, a plan event whose
 identity cannot be verified against the connected Cinema is refused with
 `403`: members are Cinema identities and never match by name. The owner
-decides plans at `/api/v1/binge/plans`, and can start one there for
-Cinema people seen in identified watches (`/api/v1/binge/people`), who are
-invited and accept by sending `binge_join`. Since 0.63.0 an approved plan
+decides plans at `/api/v1/binge/plans`, and can turn binge on for a show
+there: a plan with no requester that any user of the connected Cinema joins
+by sending `binge_join` (`"open": true` on `binge_status`; amended
+2026-12-19, replacing the 0.65.0 invitations and `/api/v1/binge/people`).
+Since 0.63.0 an approved plan
 acquires the episodes in its window, within its budget, and `binge_status`
 reports every episode's state. Since 0.64.0 it offloads its own files behind
 the group, only where a `binge_sync` snapshot under an hour old for every

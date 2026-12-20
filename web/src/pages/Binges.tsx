@@ -1,7 +1,7 @@
 // Every binge plan (ADR 0033), open or ended, with what each waits for.
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { ActionNotice, focusActionTrigger } from '../ActionDialog'
 import { listBingePlans, type BingePlan } from '../api'
 import {
@@ -11,13 +11,12 @@ import { currentMembers, filterPlans, isOpenPlan, isSetTime, memberFrom, waiting
 
 export function PlanMembers({ plan }: { plan: BingePlan }) {
   const list = currentMembers(plan)
-  if (list.length === 0) return <span className="muted">No members</span>
+  if (list.length === 0) return <span className="muted">{plan.openJoin ? 'No one has joined yet' : 'No members'}</span>
   return (
     <ul className="binge-members" aria-label={`${planTitle(plan)} members`}>
       {list.map((m) => (
         <li key={m.id} className={`binge-member binge-member-${m.state}`}>
           <span className="binge-member-who"><strong>{m.name || 'Unnamed Cinema user'}</strong> · {memberFrom(m)}</span>
-          {m.state === 'invited' && <span className="pill pill-outline">Invited, not yet accepted</span>}
           {m.state === 'pending' && <span className="pill pill-warning">Asked to join</span>}
           {m.state === 'paused' && <span className="pill pill-warning">Paused</span>}
         </li>
@@ -64,6 +63,7 @@ export function BingesPage() {
   const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans, refetchInterval: 30_000 })
   const [filter, setFilter] = useState<PlanFilter>('open')
   const actions = usePlanActions()
+  const navigate = useNavigate()
   const all = plans.data ?? []
   const openCount = all.filter(isOpenPlan).length
   const shown = filterPlans(all, filter)
@@ -72,12 +72,13 @@ export function BingesPage() {
       <header className="page-head">
         <h1>Binges</h1>
         <div className="head-actions">
-          <button onClickCapture={focusActionTrigger} onClick={() => actions.open('start')}>Start a binge…</button>
+          <button onClick={() => void navigate({ to: '/add', search: { kind: 'series', monitor: 'binge' } })}>Add a series to binge…</button>
         </div>
       </header>
       <p className="muted">
-        A binge plan keeps the next few episodes of a show ready for the people watching it and offloads what all of them
-        have seen, within a budget. Cinema users ask for plans; you approve them here, or start one yourself.
+        A binge keeps the next few episodes of a show ready for the people watching it and offloads what all of them have
+        seen, within a budget. Turn it on for a show you have from its page, or add a new series with Binge as its
+        monitoring; anyone in Cinema can then join it. Plans Cinema users ask for wait here for your approval.
       </p>
       {actions.notice && <ActionNotice revision={actions.notice.at}>{actions.notice.text}</ActionNotice>}
       <div className="tabs binge-tabs" role="group" aria-label="Which plans">

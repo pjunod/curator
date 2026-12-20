@@ -641,8 +641,9 @@ func (s *Service) onEnded(ctx context.Context, plan domain.BingePlan) {
 }
 
 // listOwnerOffloaded records, for the owner's approval, the episodes the
-// owner offloaded that fall inside a member's window (§6, §11), counting
-// invited members as if they had accepted: approving re-acquires them.
+// owner offloaded that fall inside an active member's window (§6, §11):
+// approving, or approving a join, re-acquires them. (Opening a plan
+// freezes the show's whole offloaded list instead; freezeOffloaded.)
 // Episodes the plan acquired itself need no listing. The caller holds the
 // plan's lock.
 func (s *Service) listOwnerOffloaded(ctx context.Context, plan domain.BingePlan) error {
@@ -658,7 +659,7 @@ func (s *Service) listOwnerOffloaded(ctx context.Context, plan domain.BingePlan)
 }
 
 // ownerOffloadedInWindow is what listOwnerOffloaded lists: the offloaded
-// episodes inside the window of the plan's active and invited members that
+// episodes inside the window of the plan's active members that
 // the plan has not acquired itself, in window order. The approval preview
 // shows the same list before the owner commits.
 func (s *Service) ownerOffloadedInWindow(ctx context.Context, plan domain.BingePlan) ([]Ep, error) {
@@ -669,14 +670,7 @@ func (s *Service) ownerOffloadedInWindow(ctx context.Context, plan domain.BingeP
 	if err != nil {
 		return nil, err
 	}
-	in := ev.in
-	in.Members = slices.Clone(in.Members)
-	for i, m := range in.Members {
-		if m.State == MemberInvited || m.State == MemberActive {
-			in.Members[i].State = MemberActive
-		}
-	}
-	res := Compute(in)
+	res := Compute(ev.in)
 	targets, err := s.db.BingeTargets(ctx, plan.ID)
 	if err != nil {
 		return nil, err

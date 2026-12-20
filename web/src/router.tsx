@@ -280,6 +280,8 @@ interface AddSearch {
   bookType?: 'ebook' | 'audiobook'
   q?: string
   kind?: MediaKind
+  /** binge: open with Binge as the series' monitoring (from the Binges page). */
+  monitor?: 'binge'
 }
 
 const addRoute = createRoute({
@@ -291,6 +293,7 @@ const addRoute = createRoute({
     preview: parsePreviewKey(search.preview) ? String(search.preview) : undefined,
     bookType: search.bookType === 'ebook' || search.bookType === 'audiobook' ? search.bookType : undefined,
     q: typeof search.q === 'string' ? search.q : undefined,
+    monitor: search.monitor === 'binge' ? 'binge' : undefined,
     kind:
       search.kind === 'movie' || search.kind === 'series' || search.kind === 'book'
         ? search.kind

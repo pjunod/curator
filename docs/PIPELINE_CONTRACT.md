@@ -942,9 +942,9 @@ as *asked*, and learns the result through `binge_status`.
   - With an `invitation` id: accepts the invitation, if the approval allows
     one more.
   - From a paused member: they become active again, and `from` may move.
-  - From a person the owner invited when starting the plan in curator: they
-    accept and become active at once, with no owner decision and no
-    invitation used.
+  - For a plan the owner opened (`"open": true` on `binge_status`): anyone
+    on the connection becomes active at once, with no owner decision and no
+    invitation used. Opening it was the owner's approval (ADR 0033 §2).
   - From anyone else: a join request, `pending_approval` until the owner says
     yes.
 - **`binge_leave`** takes effect at once and is always allowed. Cinema also
@@ -999,6 +999,10 @@ plan for that show:
 
 **Field values:**
 
+- **`open`:** true when the owner turned binge on for the show (ADR 0033
+  §2): anyone on the connection joins at once. Such a plan has no requester,
+  so `requested_by` is null. *(Amended 2026-12-19; the `invited` field and
+  `waiting: invited` of 0.65.0 are gone.)*
 - **Episode `state`:**
   - `offloaded`
   - `kept`, with a `reason`:
@@ -1038,8 +1042,8 @@ plan for that show:
     the episode is searched again only daily (added in curator 0.63.0)
   - `group`, with `waiting_for` naming the members the episode after the
     trail still waits for
-  - `invited`: an owner-started plan with no active member yet, whose
-    invited members have not accepted (state `dormant`)
+  - `join`: a plan the owner opened that nobody is in (state `dormant`).
+    Anyone on the connection may join it.
 - **Bytes are never included.**
 - **`members` and `waiting_for`** are included only when the asker is a
   member, the requester or a cinema admin (`"admin": true` on the read).
@@ -1050,11 +1054,12 @@ plan for that show:
 - Without a plan, it answers `{"matched": true, "state": "none", "defaults":
   {"lookahead":3,"keep_after":1,"pause_days":21}}` for the start dialog.
 - Without `tmdb`, it answers `{"matched": true, "state": "ok", "plans": [...],
-  "plan_shows": [...]}`:
-  - `plans` holds the asker's open plans in the short form (no `episodes`),
-    including plans the owner started in Curator and invited them to, marked
-    `"invited": true`. Their `binge_join` for such a plan (no `invitation`
-    needed) accepts at once, without the owner.
+  "open_plans": [...], "plan_shows": [...]}`:
+  - `plans` holds the asker's open plans in the short form (no `episodes`).
+  - `open_plans` (added 2026-12-19) holds, in the same form, the plans the
+    owner opened that the asker is not in. Their `binge_join` for one of
+    those (no `invitation` needed) makes them a member at once, without
+    the owner.
   - `plan_shows` holds the ids of every open plan's show. Cinema needs them
     to apply the consent rule and to know when to send `holder`.
 

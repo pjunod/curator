@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { plan } from './binge.fixtures'
 import {
-  approveBlocked, editPatch, endText, episodeText, estimateText, filterPlans, offloadWaiting, planForShow, startChoices,
+  approveBlocked, editPatch, endText, episodeText, estimateText, filterPlans, offloadWaiting, planForShow,
   usage, waitingOnOwner, waitingText,
 } from './bingeView'
 import { member } from './binge.fixtures'
@@ -12,7 +12,7 @@ describe('binge plan wording', () => {
       'Waiting for the group: Mia has to catch up before the lead moves on.')
     expect(waitingText(plan({ waiting: 'group', waitingFor: ['u-mia', 'u-sam'] }))).toContain('Mia and Sam have to catch up')
     expect(waitingText(plan({ waiting: 'space' }))).toContain('at its budget')
-    expect(waitingText(plan({ waiting: 'invited' }))).toContain('accept in Cinema')
+    expect(waitingText(plan({ waiting: 'join' }))).toContain('join from Cinema')
     expect(waitingText(plan())).toBe('')
   })
 
@@ -74,16 +74,6 @@ describe('binge plan lists', () => {
     // A pending plan for a show Curator did not have yet matches by tmdb.
     expect(planForShow([plan({ id: 5, mediaItemId: 0 })], 12, 95396)?.id).toBe(5)
     expect(planForShow(plans, 50, 50)).toBeUndefined()
-  })
-
-  it('offers regular episodes only as starting points', () => {
-    const ep = (s: number, e: number) => ({ id: s * 100 + e, seasonNumber: s, episodeNumber: e, title: '', airDate: '', monitored: false, hasFile: false })
-    const choices = startChoices([
-      { number: 2, monitored: false, episodes: [ep(2, 1)] },
-      { number: 0, monitored: false, episodes: [ep(0, 1)] },
-      { number: 1, monitored: false, episodes: [ep(1, 2), ep(1, 1)] },
-    ])
-    expect(choices).toEqual([{ season: 1, episode: 1 }, { season: 1, episode: 2 }, { season: 2, episode: 1 }])
   })
 })
 

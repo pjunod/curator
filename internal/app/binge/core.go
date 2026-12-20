@@ -85,10 +85,6 @@ const (
 	MemberPaused   MemberState = "paused"
 	MemberLeft     MemberState = "left"
 	MemberDeclined MemberState = "declined" // a join the owner refused
-	// MemberInvited: named by the owner when starting a plan from Curator,
-	// not yet accepted. An invited member counts for nothing (trail, window,
-	// pause, holds) until their own binge_join makes them active.
-	MemberInvited MemberState = "invited"
 )
 
 // Member is one plan member with their watches of this show. Only identified
@@ -814,8 +810,9 @@ const (
 	WaitingApproval = "approval"
 	WaitingSpace    = "space"
 	WaitingGroup    = "group"
-	// WaitingInvited: no member is active and some are still invited.
-	WaitingInvited = "invited"
+	// WaitingJoin: an owner-opened plan nobody is in yet, or any more,
+	// waits for a user of its Cinema to join.
+	WaitingJoin = "join"
 )
 
 // Waiting answers the budget's waiting reason (§3, §6). At the budget, when
@@ -920,11 +917,14 @@ const (
 
 // Lifecycle is what decides a plan's next state.
 type Lifecycle struct {
-	State                   string
-	Active, Paused, Invited int
+	State          string
+	Active, Paused int
+	// Open: the owner turned binge on for the show (OpenJoin). Only the owner
+	// ends it, by turning binge off, or completion does: it is never ended
+	// for having no members or for dormancy (§2, §7).
+	Open bool
 	// Accepted: some member has been active at least once. Until then the
-	// dormancy clocks do not run, so an owner-started plan nobody has
-	// accepted yet never ends for dormancy.
+	// dormancy clocks do not run.
 	Accepted     bool
 	Complete     bool
 	CaughtUp     bool
@@ -952,11 +952,11 @@ func (l Lifecycle) Advance() Transition {
 	switch {
 	case !Open(l.State):
 		return t
-	case l.Active+l.Paused+l.Invited == 0:
+	case l.Active+l.Paused == 0 && !l.Open:
 		return Transition{State: StateEnded, EndReason: EndNoMembers}
 	case l.State == StatePending:
 		return t
-	case l.Active == 0 && !l.Accepted:
+	case l.Active == 0 && (!l.Accepted || l.Paused == 0):
 		return Transition{State: StateDormant}
 	case l.Active == 0:
 		since := l.DormantSince
@@ -964,7 +964,7 @@ func (l Lifecycle) Advance() Transition {
 			since = l.Now
 		}
 		dormant := l.Now.Sub(since)
-		if dormant >= DormantEnd {
+		if dormant >= DormantEnd && !l.Open {
 			return Transition{State: StateEnded, EndReason: EndDormant}
 		}
 		return Transition{State: StateDormant, DormantSince: since, Prompt: dormant >= DormantPrompt}

@@ -2635,7 +2635,7 @@ export const getHouseholdShelf=(kind:'movie'|'series',tmdbId:number,shelf:'relat
 
 export interface BingeEp { season: number; episode: number }
 export type BingePlanState = 'pending_approval' | 'active' | 'caught_up' | 'dormant' | 'complete' | 'ended' | 'declined'
-export type BingeMemberState = 'pending' | 'active' | 'paused' | 'left' | 'declined' | 'invited'
+export type BingeMemberState = 'pending' | 'active' | 'paused' | 'left' | 'declined'
 export interface BingeMember {
   id: number
   planId: number
@@ -2690,6 +2690,8 @@ export interface BingePlan {
   endReason?: string
   endedBy?: string
   declinedReason?: string
+  /** The owner turned binge on for the show: no requester, anyone in Cinema joins at once. */
+  openJoin: boolean
   createdAt: string
   updatedAt: string
   members: BingeMember[] | null
@@ -2703,7 +2705,6 @@ export interface BingePlan {
   episodes?: BingeEpisode[]
   holders: number
 }
-export interface BingePerson { userId: string; name: string; lastSeen: string }
 export interface BingeDefaults {
   mediaItemId: number
   rootFolderId: number
@@ -2715,16 +2716,16 @@ export interface BingeDefaults {
   budgetEstimate: number
   /** With a pending plan's id: the owner-offloaded episodes approving re-acquires. */
   reacquire: BingeEp[]
+  /** Without a plan id, for a show Curator has: every episode the owner offloaded, which joiners may bring back. */
+  offloaded: BingeEp[]
 }
 export interface BingePolicy { rootFolderId?: number; profileId?: number; budgetBytes?: number; pauseDays?: number }
 export interface BingeStart extends BingePolicy {
   tmdbId: number
-  members: { userId: string; name?: string; from?: BingeEp }[]
 }
 
 export const listBingePlans = () => get<BingePlan[]>('/binge/plans')
 export const getBingePlan = (id: number) => get<BingePlan>(`/binge/plans/${id}`)
-export const listBingePeople = () => get<BingePerson[]>('/binge/people')
 export const getBingeDefaults = (tmdbId: number, profileId = 0, planId = 0) =>
   get<BingeDefaults>(`/binge/defaults?tmdbId=${tmdbId}${profileId > 0 ? `&profileId=${profileId}` : ''}${planId > 0 ? `&planId=${planId}` : ''}`)
 export const createBingePlan = (body: BingeStart) => send<BingePlan>('POST', '/binge/plans', body)

@@ -378,65 +378,94 @@ func TestApprovalValidatesRootAndProfile(t *testing.T) {
 	}
 }
 
-func TestOwnerStartNamesSeenPeople(t *testing.T) {
+func TestOpenPlanAnyoneJoins(t *testing.T) {
 	c, db := newService(t)
 	item := show(t, db, false)
-	if _, err := db.ApplyPlurxWatchEvent(t.Context(), sqlite.PlurxWatchEvent{Kind: sqlite.WatchWatched, MediaItemID: item,
-		Issuer: issuer, UserID: "mia", Username: "Mia", Season: 1, Episode: 1, At: c.at, Seq: 1}); err != nil {
-		t.Fatal(err)
-	}
-	people, err := c.People(t.Context())
-	if err != nil || len(people) != 1 || people[0].Name != "Mia" {
-		t.Fatalf("people = %+v %v", people, err)
-	}
-	if _, err := c.OwnerStart(t.Context(), OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "ghost"}}}, "Paul"); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("unknown person: %v", err)
-	}
-	v, err := c.OwnerStart(t.Context(), OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "mia", From: Ep{1, 2}}}}, "Paul")
-	// Named is not consent: mia is invited, and a plan nobody has accepted
-	// is dormant, waiting for them, with no dormancy clock running.
-	if err != nil || v.State != StateDormant || v.Waiting != WaitingInvited || !v.DormantSince.IsZero() ||
-		v.ApprovedBy != "Paul" || v.RequesterUserID != "mia" || v.AddedShow || v.Members[0].State != string(MemberInvited) {
-		t.Fatalf("owner start: %+v %v", v.BingePlan, err)
+	v, err := c.Open(t.Context(), OpenInput{TmdbID: 7}, "Paul")
+	// Turning binge on names nobody: an approved plan with no requester and
+	// no members, dormant and waiting for a join, with no dormancy clock.
+	if err != nil || !v.OpenJoin || v.MediaItemID != item || v.State != StateDormant || v.Waiting != WaitingJoin ||
+		!v.DormantSince.IsZero() || v.ApprovedBy != "Paul" || v.RequesterUserID != "" || len(v.Members) != 0 {
+		t.Fatalf("open: %+v %v", v.BingePlan, err)
 	}
 	c.at = c.at.Add(200 * 24 * time.Hour)
-	c.reconcile(t, v.ID)
+	if err := c.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := db.GetBingePlan(t.Context(), v.ID); p.State != StateDormant || p.Waiting != WaitingJoin {
+		t.Fatalf("open plan after 200 days: %+v", p)
+	}
+	// Cinema offers it to someone who is not in it, marked open.
 	st, err := c.PersonStatus(t.Context(), Person{Issuer: issuer, UserID: "mia"})
 	plans, _ := st["plans"].([]map[string]any)
-	if err != nil || len(plans) != 1 || plans[0]["invited"] != true || plans[0]["state"] != StateDormant || plans[0]["waiting"] != WaitingInvited {
-		t.Fatalf("invited status after 200 days: %+v %v", st, err)
+	joinable, _ := st["open_plans"].([]map[string]any)
+	if err != nil || len(plans) != 0 || len(joinable) != 1 || joinable[0]["open"] != true || joinable[0]["requested_by"] != nil {
+		t.Fatalf("open plan status: %+v %v", st, err)
 	}
-	// Her own join accepts: active at once, no owner decision, no slot.
-	plan, err := c.Join(t.Context(), JoinRequest{Person: Person{Issuer: issuer, UserID: "mia"}, PlanID: v.ID})
-	if err != nil || plan.State != StateCaughtUp || plan.Waiting != WaitingNone || plan.InvitationsUsed != 0 || plan.AcceptedAt.IsZero() {
-		t.Fatalf("invited join: %+v %v", plan, err)
+	// Her join is active at once: no owner decision, no invitation.
+	plan, err := c.Join(t.Context(), JoinRequest{Person: Person{Issuer: issuer, UserID: "mia", Name: "Mia"}, PlanID: v.ID})
+	if err != nil || plan.State != StateActive || plan.Waiting != WaitingNone || plan.AcceptedAt.IsZero() {
+		t.Fatalf("open join: %+v %v", plan, err)
 	}
-	if _, err := c.OwnerStart(t.Context(), OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "mia"}}}, "Paul"); !errors.Is(err, ErrConflict) {
+	members, _ := db.BingeMembers(t.Context(), v.ID)
+	if len(members) != 1 || members[0].State != string(MemberActive) || members[0].JoinedBy != "approved" {
+		t.Fatalf("members = %+v", members)
+	}
+	// Everyone leaving does not end it: it waits for the next join.
+	plan, err = c.Leave(t.Context(), Person{Issuer: issuer, UserID: "mia"}, v.ID)
+	if err != nil || plan.State != StateDormant || plan.Waiting != WaitingJoin || !plan.DormantSince.IsZero() {
+		t.Fatalf("after the last member left: %+v %v", plan, err)
+	}
+	if _, err := c.Open(t.Context(), OpenInput{TmdbID: 7}, "Paul"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second plan for the show: %v", err)
+	}
+	// Switching the show out of binge is turning it off.
+	// Only a change away from binge counts: another mode edit, or one
+	// into binge, leaves the plan alone.
+	if err := c.ModeChanged(t.Context(), item, "all", "binge"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ModeChanged(t.Context(), item, "all", "future"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := db.GetBingePlan(t.Context(), v.ID); !Open(p.State) {
+		t.Fatalf("a mode edit that never left binge ended the plan: %+v", p)
+	}
+	if err := c.ModeChanged(t.Context(), item, "binge", "all"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := db.GetBingePlan(t.Context(), v.ID); p.State != StateEnded || p.EndReason != EndOwner {
+		t.Fatalf("after switching out of binge: %+v", p)
+	}
+}
+
+// A mode change leaves a plan Cinema asked for alone: it never depended on
+// the show's mode.
+func TestModeChangeLeavesRequestedPlans(t *testing.T) {
+	c, db := newService(t)
+	item := show(t, db, false)
+	plan := c.approved(t, item)
+	if err := c.ModeChanged(t.Context(), item, "binge", "all"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := db.GetBingePlan(t.Context(), plan.ID); !Open(p.State) {
+		t.Fatalf("a requested plan ended on a mode change: %+v", p)
 	}
 }
 
 // A show that cannot be added leaves no plan behind, so the owner can retry
 // once it can be (R3).
-func TestOwnerStartWithoutTheShowLeavesNoPlan(t *testing.T) {
+func TestOpenWithoutTheShowLeavesNoPlan(t *testing.T) {
 	c, db := newService(t)
-	other, err := db.CreateMediaItem(t.Context(), domain.MediaItem{Kind: domain.KindSeries, Title: "Other", IDs: domain.ExternalIDs{TMDB: 99}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ApplyPlurxWatchEvent(t.Context(), sqlite.PlurxWatchEvent{Kind: sqlite.WatchWatched, MediaItemID: other,
-		Issuer: issuer, UserID: "mia", Username: "Mia", Season: 1, Episode: 1, At: c.at, Seq: 1}); err != nil {
-		t.Fatal(err)
-	}
-	in := OwnerStartInput{TmdbID: 7, Members: []OwnerMember{{UserID: "mia"}}}
-	if _, err := c.OwnerStart(t.Context(), in, "Paul"); !errors.Is(err, ErrUnavailable) {
+	in := OpenInput{TmdbID: 7}
+	if _, err := c.Open(t.Context(), in, "Paul"); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("no library: %v", err)
 	}
 	if plans, err := db.ListBingePlans(t.Context()); err != nil || len(plans) != 0 {
-		t.Fatalf("a failed owner start left %+v %v", plans, err)
+		t.Fatalf("a failed open left %+v %v", plans, err)
 	}
 	show(t, db, false)
-	if _, err := c.OwnerStart(t.Context(), in, "Paul"); err != nil {
+	if _, err := c.Open(t.Context(), in, "Paul"); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 }

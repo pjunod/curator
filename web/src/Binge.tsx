@@ -1,22 +1,22 @@
 // The owner's binge screens (ADR 0033): approving a plan, starting one,
 // and the series panel on a show's page. The all-binges list lives in
 // pages/Binges.tsx and is built from these pieces.
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ActionDialog, ActionNotice, focusActionTrigger } from './ActionDialog'
 import {
   approveBingePlan, bookTypeForSource, fmtBytes, createBingePlan, decideBingeMember, declineBingePlan, endBingePlan,
-  getBingeDefaults, getBingePlan, getLibrary, getLibraryItem, getProfiles, getRootFolders, listBingePeople, listBingePlans,
-  updateBingePlan,
+  getBingeDefaults, getBingePlan, getProfiles, getRootFolders, listBingePlans, updateBingePlan, updateLibraryItem,
   type BingeDefaults, type BingeMember, type BingePlan, type BingePolicy, type MediaItemDetail, type QualityProfile,
-  type RootFolder, type SeasonInfo,
+  type RootFolder,
 } from './api'
 import {
-  EPISODE_LEGEND, GIB, approveBlocked, bySeason, currentMembers, editPatch, endText, epKey, epLabel, epList,
+  EPISODE_LEGEND, GIB, approveBlocked, bySeason, currentMembers, editPatch, endText, epLabel, epList,
   episodeText, estimateText, isOpenPlan,
-  isSetTime, memberFrom, memberStateLabel, offloadWaiting, parseEpKey, planForShow, sameEp, startChoices,
+  isSetTime, memberFrom, memberStateLabel, offloadWaiting, planForShow, sameEp,
   stateLabel, statePill, toGiB, usage, validBudgetGiB, validPauseDays, waitingText,
 } from './bingeView'
+import { ADDABLE_MONITOR_MODES, monitorLabel, type SeriesMonitorMode } from './monitoring'
 import './Binge.css'
 
 export const BINGE_PLANS_KEY = ['binge-plans'] as const
@@ -78,7 +78,6 @@ function memberPill(state: string): string {
     case 'active': return 'pill pill-ok'
     case 'paused': return 'pill pill-warning'
     case 'pending': return 'pill pill-warning'
-    case 'invited': return 'pill pill-outline'
     default: return 'pill pill-neutral'
   }
 }
@@ -90,7 +89,7 @@ export function MemberList({ plan, onDecide, deciding = false }: {
   deciding?: boolean
 }) {
   const list = currentMembers(plan)
-  if (list.length === 0) return <p className="muted">No members.</p>
+  if (list.length === 0) return <p className="muted">{plan.openJoin ? 'No one has joined yet. Anyone in Cinema can, from the show in Cinema.' : 'No members.'}</p>
   return (
     <ul className="binge-members" aria-label={`${planTitle(plan)} members`}>
       {list.map((m) => (
@@ -101,7 +100,6 @@ export function MemberList({ plan, onDecide, deciding = false }: {
           </span>
           <span className={memberPill(m.state)}>{memberStateLabel(m.state)}</span>
           {(m.state === 'active' || m.state === 'paused') && <span className="binge-member-next">Next {epLabel(m.next)}</span>}
-          {m.state === 'invited' && <span className="muted small">Counts for nothing until they accept in Cinema.</span>}
           {m.state === 'paused' && <span className="muted small">Stopped holding episodes; playing again picks them back up.</span>}
           {m.state === 'active' && isSetTime(m.pausesAt) && <span className="muted small">Pauses {fmtDate(m.pausesAt)} if they stop watching.</span>}
           {m.state === 'pending' && onDecide && (
@@ -281,6 +279,7 @@ function usePolicyInputs(tmdbId: number, initialPauseDays: number, planId = 0) {
     body: () => policyBody(draft, defaults.data, roots.data),
     problem: policyProblem(draft, defaults.data, roots.data, profiles.data),
     reacquire: defaults.data?.reacquire ?? [],
+    offloaded: defaults.data?.offloaded ?? [],
   }
 }
 
@@ -407,137 +406,52 @@ export function JoinsDialog({ plan: initial, onClose, onDone }: {
 
 export const pendingJoins = (plan: BingePlan) => plan.state !== 'pending_approval' && currentMembers(plan).some((m) => m.state === 'pending')
 
-// ---- owner start (ADR 0033 §11; members are invited, §2) ----
+// ---- turning binge on (ADR 0033 §2, §11) ----
 
-export interface StartShow { tmdbId: number; title: string; seasons: SeasonInfo[] }
+export interface StartShow { tmdbId: number; title: string }
 
-interface StartPick { userId: string; name: string; from: string }
-
-function ShowPicker({ onPick, plans }: { onPick: (id: number) => void; plans: BingePlan[] }) {
-  const library = useQuery({ queryKey: ['library', 'series'], queryFn: () => getLibrary('series') })
-  const [query, setQuery] = useState('')
-  const busy = new Set(plans.filter(isOpenPlan).map((p) => p.mediaItemId))
-  const shows = (library.data ?? []).filter((s) => s.title.toLowerCase().includes(query.trim().toLowerCase()))
-  if (library.isError) return <p role="alert" className="error-text">Could not load the library: {library.error.message}</p>
-  return (
-    <div className="binge-show-picker">
-      <label>
-        Show
-        <input type="search" value={query} placeholder="Filter your series…" onChange={(e) => setQuery(e.target.value)} />
-      </label>
-      {library.isPending ? <p role="status">Loading your series…</p> : shows.length === 0 ? (
-        <p className="muted">No series match. Add the show from Add media first, or start from its page.</p>
-      ) : (
-        <ul className="binge-show-list" aria-label="Series">
-          {shows.slice(0, 50).map((s) => (
-            <li key={s.id}>
-              <button disabled={busy.has(s.id)} onClick={() => onPick(s.id)}>
-                {s.title}{s.year ? ` (${s.year})` : ''}{busy.has(s.id) ? ' · has a plan' : ''}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
-
-export function StartForm({ show, onDone }: { show: StartShow; onDone: (plan: BingePlan, message: string) => void }) {
+/** The policy a show's binge freezes, and the button that turns it on. */
+export function TurnOnForm({ show, onDone }: { show: StartShow; onDone: (plan: BingePlan, message: string) => void }) {
   const qc = useQueryClient()
-  const people = useQuery({ queryKey: ['binge-people'], queryFn: listBingePeople })
   const policy = usePolicyInputs(show.tmdbId, 21)
-  const choices = startChoices(show.seasons)
-  const first = choices[0] ? epKey(choices[0]) : '1:1'
-  const [picked, setPicked] = useState<StartPick[]>([])
-  const toggle = (userId: string, name: string, on: boolean) =>
-    setPicked((current) => on ? [...current, { userId, name, from: first }] : current.filter((p) => p.userId !== userId))
   const start = useMutation({
-    mutationFn: () => createBingePlan({
-      tmdbId: show.tmdbId,
-      members: picked.map((p) => ({ userId: p.userId, from: parseEpKey(p.from) })),
-      ...policy.body(),
-    }),
+    mutationFn: () => createBingePlan({ tmdbId: show.tmdbId, ...policy.body() }),
     onError: () => refreshPlans(qc),
     onSuccess: (plan) => {
       refreshPlans(qc)
-      onDone(plan, `Started a binge of ${planTitle(plan)}. ${picked.map((p) => p.name).join(', ')} ${picked.length === 1 ? 'is' : 'are'} invited; nothing is acquired until someone accepts in Cinema.`)
+      void qc.invalidateQueries({ queryKey: ['library'] })
+      void qc.invalidateQueries({ queryKey: ['library-item'] })
+      onDone(plan, `Binge is on for ${planTitle(plan)}. Anyone in Cinema can join it; nothing is acquired until someone does.`)
     },
   })
-  const problem = picked.length === 0 ? 'Choose at least one person.' : policy.problem
   return (
     <div className="binge-start">
       {start.error && <ActionNotice warning>{start.error.message}</ActionNotice>}
-      <fieldset className="binge-people">
-        <legend>People to invite</legend>
-        {people.isError ? <p role="alert" className="error-text">Could not load Cinema people: {people.error.message}</p>
-          : people.isPending ? <p role="status">Loading Cinema people…</p>
-            : (people.data ?? []).length === 0 ? (
-              <p className="muted">Curator has not seen anyone watch in the connected Cinema yet. People appear here after their first watch from a Cinema that sends who watched.</p>
-            ) : (
-              <ul className="binge-people-list">
-                {(people.data ?? []).map((person) => {
-                  const pick = picked.find((p) => p.userId === person.userId)
-                  const requester = picked[0]?.userId === person.userId
-                  return (
-                    <li key={person.userId}>
-                      <label className="inline">
-                        <input type="checkbox" checked={!!pick} onChange={(e) => toggle(person.userId, person.name, e.target.checked)} />
-                        {person.name || 'Unnamed Cinema user'}
-                        {requester && <span className="muted"> · requester</span>}
-                        <span className="muted small"> · seen {fmtDate(person.lastSeen)}</span>
-                      </label>
-                      {pick && (
-                        <label className="inline binge-from">
-                          from
-                          <select aria-label={`${person.name}'s first episode`} value={pick.from}
-                            onChange={(e) => setPicked((current) => current.map((p) => p.userId === person.userId ? { ...p, from: e.target.value } : p))}>
-                            {choices.length === 0 && <option value="1:1">S1 E1</option>}
-                            {choices.map((c) => <option key={epKey(c)} value={epKey(c)}>{epLabel(c)}</option>)}
-                          </select>
-                        </label>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-        <p className="banner binge-invited-note">Each person you name is <strong>invited</strong>, not added: they count for nothing until they accept in Cinema, and until someone does the plan is dormant and acquires nothing. The first person you pick is the requester.</p>
-      </fieldset>
+      <p className="muted">Anyone in Cinema can join from the show in Cinema, at once and starting where they like. Until someone does, nothing is acquired. The show wants only the episodes the plan admits; turn binge off by picking another monitoring mode.</p>
+      {policy.offloaded.length > 0 && (
+        <p className="muted small">You offloaded {epList(policy.offloaded)}. A member who needs one of them brings it back.</p>
+      )}
       {policy.fields}
       <div className="row-actions">
-        <span className="muted small" role="status">{problem}</span>
-        <button className="btn-soft" disabled={start.isPending || problem !== ''} onClick={() => start.mutate()}>
-          {start.isPending ? 'Starting…' : 'Start and invite'}
+        <span className="muted small" role="status">{policy.problem}</span>
+        <button className="btn-soft" disabled={start.isPending || policy.problem !== ''} onClick={() => start.mutate()}>
+          {start.isPending ? 'Turning on…' : 'Turn binge on'}
         </button>
       </div>
     </div>
   )
 }
 
-function StartForItem({ itemId, onDone }: { itemId: number; onDone: (plan: BingePlan, message: string) => void }) {
-  const item = useQuery({ queryKey: ['library-item', String(itemId)], queryFn: () => getLibraryItem(itemId) })
-  if (item.isError) return <p role="alert" className="error-text">Could not load the show: {item.error.message}</p>
-  if (!item.data) return <p role="status">Loading the show…</p>
-  if (!item.data.ids?.tmdb) return <p role="alert" className="error-text">{item.data.title} has no TMDB id, which a plan needs. Re-match it first.</p>
-  return <StartForm show={{ tmdbId: item.data.ids.tmdb, title: item.data.title, seasons: item.data.seasons }} onDone={onDone} />
-}
-
-/** Start a binge: for a given show, or picking one of the library's series. */
+/** Turn binge on for a show. */
 export function StartDialog({ show, onClose, onDone }: {
-  show?: StartShow
+  show: StartShow
   onClose: () => void
   onDone: (plan: BingePlan, message: string) => void
 }) {
-  const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans })
-  const [itemId, setItemId] = useState<number | null>(null)
-  let body: ReactNode
-  if (show) body = <StartForm show={show} onDone={onDone} />
-  else if (itemId !== null) body = <><button className="link-button" onClick={() => setItemId(null)}>Choose another show</button><StartForItem itemId={itemId} onDone={onDone} /></>
-  else body = <ShowPicker plans={plans.data ?? []} onPick={setItemId} />
   return (
-    <ActionDialog title={show ? `Start a binge · ${show.title}` : 'Start a binge'} onClose={onClose} className="binge-dialog">
+    <ActionDialog title={`Turn binge on · ${show.title}`} onClose={onClose} className="binge-dialog">
       <p className="muted">A binge keeps the next few episodes ready for the people watching and offloads what all of them have seen, within a budget.</p>
-      {body}
+      <TurnOnForm show={show} onDone={onDone} />
     </ActionDialog>
   )
 }
@@ -575,18 +489,46 @@ function EditDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () =>
 
 function EndDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () => void; onDone: (plan: BingePlan, message: string) => void }) {
   const qc = useQueryClient()
+  // An owner-opened plan is the show's binge mode: picking another mode is
+  // what turns it off (ADR 0033 §2, §8).
+  const [mode, setMode] = useState<SeriesMonitorMode>('none')
   const end = useMutation({
-    mutationFn: () => endBingePlan(plan.id),
-    onSuccess: (ended) => { refreshPlans(qc); onDone(ended, `Ended the binge of ${planTitle(ended)}. Its episodes on disk stay as ordinary library files.`) },
+    mutationFn: async () => {
+      if (plan.openJoin && plan.mediaItemId > 0) {
+        await updateLibraryItem(plan.mediaItemId, { monitor: mode })
+        const after = await getBingePlan(plan.id)
+        if (isOpenPlan(after)) throw new Error('The monitoring changed, but the binge plan is still open. Try again, or end it with End plan.')
+        return after
+      }
+      return endBingePlan(plan.id)
+    },
+    onSuccess: (ended) => {
+      refreshPlans(qc)
+      void qc.invalidateQueries({ queryKey: ['library-item'] })
+      onDone(ended, plan.openJoin
+        ? `Binge is off for ${planTitle(ended)}; it now uses ${monitorLabel(mode)}. Its episodes on disk stay as ordinary library files.`
+        : `Ended the binge of ${planTitle(ended)}. Its episodes on disk stay as ordinary library files.`)
+    },
     onError: () => refreshPlans(qc),
   })
   return (
-    <ActionDialog title={`End the binge of ${planTitle(plan)}?`} onClose={onClose}>
+    <ActionDialog title={plan.openJoin ? `Turn binge off for ${planTitle(plan)}?` : `End the binge of ${planTitle(plan)}?`} onClose={onClose}>
       {end.error && <ActionNotice warning>{end.error.message}</ActionNotice>}
       <p>Grabs not yet imported are cancelled and offloads not yet started are stopped; one already deleting finishes. Episodes on disk stay as ordinary library files, and the show's own After watching rule applies to them again. Cinema shows the members that the plan ended.</p>
+      {plan.openJoin && plan.mediaItemId > 0 && (
+        <label>
+          Episode monitoring from now on
+          <select aria-label="Episode monitoring from now on" value={mode} onChange={(e) => setMode(e.target.value as SeriesMonitorMode)}>
+            {ADDABLE_MONITOR_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+          <small className="muted">{ADDABLE_MONITOR_MODES.find((option) => option.value === mode)?.description}</small>
+        </label>
+      )}
       <div className="row-actions">
         <button disabled={end.isPending} onClick={onClose}>Cancel</button>
-        <button className="btn-danger" disabled={end.isPending} onClick={() => end.mutate()}>{end.isPending ? 'Ending…' : 'End plan'}</button>
+        <button className="btn-danger" disabled={end.isPending} onClick={() => end.mutate()}>
+          {end.isPending ? 'Ending…' : plan.openJoin ? 'Turn binge off' : 'End plan'}
+        </button>
       </div>
     </ActionDialog>
   )
@@ -608,7 +550,7 @@ export function usePlanActions() {
       case 'joins': return plan && <JoinsDialog plan={plan} onClose={close} onDone={done} />
       case 'edit': return plan && <EditDialog plan={plan} onClose={close} onDone={done} />
       case 'end': return plan && <EndDialog plan={plan} onClose={close} onDone={done} />
-      case 'start': return <StartDialog show={startShow} onClose={close} onDone={done} />
+      case 'start': return startShow && <StartDialog show={startShow} onClose={close} onDone={done} />
       default: return null
     }
   }
@@ -632,7 +574,12 @@ export function PlanFacts({ plan }: { plan: BingePlan }) {
 
 // ---- the series panel on a show's page ----
 
-export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 'title' | 'ids' | 'seasons'> }) {
+/** A show left in the binge mode with no plan wants nothing (ADR 0033 §8). */
+function StillBingeMode() {
+  return <p className="banner binge-mode-note">The show is still set to Binge, so it wants no episodes. Turn binge on again, or pick another Episode monitoring in <strong>Edit</strong>.</p>
+}
+
+export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 'title' | 'ids' | 'monitor'> }) {
   // The list finds the show's plan; an open plan is then read on its own,
   // with its episode states, which the list leaves out.
   const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans, refetchInterval: 60_000 })
@@ -647,9 +594,9 @@ export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 
     refetchInterval: 15_000,
   })
   const plan = open && detail.data ? detail.data : found
-  const startShow: StartShow | undefined = tmdbId > 0 ? { tmdbId, title: item.title, seasons: item.seasons } : undefined
+  const startShow: StartShow | undefined = tmdbId > 0 ? { tmdbId, title: item.title } : undefined
   const startButton = startShow && (
-    <button onClickCapture={focusActionTrigger} onClick={() => actions.open('start')}>{plan ? 'Start a new binge…' : 'Start a binge…'}</button>
+    <button onClickCapture={focusActionTrigger} onClick={() => actions.open('start')}>Turn binge on…</button>
   )
   return (
     <section className="panel binge-panel" aria-labelledby="binge-panel-title">
@@ -661,13 +608,15 @@ export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 
         <p role="status" className="muted">Loading binge plans…</p>
       ) : !plan ? (
         <>
-          <p className="muted">No binge plan. A plan keeps the next few episodes ready for the people watching and offloads what all of them have seen.</p>
+          <p className="muted">Binge is off. Turned on, it keeps the next few episodes ready for the people watching in Cinema and offloads what all of them have seen.</p>
+          {item.monitor === 'binge' && <StillBingeMode />}
           {startButton}
         </>
       ) : !isOpenPlan(plan) ? (
         <>
           <PlanReasons plan={plan} />
           {isSetTime(plan.endedAt) && <p className="muted small">{plan.state === 'declined' ? 'Declined' : 'Ended'} {fmtDate(plan.endedAt)}.</p>}
+          {item.monitor === 'binge' && <StillBingeMode />}
           {startButton}
         </>
       ) : (
@@ -684,7 +633,7 @@ export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 
             {plan.state === 'pending_approval' && <button className="btn-soft" onClickCapture={focusActionTrigger} onClick={() => actions.open('approve', plan)}>Review and approve…</button>}
             {pendingJoins(plan) && <button className="btn-soft" onClickCapture={focusActionTrigger} onClick={() => actions.open('joins', plan)}>Review joins…</button>}
             {plan.state !== 'pending_approval' && <button onClickCapture={focusActionTrigger} onClick={() => actions.open('edit', plan)}>Budget and pause…</button>}
-            {plan.state !== 'pending_approval' && <button className="btn-danger" onClickCapture={focusActionTrigger} onClick={() => actions.open('end', plan)}>End plan…</button>}
+            {plan.state !== 'pending_approval' && <button className="btn-danger" onClickCapture={focusActionTrigger} onClick={() => actions.open('end', plan)}>{plan.openJoin ? 'Turn binge off…' : 'End plan…'}</button>}
           </div>
         </>
       )}

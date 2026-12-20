@@ -269,8 +269,9 @@ type JoinRequest struct {
 //   - an active member: nothing changes (idempotent);
 //   - a paused member, or the requester rejoining their own plan after
 //     leaving: active again at once, at a new `from` if given;
-//   - a person the owner invited when starting the plan in Curator:
-//     active at once, accepting without using an invitation slot;
+//   - anyone joining a plan the owner opened (OpenJoin): active at once.
+//     Turning binge on is the owner's standing approval, of their backfill
+//     too, within the owner-offloaded episodes frozen at opening (§2, §6);
 //   - an invitation the approval still allows (or the person's own,
 //     already accepted): an active member;
 //   - anyone else, or a pending join repeated: a join awaiting the owner.
@@ -301,9 +302,8 @@ func (s *Service) Join(ctx context.Context, r JoinRequest) (domain.BingePlan, er
 	case state == MemberPaused, state == MemberLeft && m.JoinedBy == "requester":
 		activate(&m, now)
 		err = s.db.SaveBingeMember(ctx, m)
-	case state == MemberInvited:
-		// The owner named them; their own join is the consent (§2), with
-		// no owner decision and no invitation slot.
+	case plan.OpenJoin:
+		m.JoinedBy, m.JoinedAt = "approved", now
 		activate(&m, now)
 		err = s.db.SaveBingeMember(ctx, m)
 	case state == MemberPending && r.Invitation == "":
@@ -599,15 +599,13 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan, probe bo
 	if err != nil {
 		return plan, err
 	}
-	active, paused, invited := 0, 0, 0
+	active, paused := 0, 0
 	for _, m := range ev.members {
 		switch MemberState(m.State) {
 		case MemberActive:
 			active++
 		case MemberPaused:
 			paused++
-		case MemberInvited:
-			invited++
 		}
 	}
 	next := plan
@@ -615,7 +613,7 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan, probe bo
 		next.AcceptedAt = ev.in.Now
 	}
 	t := Lifecycle{
-		State: plan.State, Active: active, Paused: paused, Invited: invited, Accepted: !next.AcceptedAt.IsZero(),
+		State: plan.State, Active: active, Paused: paused, Open: plan.OpenJoin, Accepted: !next.AcceptedAt.IsZero(),
 		Complete: ev.result.Complete,
 		CaughtUp: ev.result.CaughtUp, DormantSince: plan.DormantSince, Settled: settled,
 		OffloadUnavailable: unavailable, Now: ev.in.Now,
@@ -628,8 +626,8 @@ func (s *Service) reconcile(ctx context.Context, plan domain.BingePlan, probe bo
 	switch {
 	case next.State == StatePending:
 		next.Waiting = WaitingApproval
-	case next.State == StateDormant && active == 0 && invited > 0:
-		next.Waiting = WaitingInvited
+	case next.State == StateDormant && plan.OpenJoin && active+paused == 0:
+		next.Waiting = WaitingJoin
 	}
 	if next.State != StatePending {
 		// Admit while active or caught_up; in any other open state the pass
