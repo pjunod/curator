@@ -426,7 +426,8 @@ func (s *Service) DecideMember(ctx context.Context, planID, memberID int64, appr
 // RemoveMember takes an active or paused member out of an open plan, at
 // once (ADR 0033 §2). What only they still needed is offloaded by the next
 // reconcile, as when someone leaves. They can ask to join again, but that
-// is a join the owner decides, even on a plan the owner opened.
+// is a join the owner decides, even on a plan the owner opened. Removing
+// the last member of a plan Cinema asked for ends it, as the owner's act.
 func (s *Service) RemoveMember(ctx context.Context, planID, memberID int64) (PlanView, error) {
 	defer s.lock(planID)()
 	plan, err := s.ownerPlan(ctx, planID)
@@ -451,12 +452,28 @@ func (s *Service) RemoveMember(ctx context.Context, planID, memberID int64) (Pla
 		if err := s.db.SaveBingeMember(ctx, m); err != nil {
 			return PlanView{}, err
 		}
+		if !plan.OpenJoin && !anyoneIn(members, m.ID) {
+			if plan, err = s.end(ctx, plan, EndOwner, ""); err != nil {
+				return PlanView{}, err
+			}
+			return s.view(ctx, plan, false)
+		}
 		if plan, err = s.reconcileLocked(ctx, planID); err != nil {
 			return PlanView{}, err
 		}
 		return s.view(ctx, plan, false)
 	}
 	return PlanView{}, ErrNotFound
+}
+
+// anyoneIn reports whether a member other than except is active or paused.
+func anyoneIn(members []domain.BingeMember, except int64) bool {
+	for _, m := range members {
+		if m.ID != except && (m.State == string(MemberActive) || m.State == string(MemberPaused)) {
+			return true
+		}
+	}
+	return false
 }
 
 // UpdateInput changes an open plan's pause days or budget. Both are the

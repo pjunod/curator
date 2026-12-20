@@ -566,9 +566,16 @@ func TestOwnerRemovesAMember(t *testing.T) {
 	if _, err := c.Leave(t.Context(), mia, v.ID); err != nil || stateOf("mia") != string(MemberDeclined) {
 		t.Fatalf("leave after removal: %s %v", stateOf("mia"), err)
 	}
-	// Her join waits for the owner, though the plan is open to anyone.
-	if _, err := c.Join(t.Context(), JoinRequest{Person: mia, PlanID: v.ID}); err != nil || stateOf("mia") != string(MemberPending) {
-		t.Fatalf("join after removal: %s %v", stateOf("mia"), err)
+	// Her join waits for the owner, though the plan is open to anyone, and
+	// asking again, with an invitation or not, does not let her in.
+	for _, inv := range []string{"", "", "inv-1"} {
+		if _, err := c.Join(t.Context(), JoinRequest{Person: mia, PlanID: v.ID, Invitation: inv}); err != nil || stateOf("mia") != string(MemberPending) {
+			t.Fatalf("join after removal (invitation %q): %s %v", inv, stateOf("mia"), err)
+		}
+	}
+	st, _ = c.PersonStatus(t.Context(), mia)
+	if joinable, _ := st["open_plans"].([]map[string]any); len(joinable) != 0 {
+		t.Fatalf("a removed person's waiting request is offered the open plan: %+v", st)
 	}
 	if _, err := c.DecideMember(t.Context(), v.ID, memberID("mia"), false); err != nil {
 		t.Fatal(err)
@@ -587,5 +594,21 @@ func TestOwnerRemovesAMember(t *testing.T) {
 	}
 	if got.State != StateDormant || got.Waiting != WaitingJoin {
 		t.Fatalf("open plan with everyone removed: %+v", got.BingePlan)
+	}
+}
+
+// §2: removing the last member of a plan Cinema asked for ends it, as the
+// owner's act.
+func TestRemovingTheLastMemberEndsARequestedPlan(t *testing.T) {
+	c, db := newService(t)
+	item := show(t, db, false)
+	plan := c.approved(t, item)
+	ms, _ := db.BingeMembers(t.Context(), plan.ID)
+	if len(ms) != 1 {
+		t.Fatalf("members = %+v", ms)
+	}
+	got, err := c.RemoveMember(t.Context(), plan.ID, ms[0].ID)
+	if err != nil || got.State != StateEnded || got.EndReason != EndOwner {
+		t.Fatalf("remove the only member: %+v %v", got.BingePlan, err)
 	}
 }

@@ -943,8 +943,10 @@ as *asked*, and learns the result through `binge_status`.
     one more.
   - From a paused member: they become active again, and `from` may move.
   - From someone the owner removed, or whose join the owner declined: a
-    join request, whatever the plan, until the owner says yes (amended
-    2026-12-20). `open_plans` does not list that plan for them.
+    join request, whatever the plan and with or without an `invitation`,
+    until the owner says yes; repeating it changes nothing (amended
+    2026-12-20). `open_plans` does not list that plan for them. A removed
+    requester let back in is no longer the requester.
   - For a plan the owner opened (`"open": true` on `binge_status`): anyone
     on the connection becomes active at once, with no owner decision and no
     invitation used. Opening it was the owner's approval (ADR 0033 §2).
@@ -953,8 +955,9 @@ as *asked*, and learns the result through `binge_status`.
 - **`binge_leave`** takes effect at once and is always allowed. Cinema also
   sends it when a cinema user is deleted.
 - **Removal** is the owner's, in Curator, and sends Cinema nothing. The
-  removed person is no longer in `members`, and their next `binge_status`
-  shows the plan as an outsider sees it.
+  removed person is no longer in `members` and gets no member details.
+  Removing the last member of a plan Cinema asked for ends it, as if the
+  owner had ended it.
 - **`binge_end`** comes from the requester, or from a cinema admin, who sends
   their own identity with `"admin": true`. Anyone else gets `403`.
 - **`admin`** (optional, on plan events and `binge_status`): cinema asserts

@@ -1389,8 +1389,9 @@ state (ready, kept and why, downloading with progress, searching, waiting
 for space, offloaded, outside the window, not aired), marking the trail,
 the lead and whose next episode each is, and which offloaded episodes the
 approval re-acquires. **Remove…** next to a member takes them out of the
-plan at once; if they ask to join again from Cinema, it waits in **Review
-joins…** for your OK, even on binge you turned on. **Budget and pause…** changes those two (saving one
+plan at once (removing the last member of a plan someone asked for in
+Cinema ends it); if they ask to join again from Cinema, it waits in
+**Review joins…** for your OK, even on binge you turned on. **Budget and pause…** changes those two (saving one
 leaves the other as it was); **End plan…** (**Turn binge off…** for binge
 you turned on) ends it (downloads not yet imported are cancelled, its files
 stay as ordinary library files). Without an open plan the panel says how

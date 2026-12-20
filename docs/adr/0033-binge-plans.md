@@ -110,12 +110,16 @@ open means not `ended` or `declined`.
     offer them without mistaking them for the asker's own.
   - **Removing a member** (amended 2026-12-20; this closes the gap the
     first amendment left). The owner can remove an active or paused member
-    of any open plan, at once. It reads as an owner's no (`declined`, with
-    `left_at` set), as does a declined join: what only they still needed is
-    offloaded like after a leave, `binge_leave` changes nothing more, and
-    their next `binge_join` is a join request the owner decides, invitation
-    or not, even on an opened plan. `open_plans` stops offering them that
-    plan. The owner approving a later join lets them back in.
+    of any open plan, at once. It reads as an owner's no (`declined`), as a
+    declined join does: what only they still needed is offloaded like after
+    a leave, `binge_leave` changes nothing more, and their next `binge_join`
+    is a join request the owner decides, invitation or not, even on an
+    opened plan; asking again changes nothing until the owner decides.
+    `open_plans` stops offering them that plan. The owner approving a later
+    join lets them back in, as an approved member: a removed requester does
+    not get the requester's rights back. Removing the last member of a plan
+    Cinema asked for ends it as the owner's act (`owner`); an opened plan
+    waits for a join instead.
   - **Migration.** Plans that had invitees become opened plans, and the
     invitees are removed; none of them had consented.
 - **No Curator account is needed:** a member is a Cinema person. A Curator

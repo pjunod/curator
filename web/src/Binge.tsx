@@ -1,7 +1,7 @@
 // The owner's binge screens (ADR 0033): approving a plan, starting one,
 // and the series panel on a show's page. The all-binges list lives in
 // pages/Binges.tsx and is built from these pieces.
-import { useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ActionDialog, ActionNotice, focusActionTrigger } from './ActionDialog'
 import {
@@ -495,30 +495,37 @@ function EditDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () =>
 }
 
 /** Takes one member out of the plan, at once (ADR 0033 §2). */
-function RemoveMemberDialog({ plan, member, onClose, onDone }: {
+function RemoveMemberDialog({ plan, member, onClose, onDone, returnFocus }: {
   plan: BingePlan
   member: BingeMember
   onClose: () => void
   onDone: (plan: BingePlan, message: string) => void
+  /** The Remove… button goes with the member, so focus returns here. */
+  returnFocus?: RefObject<HTMLElement | null>
 }) {
   const qc = useQueryClient()
   const name = member.name || 'this member'
+  // A plan Cinema asked for ends with its last member (ADR 0033 §2).
+  const endsPlan = !plan.openJoin && !currentMembers(plan).some((m) => m.id !== member.id && (m.state === 'active' || m.state === 'paused'))
   const remove = useMutation({
     mutationFn: () => removeBingeMember(plan.id, member.id),
     onSuccess: (updated) => {
       storePlan(qc, updated)
       refreshPlans(qc)
-      onDone(updated, `Removed ${name} from the binge of ${planTitle(updated)}.`)
+      onDone(updated, isOpenPlan(updated)
+        ? `Removed ${name} from the binge of ${planTitle(updated)}.`
+        : `Removed ${name}; the binge of ${planTitle(updated)} has ended. Its episodes on disk stay as ordinary library files.`)
     },
     onError: () => refreshPlans(qc),
   })
   return (
-    <ActionDialog title={`Remove ${name} from the binge of ${planTitle(plan)}?`} onClose={onClose}>
+    <ActionDialog title={`Remove ${name} from the binge of ${planTitle(plan)}?`} onClose={onClose} returnFocus={returnFocus}>
       {remove.error && <ActionNotice warning>{remove.error.message}</ActionNotice>}
       <p>They are out at once, as if they had left: episodes only they still needed are offloaded, and Cinema shows them the binge without them. If they ask to join again, it waits for your OK{plan.openJoin ? ', even though anyone else in Cinema can join this binge at once' : ''}.</p>
+      {endsPlan && <ActionNotice warning>{name} is the last member, so removing them ends the plan. Its episodes on disk stay as ordinary library files.</ActionNotice>}
       <div className="row-actions">
         <button disabled={remove.isPending} onClick={onClose}>Cancel</button>
-        <button className="btn-danger" disabled={remove.isPending} onClick={() => remove.mutate()}>{remove.isPending ? 'Removing…' : 'Remove'}</button>
+        <button className="btn-danger" disabled={remove.isPending} onClick={() => remove.mutate()}>{remove.isPending ? 'Removing…' : endsPlan ? 'Remove and end plan' : 'Remove'}</button>
       </div>
     </ActionDialog>
   )
@@ -574,7 +581,7 @@ function EndDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () => 
 type Dialog = 'approve' | 'joins' | 'edit' | 'end' | 'start' | 'remove' | null
 
 /** A plan's actions, shared by the list and the series panel. */
-export function usePlanActions() {
+export function usePlanActions(returnFocus?: RefObject<HTMLElement | null>) {
   const [dialog, setDialog] = useState<{ kind: Dialog; plan?: BingePlan; member?: BingeMember }>({ kind: null })
   const [notice, setNotice] = useState<{ text: string; at: number } | null>(null)
   const open = (kind: Dialog, plan?: BingePlan, member?: BingeMember) => setDialog({ kind, plan, member })
@@ -588,7 +595,7 @@ export function usePlanActions() {
       case 'edit': return plan && <EditDialog plan={plan} onClose={close} onDone={done} />
       case 'end': return plan && <EndDialog plan={plan} onClose={close} onDone={done} />
       case 'start': return startShow && <StartDialog show={startShow} onClose={close} onDone={done} />
-      case 'remove': return plan && dialog.member && <RemoveMemberDialog plan={plan} member={dialog.member} onClose={close} onDone={done} />
+      case 'remove': return plan && dialog.member && <RemoveMemberDialog plan={plan} member={dialog.member} onClose={close} onDone={done} returnFocus={returnFocus} />
       default: return null
     }
   }
@@ -621,7 +628,8 @@ export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 
   // The list finds the show's plan; an open plan is then read on its own,
   // with its episode states, which the list leaves out.
   const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans, refetchInterval: 60_000 })
-  const actions = usePlanActions()
+  const membersHeading = useRef<HTMLHeadingElement>(null)
+  const actions = usePlanActions(membersHeading)
   const tmdbId = item.ids?.tmdb ?? 0
   const found = plans.data ? planForShow(plans.data, item.id, tmdbId) : undefined
   const open = found !== undefined && isOpenPlan(found)
@@ -663,7 +671,7 @@ export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 
           {detail.isError && <p role="alert" className="error-text">Could not read the plan's episodes: {detail.error.message}</p>}
           <PlanFacts plan={plan} />
           {plan.reacquire.length > 0 && <p className="muted small">Approval re-acquires {epList(plan.reacquire)}, which you had offloaded.</p>}
-          <h3>Members</h3>
+          <h3 ref={membersHeading} tabIndex={-1}>Members</h3>
           <MemberList plan={plan} onRemove={plan.state === 'pending_approval' ? undefined : (member) => actions.open('remove', plan, member)} />
           <h3>Episodes</h3>
           <EpisodeGrid plan={plan} />
