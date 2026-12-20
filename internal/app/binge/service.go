@@ -271,7 +271,7 @@ type JoinRequest struct {
 //     leaving: active again at once, at a new `from` if given;
 //   - anyone joining a plan the owner opened (OpenJoin): active at once.
 //     Turning binge on is the owner's standing approval, of their backfill
-//     too, owner-offloaded episodes included (§2, §6, §11);
+//     too, within the owner-offloaded episodes frozen at opening (§2, §6);
 //   - an invitation the approval still allows (or the person's own,
 //     already accepted): an active member;
 //   - anyone else, or a pending join repeated: a join awaiting the owner.
@@ -305,9 +305,7 @@ func (s *Service) Join(ctx context.Context, r JoinRequest) (domain.BingePlan, er
 	case plan.OpenJoin:
 		m.JoinedBy, m.JoinedAt = "approved", now
 		activate(&m, now)
-		if err = s.db.SaveBingeMember(ctx, m); err == nil {
-			err = s.listOwnerOffloaded(ctx, plan)
-		}
+		err = s.db.SaveBingeMember(ctx, m)
 	case state == MemberPending && r.Invitation == "":
 		return plan, nil
 	default:

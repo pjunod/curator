@@ -425,6 +425,40 @@ func TestOwnerOffloadedEpisodesNeedTheApproval(t *testing.T) {
 	}
 }
 
+// §6 amended: opening a plan freezes the show's owner-offloaded episodes as
+// approved; a joiner brings those back, never one offloaded after opening.
+func TestOpeningFreezesOwnerOffloadedEpisodes(t *testing.T) {
+	c, db := newService(t)
+	withAcquirer(c)
+	item, _ := longShow(t, db)
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE episodes SET offloaded_at=1 WHERE media_item_id=? AND episode_number=2`, item); err != nil {
+		t.Fatal(err)
+	}
+	d, err := c.Defaults(t.Context(), 9, 0, 0)
+	if err != nil || fmt.Sprint(d.Offloaded) != "[{1 2}]" {
+		t.Fatalf("the turn-on dialog lists E2: %v %v", d.Offloaded, err)
+	}
+	v, err := c.Open(t.Context(), OpenInput{TmdbID: 9, ApproveInput: ApproveInput{BudgetBytes: 10 << 30}}, "Paul")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// E4 offloaded by the owner after opening: not on the frozen list.
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE episodes SET offloaded_at=1 WHERE media_item_id=? AND episode_number=4`, item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Join(t.Context(), JoinRequest{Person: Person{Issuer: issuer, UserID: "sam", Name: "sam"}, PlanID: v.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := live(targetsOf(t, db, v.ID)); fmt.Sprint(got) != "[1 2 3]" {
+		t.Fatalf("E2 comes back with the join: %v", got)
+	}
+	watch(t, c, item, "sam", 1, 1)
+	c.reconcile(t, v.ID)
+	if got := live(targetsOf(t, db, v.ID)); fmt.Sprint(got) != "[2 3]" {
+		t.Fatalf("E4, offloaded after opening, stays offloaded: %v", got)
+	}
+}
+
 // Contract §4.8: every episode has a state once acquisition exists.
 func TestStatusEpisodeStates(t *testing.T) {
 	c, db := newService(t)

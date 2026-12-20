@@ -1054,11 +1054,12 @@ plan for that show:
 - Without a plan, it answers `{"matched": true, "state": "none", "defaults":
   {"lookahead":3,"keep_after":1,"pause_days":21}}` for the start dialog.
 - Without `tmdb`, it answers `{"matched": true, "state": "ok", "plans": [...],
-  "plan_shows": [...]}`:
-  - `plans` holds the asker's open plans in the short form (no `episodes`),
-    followed by the plans the owner opened that they are not in. Their
-    `binge_join` for one of those (no `invitation` needed) makes them a
-    member at once, without the owner.
+  "open_plans": [...], "plan_shows": [...]}`:
+  - `plans` holds the asker's open plans in the short form (no `episodes`).
+  - `open_plans` (added 2026-12-19) holds, in the same form, the plans the
+    owner opened that the asker is not in. Their `binge_join` for one of
+    those (no `invitation` needed) makes them a member at once, without
+    the owner.
   - `plan_shows` holds the ids of every open plan's show. Cinema needs them
     to apply the consent rule and to know when to send `holder`.
 

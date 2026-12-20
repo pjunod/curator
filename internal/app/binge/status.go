@@ -35,10 +35,10 @@ func (s *Service) ShowStatus(ctx context.Context, itemID, tmdbID int64, asker Pe
 }
 
 // PersonStatus answers binge_status without show ids: the asker's open
-// plans in the short form, followed by the owner-opened plans they are not
-// in (marked `open: true`), which they may join at once; and plan_shows —
-// every open plan's show, which Cinema needs to apply the consent rule and
-// to know when to send holder.
+// plans in the short form; open_plans, the owner-opened plans they are not
+// in, which they may join at once; and plan_shows — every open plan's
+// show, which Cinema needs to apply the consent rule and to know when to
+// send holder.
 func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]any, error) {
 	open, err := s.db.OpenBingePlans(ctx)
 	if err != nil {
@@ -57,7 +57,7 @@ func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]an
 		}
 		shows = append(shows, show)
 	}
-	plans := []map[string]any{}
+	plans, joinable := []map[string]any{}, []map[string]any{}
 	if asker.UserID != "" {
 		mine, err := s.db.BingePlansForPerson(ctx, asker.Issuer, asker.UserID)
 		if err != nil {
@@ -66,23 +66,26 @@ func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]an
 		in := map[int64]bool{}
 		for _, p := range mine {
 			in[p.ID] = true
-		}
-		for _, p := range open {
-			if p.Issuer == asker.Issuer && p.OpenJoin && !in[p.ID] {
-				mine = append(mine, p)
-			}
-		}
-		for _, p := range mine {
 			short, err := s.status(ctx, p, asker, false)
 			if err != nil {
 				return nil, err
 			}
 			plans = append(plans, short)
 		}
+		for _, p := range open {
+			if p.Issuer != asker.Issuer || !p.OpenJoin || in[p.ID] {
+				continue
+			}
+			short, err := s.status(ctx, p, asker, false)
+			if err != nil {
+				return nil, err
+			}
+			joinable = append(joinable, short)
+		}
 	}
 	// `state: ok` marks a Curator with binge plans, as every other binge
 	// reply's state does (contract §4.8).
-	return map[string]any{"matched": true, "state": "ok", "plans": plans, "plan_shows": shows}, nil
+	return map[string]any{"matched": true, "state": "ok", "plans": plans, "open_plans": joinable, "plan_shows": shows}, nil
 }
 
 func (s *Service) privileged(plan domain.BingePlan, members []domain.BingeMember, asker Person) bool {

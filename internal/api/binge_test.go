@@ -415,7 +415,7 @@ func TestOwnerTurnsBingeOn(t *testing.T) {
 	// binge_status without ids offers mia the open plan, and her
 	// binge_join makes her a member with no owner decision.
 	_, out := postWatched(t, srv, planEvent("binge_status", miaID, "mia", nil))
-	if plans, _ := out["plans"].([]any); len(plans) != 1 || plans[0].(map[string]any)["open"] != true {
+	if plans, _ := out["open_plans"].([]any); len(plans) != 1 || plans[0].(map[string]any)["open"] != true {
 		t.Fatalf("open status: %v", out)
 	}
 	_, out = postWatched(t, srv, planEvent("binge_join", miaID, "mia", map[string]any{"plan_id": v.ID}))

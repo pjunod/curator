@@ -227,6 +227,12 @@ func (s *Service) Open(ctx context.Context, in OpenInput, approver string) (Plan
 		return PlanView{}, fmt.Errorf("%w: the show already has an open plan", ErrConflict)
 	}
 	plan.AddedShow = added
+	// Opening approves bringing back what the owner had offloaded, as the
+	// dialog listed it (§6): that list, frozen now, and nothing offloaded
+	// later.
+	if err := s.freezeOffloaded(ctx, plan); err != nil {
+		return PlanView{}, err
+	}
 	approved, err := s.approveNew(ctx, plan, in.ApproveInput, approver)
 	if err != nil {
 		return PlanView{}, err
@@ -239,6 +245,35 @@ func (s *Service) Open(ctx context.Context, in OpenInput, approver string) (Plan
 		}
 	}
 	return s.view(ctx, approved, false)
+}
+
+// showOffloaded is every regular episode of the show the owner offloaded.
+func (s *Service) showOffloaded(ctx context.Context, itemID int64) ([]Ep, error) {
+	item, err := s.db.GetMediaItemFull(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+	var out []Ep
+	for _, e := range episodesOf(item, s.now()) {
+		if e.Offloaded {
+			out = append(out, e.Ep)
+		}
+	}
+	return out, nil
+}
+
+// freezeOffloaded records, for a plan being opened, the show's
+// owner-offloaded episodes as approved for re-acquiring (§6).
+func (s *Service) freezeOffloaded(ctx context.Context, plan domain.BingePlan) error {
+	eps, err := s.showOffloaded(ctx, plan.MediaItemID)
+	if err != nil || len(eps) == 0 {
+		return err
+	}
+	list := make([][2]int, 0, len(eps))
+	for _, e := range eps {
+		list = append(list, [2]int{e.Season, e.Episode})
+	}
+	return s.db.AddBingeReacquire(ctx, plan.ID, list)
 }
 
 // switchToBinge puts a show Curator already has into the `binge` mode,
@@ -261,12 +296,12 @@ func (s *Service) switchToBinge(ctx context.Context, itemID int64) error {
 	return err
 }
 
-// ModeChanged is told when the owner changes a show's monitor mode. A show
-// switched away from `binge` ends its owner-opened plan: the mode is the
-// toggle (§2, §8). Plans Cinema asked for are unaffected; they never
-// depended on the show's mode.
-func (s *Service) ModeChanged(ctx context.Context, itemID int64, mode string) error {
-	if mode == domain.MonitorBinge {
+// ModeChanged is told when the owner changes a show's monitor mode from
+// one value to another. A show switched away from `binge` ends its
+// owner-opened plan: the mode is the toggle (§2, §8). Plans Cinema asked
+// for are unaffected; they never depended on the show's mode.
+func (s *Service) ModeChanged(ctx context.Context, itemID int64, from, to string) error {
+	if from != domain.MonitorBinge || to == domain.MonitorBinge {
 		return nil
 	}
 	plan, err := s.db.OpenBingePlanForShow(ctx, itemID, 0)
@@ -576,15 +611,11 @@ func (s *Service) Defaults(ctx context.Context, tmdbID, profileID, planID int64)
 		Reacquire: []Ep{}, Offloaded: []Ep{},
 	}
 	if planID == 0 && plan.MediaItemID > 0 {
-		item, err := s.db.GetMediaItemFull(ctx, plan.MediaItemID)
+		eps, err := s.showOffloaded(ctx, plan.MediaItemID)
 		if err != nil {
 			return PlanDefaults{}, err
 		}
-		for _, e := range episodesOf(item, s.now()) {
-			if e.Offloaded {
-				d.Offloaded = append(d.Offloaded, e.Ep)
-			}
-		}
+		d.Offloaded = append(d.Offloaded, eps...)
 	}
 	if planID > 0 && pending.State == StatePending {
 		// Approval adds a missing show first, so the plan may not name it yet.

@@ -94,7 +94,8 @@ open means not `ended` or `declined`.
   - **Opening.** The owner turns binge on for a show: in Add media, with
     Binge as the series' monitoring, or with the toggle on the show's page.
     That approves a plan with no requester and no members (`open_join`).
-    The settings and defaults are still shown first (§11).
+    From the show's page the settings and defaults are shown first (§11);
+    Add media opens it under the defaults, which the show's page changes.
   - **A fourth way in.** Any user of the plan's Cinema connection who sends
     `binge_join` for an opened plan is an active member at once. The owner's
     act of opening it is the standing approval of joins, and of their
@@ -105,7 +106,8 @@ open means not `ended` or `declined`.
     dormancy. The owner ends it, by switching the show out of the `binge`
     mode or from its page, or completion does (§7).
   - **Discovery.** `binge_status` without show ids lists the opened plans
-    the asker is not in, marked `open: true`, so Cinema can offer them.
+    the asker is not in under a separate `open_plans` key, so Cinema can
+    offer them without mistaking them for the asker's own.
   - **Gap.** The owner has no way to remove one member; ending the plan is
     the recourse against an unwanted joiner.
   - **Migration.** Plans that had invitees become opened plans, and the
@@ -540,7 +542,8 @@ same webhook.
   Cinema user linked to an active Curator owner account, is approved by that
   act. The settings and defaults are still shown first.
   - *Amended 2026-12-19:* starting in Curator is opening the plan (§2): it
-    freezes no requester and no invitation count.
+    freezes no requester and no invitation count. Add media opens it under
+    the defaults; the show's page shows them first.
 
 ## Phases
 

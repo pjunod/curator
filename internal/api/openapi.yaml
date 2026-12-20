@@ -4638,8 +4638,8 @@ paths:
         contract §4.8): `binge_start`, `binge_join`, `binge_leave`,
         `binge_end`, `holder` and `binge_sync` answer the plan's `state`;
         `binge_status` is a direct read of a show's plan, or of the asker's
-        plans followed by the owner-opened plans they may join (marked
-        `open: true`) and `plan_shows` when no show ids are given.
+        plans, the owner-opened plans they may join (`open_plans`) and
+        `plan_shows` when no show ids are given.
       requestBody:
         required: true
         content:

@@ -15,6 +15,11 @@ ALTER TABLE binge_plans ADD COLUMN open_join INTEGER NOT NULL DEFAULT 0;
 UPDATE binge_plans SET open_join = 1
  WHERE id IN (SELECT plan_id FROM binge_members WHERE state = 'invited');
 DELETE FROM binge_members WHERE state = 'invited';
+-- The requester of such a plan was its first invitee: unless they had
+-- accepted (and are still a member), the plan has none.
+UPDATE binge_plans SET requester_user_id = '', requester_name = ''
+ WHERE open_join = 1 AND NOT EXISTS (SELECT 1 FROM binge_members b
+   WHERE b.plan_id = binge_plans.id AND b.user_id = binge_plans.requester_user_id);
 UPDATE binge_plans SET waiting = 'join' WHERE waiting = 'invited';
 
 -- +goose Down

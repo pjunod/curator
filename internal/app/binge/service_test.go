@@ -398,7 +398,8 @@ func TestOpenPlanAnyoneJoins(t *testing.T) {
 	// Cinema offers it to someone who is not in it, marked open.
 	st, err := c.PersonStatus(t.Context(), Person{Issuer: issuer, UserID: "mia"})
 	plans, _ := st["plans"].([]map[string]any)
-	if err != nil || len(plans) != 1 || plans[0]["open"] != true || plans[0]["requested_by"] != nil {
+	joinable, _ := st["open_plans"].([]map[string]any)
+	if err != nil || len(plans) != 0 || len(joinable) != 1 || joinable[0]["open"] != true || joinable[0]["requested_by"] != nil {
 		t.Fatalf("open plan status: %+v %v", st, err)
 	}
 	// Her join is active at once: no owner decision, no invitation.
@@ -419,10 +420,18 @@ func TestOpenPlanAnyoneJoins(t *testing.T) {
 		t.Fatalf("second plan for the show: %v", err)
 	}
 	// Switching the show out of binge is turning it off.
-	if err := c.ModeChanged(t.Context(), item, "binge"); err != nil {
+	// Only a change away from binge counts: another mode edit, or one
+	// into binge, leaves the plan alone.
+	if err := c.ModeChanged(t.Context(), item, "all", "binge"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.ModeChanged(t.Context(), item, "all"); err != nil {
+	if err := c.ModeChanged(t.Context(), item, "all", "future"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := db.GetBingePlan(t.Context(), v.ID); !Open(p.State) {
+		t.Fatalf("a mode edit that never left binge ended the plan: %+v", p)
+	}
+	if err := c.ModeChanged(t.Context(), item, "binge", "all"); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := db.GetBingePlan(t.Context(), v.ID); p.State != StateEnded || p.EndReason != EndOwner {
@@ -436,7 +445,7 @@ func TestModeChangeLeavesRequestedPlans(t *testing.T) {
 	c, db := newService(t)
 	item := show(t, db, false)
 	plan := c.approved(t, item)
-	if err := c.ModeChanged(t.Context(), item, "all"); err != nil {
+	if err := c.ModeChanged(t.Context(), item, "binge", "all"); err != nil {
 		t.Fatal(err)
 	}
 	if p, _ := db.GetBingePlan(t.Context(), plan.ID); !Open(p.State) {

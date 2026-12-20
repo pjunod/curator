@@ -496,7 +496,9 @@ function EndDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () => 
     mutationFn: async () => {
       if (plan.openJoin && plan.mediaItemId > 0) {
         await updateLibraryItem(plan.mediaItemId, { monitor: mode })
-        return getBingePlan(plan.id)
+        const after = await getBingePlan(plan.id)
+        if (isOpenPlan(after)) throw new Error('The monitoring changed, but the binge plan is still open. Try again, or end it with End plan.')
+        return after
       }
       return endBingePlan(plan.id)
     },
@@ -572,7 +574,12 @@ export function PlanFacts({ plan }: { plan: BingePlan }) {
 
 // ---- the series panel on a show's page ----
 
-export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 'title' | 'ids' | 'seasons'> }) {
+/** A show left in the binge mode with no plan wants nothing (ADR 0033 §8). */
+function StillBingeMode() {
+  return <p className="banner binge-mode-note">The show is still set to Binge, so it wants no episodes. Turn binge on again, or pick another Episode monitoring in <strong>Edit</strong>.</p>
+}
+
+export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 'title' | 'ids' | 'monitor'> }) {
   // The list finds the show's plan; an open plan is then read on its own,
   // with its episode states, which the list leaves out.
   const plans = useQuery({ queryKey: BINGE_PLANS_KEY, queryFn: listBingePlans, refetchInterval: 60_000 })
@@ -602,12 +609,14 @@ export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 
       ) : !plan ? (
         <>
           <p className="muted">Binge is off. Turned on, it keeps the next few episodes ready for the people watching in Cinema and offloads what all of them have seen.</p>
+          {item.monitor === 'binge' && <StillBingeMode />}
           {startButton}
         </>
       ) : !isOpenPlan(plan) ? (
         <>
           <PlanReasons plan={plan} />
           {isSetTime(plan.endedAt) && <p className="muted small">{plan.state === 'declined' ? 'Declined' : 'Ended'} {fmtDate(plan.endedAt)}.</p>}
+          {item.monitor === 'binge' && <StillBingeMode />}
           {startButton}
         </>
       ) : (

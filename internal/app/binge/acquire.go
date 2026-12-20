@@ -642,8 +642,8 @@ func (s *Service) onEnded(ctx context.Context, plan domain.BingePlan) {
 
 // listOwnerOffloaded records, for the owner's approval, the episodes the
 // owner offloaded that fall inside an active member's window (§6, §11):
-// approving, approving a join or a join to an owner-opened plan re-acquires
-// them.
+// approving, or approving a join, re-acquires them. (Opening a plan
+// freezes the show's whole offloaded list instead; freezeOffloaded.)
 // Episodes the plan acquired itself need no listing. The caller holds the
 // plan's lock.
 func (s *Service) listOwnerOffloaded(ctx context.Context, plan domain.BingePlan) error {
