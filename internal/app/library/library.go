@@ -242,17 +242,32 @@ func ratingsDue(stored domain.MediaItem, now time.Time) bool {
 // just as enrichAiring keeps a known slot. Stored ratings are only kept for
 // the same IMDb id; a different id is a different work.
 func (s *Service) refreshRatings(ctx context.Context, item *domain.MediaItem, stored domain.MediaItem, force bool) {
-	sameWork := stored.IDs.IMDB != "" && stored.IDs.IMDB == item.IDs.IMDB
+	sameWork := stored.IDs.IMDB != "" && strings.EqualFold(stored.IDs.IMDB, item.IDs.IMDB)
 	if sameWork && !force && !ratingsDue(stored, s.now()) {
 		keepExternalRatings(item, stored)
 		return
 	}
-	if s.enrichRatings(ctx, item) {
+	before := len(item.Ratings)
+	fetched := s.enrichRatings(ctx, item)
+	// An empty answer for a work we hold ratings for is far more likely an
+	// upstream gap than the ratings ceasing to exist: keep what we have and
+	// leave the item due, so the next run asks again.
+	if fetched && len(item.Ratings) > before {
 		return
 	}
-	if sameWork {
+	if sameWork && hasExternalRatings(stored) {
+		item.Ratings = item.Ratings[:before]
 		keepExternalRatings(item, stored)
 	}
+}
+
+func hasExternalRatings(item domain.MediaItem) bool {
+	for _, r := range item.Ratings {
+		if ports.IsExternalRatingSource(r.Source) {
+			return true
+		}
+	}
+	return false
 }
 
 // keepExternalRatings carries the stored external ratings, and when they

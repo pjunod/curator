@@ -10,7 +10,7 @@ ALTER TABLE media_items ADD COLUMN ratings_fetched_at INTEGER NOT NULL DEFAULT 0
 -- few at a time instead of all on the first refresh after this migration.
 UPDATE media_items
    SET ratings_fetched_at = CAST(strftime('%s','now') AS INTEGER) * 1000
-                            - (abs(random()) % 604800000)
+                            - abs(random() % 604800000)
  WHERE EXISTS (SELECT 1 FROM json_each(media_items.ratings)
                 WHERE json_extract(json_each.value, '$.source') IN ('imdb', 'rt', 'metacritic'));
 

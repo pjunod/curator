@@ -99,12 +99,17 @@ func TestAddToleratesUnconfiguredRatingsProvider(t *testing.T) {
 type switchableRatings struct {
 	fakeRatings
 	broken bool
+	empty  bool
 }
 
 func (f *switchableRatings) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, error) {
 	if f.broken {
 		f.calls++
 		return nil, errors.New("omdb: 503")
+	}
+	if f.empty {
+		f.calls++
+		return nil, nil
 	}
 	return f.fakeRatings.Ratings(ctx, imdbID)
 }
@@ -291,5 +296,38 @@ func TestRatingsDueWindow(t *testing.T) {
 	}
 	if len(windows) < 20 {
 		t.Errorf("items come due in only %d distinct hours of the day-long spread", len(windows))
+	}
+}
+
+// An empty answer for a work we hold ratings for keeps them and leaves the
+// item due; an empty answer for a work with none is stamped, so a title
+// OMDb does not know is not asked about every run.
+func TestEmptyRatingsAnswerNeverErasesStoredOnes(t *testing.T) {
+	svc, prov, fr, clock, item := newRatingsService(t)
+	ctx := context.Background()
+	addedAt := clock.UnixMilli()
+	fr.empty = true
+	*clock = clock.Add(ratingsMaxAge + time.Hour)
+	if err := svc.RefreshAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := svc.Get(ctx, item.ID)
+	by := ratingsBySource(got.Ratings)
+	if by["imdb"].Value != 8.8 || by["rt"].Value != 79 || got.RatingsFetchedAt != addedAt {
+		t.Fatalf("empty answer: at=%d ratings=%+v", got.RatingsFetchedAt, got.Ratings)
+	}
+
+	// A different work with no external ratings at all.
+	prov.movie = domain.MediaItem{
+		Kind: domain.KindMovie, Title: "Obscure", SortTitle: "obscure",
+		Year: 2001, IDs: domain.ExternalIDs{TMDB: 777, IMDB: "tt7777777"},
+		Ratings: []domain.Rating{{Source: "tmdb", Value: 6, Votes: 3, Scale: 10}},
+	}
+	other, err := svc.Add(ctx, AddRequest{Kind: domain.KindMovie, TMDBID: 777, Monitored: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.RatingsFetchedAt != clock.UnixMilli() {
+		t.Fatalf("a confirmed-empty answer should be stamped: %d", other.RatingsFetchedAt)
 	}
 }
