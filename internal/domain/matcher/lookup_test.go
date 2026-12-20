@@ -242,6 +242,52 @@ func TestLookupMatchesFullScan(t *testing.T) {
 	}
 }
 
+// A target the snapshot does not hold must be decided exactly as if the
+// snapshot held it (what the old in-place insert did for that call), end to
+// end through Evaluate, including ties, ID conflicts and conventions.
+func TestEvaluateMissingTargetMatchesIncludedTarget(t *testing.T) {
+	now := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	r := rand.New(rand.NewPCG(20261220, 2))
+	matched := 0
+	for round := 0; round < 3000; round++ {
+		items := randomLibrary(r, now)
+		target := randomLibrary(r, now)[0]
+		target.ID = 900 + int64(r.IntN(50))
+		if r.IntN(3) == 0 {
+			target.IDs = items[r.IntN(len(items))].IDs // collide with the library
+		}
+		identity := domain.MediaIdentity{Title: target.Title, Year: target.Year, IDs: target.IDs,
+			Aliases: target.Aliases, Countries: target.Countries, Sources: target.IdentitySources}
+		var want domain.Wantable
+		if target.Kind == domain.KindMovie {
+			want = domain.MovieWantable{Item: target.ID, Title: target.Title, Year: target.Year, Identity: identity}
+		} else {
+			want = domain.EpisodeWantable{Item: target.ID, Title: target.Title, Year: target.Year,
+				Season: 1 + r.IntN(3), Episode: 1 + r.IntN(5), Identity: identity}
+		}
+		without := NewIdentityIndex(items, now)
+		with := NewIdentityIndex(append(append([]domain.MediaItem(nil), items...), target), now)
+		for k := 0; k < 6; k++ {
+			raw, ids := randomRelease(r)
+			evidence := ReleaseEvidence{Parsed: parser.Parse(raw), IDs: ids}
+			got := Evaluate(evidence, want, without)
+			expected := Evaluate(evidence, want, with)
+			if !reflect.DeepEqual(got, expected) {
+				t.Fatalf("round %d %q: missing target decided differently\n got  %+v\n want %+v", round, raw, got, expected)
+			}
+			if got.Matched {
+				matched++
+			}
+		}
+		if len(without.Works) != len(items) {
+			t.Fatalf("round %d: Evaluate wrote to the snapshot", round)
+		}
+	}
+	if matched < 100 {
+		t.Fatalf("only %d matches; the generator no longer exercises successful matches", matched)
+	}
+}
+
 // A target missing from the snapshot takes part in its own evaluation only.
 // The snapshot is shared by concurrent evaluations, so Evaluate must never
 // write to it (run with -race).

@@ -27,8 +27,7 @@ const itemsWithUnrequestedFilesQuery = `SELECT DISTINCT f.media_item_id FROM med
 // The "dl.media_item_id != 0" term is what lets the correlated subquery use
 // notifier_deliveries_item, a partial index (WHERE media_item_id != 0): the
 // planner cannot infer it from the join. Without it every candidate file
-// scanned every delivery — measured on a production library at 21 GB of
-// reads and 5 s per call, every 15 minutes, to return no rows.
+// scans every delivery, and the sweep runs every 15 minutes.
 func (d *DB) ItemsWithUnrequestedFiles(ctx context.Context, afterID, addedBefore int64, limit int) ([]int64, error) {
 	rows, err := d.R.QueryContext(ctx, itemsWithUnrequestedFilesQuery, afterID, addedBefore, limit)
 	if err != nil {

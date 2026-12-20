@@ -58,9 +58,8 @@ type IdentityIndex struct {
 // identityLookup narrows a release to the works that can possibly match it.
 // A title, alias or ID hit requires an exact normalized key, so the works
 // worth examining are exactly those filed under the release's keys. Without
-// it every Evaluate re-normalized every title and alias in the library: an
-// RSS pass is releases x wanted evaluations, which on a 977-work library
-// with 2,523 wanted items took over an hour per pass.
+// it every Evaluate re-normalized every title and alias in the library, and
+// an RSS pass or season search is one Evaluate per (release, wanted) pair.
 type identityLookup struct {
 	titles  map[domain.MediaKind]map[string][]int64 // normalized title -> works
 	aliases map[domain.MediaKind]map[string][]int64 // normalized work-scope alias -> works

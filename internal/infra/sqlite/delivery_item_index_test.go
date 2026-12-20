@@ -11,8 +11,8 @@ import (
 // planner uses it only when a query repeats that term: it cannot prove that a
 // bound parameter or a join column is non-zero. Dropping the term silently
 // turns these lookups into scans of every delivery — the cinema sweep's
-// correlated subquery did that once per candidate file and read 21 GB per
-// call on a production library. These tests pin the plans.
+// correlated subquery did that once per candidate file. These tests pin the
+// plans.
 
 func queryPlan(t *testing.T, db *DB, query string, args ...any) string {
 	t.Helper()
