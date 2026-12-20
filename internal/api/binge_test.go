@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	apigen "github.com/pjunod/monarr/internal/api/gen"
 	"github.com/pjunod/monarr/internal/app/binge"
+	"github.com/pjunod/monarr/internal/app/library"
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/infra/bus"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
@@ -394,39 +397,47 @@ func TestOwnerDecisionsOnPlans(t *testing.T) {
 	}
 }
 
-// The owner starts a plan in Curator for people seen in identified watches.
-func TestOwnerStartsAPlan(t *testing.T) {
+// The owner turns binge on for a show; anyone in Cinema joins it at once.
+func TestOwnerTurnsBingeOn(t *testing.T) {
 	srv, db := watchServer(t)
-	bingeShow(t, db)
+	b := bus.New(nil)
+	t.Cleanup(b.Close)
+	srv.deps.Library = library.New(db, stubProvider{configured: true}, b, nil)
+	item := bingeShow(t, db)
+	if code, _ := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396}); code != http.StatusBadRequest {
+		t.Fatalf("turning binge on with no Cinema connected: %d", code)
+	}
 	connectCinema(t, db, bingeIssuer)
-	watch := identityEvent("watched", 1, 1)
-	watch["user_id"], watch["user"] = miaID, "mia"
-	if code, out := postWatched(t, srv, watch); code != 200 {
-		t.Fatalf("watch: %d %v", code, out)
+	code, v := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396, "pauseDays": 30})
+	if code != 200 || !v.OpenJoin || v.State != binge.StateDormant || v.Waiting != binge.WaitingJoin || v.PauseDays != 30 || len(v.Members) != 0 {
+		t.Fatalf("turn on: %d %+v", code, v.BingePlan)
 	}
-	req := httptest.NewRequest("GET", "/api/v1/binge/people", nil)
-	rr := httptest.NewRecorder()
-	srv.ListBingePeople(rr, req)
-	var people []map[string]any
-	if err := json.Unmarshal(rr.Body.Bytes(), &people); err != nil || len(people) != 1 || people[0]["userId"] != miaID {
-		t.Fatalf("people: %s", rr.Body.String())
-	}
-	code, v := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396, "members": []map[string]any{{"userId": miaID}}, "pauseDays": 30})
-	if code != 200 || v.State != binge.StateDormant || v.Waiting != binge.WaitingInvited || v.PauseDays != 30 || len(v.Members) != 1 {
-		t.Fatalf("owner start: %d %+v", code, v.BingePlan)
-	}
-	// binge_status without ids shows mia the plan she is invited to, and
-	// her binge_join accepts it with no owner decision.
+	// binge_status without ids offers mia the open plan, and her
+	// binge_join makes her a member with no owner decision.
 	_, out := postWatched(t, srv, planEvent("binge_status", miaID, "mia", nil))
-	if plans, _ := out["plans"].([]any); len(plans) != 1 || plans[0].(map[string]any)["invited"] != true {
-		t.Fatalf("invited status: %v", out)
+	if plans, _ := out["plans"].([]any); len(plans) != 1 || plans[0].(map[string]any)["open"] != true {
+		t.Fatalf("open status: %v", out)
 	}
 	_, out = postWatched(t, srv, planEvent("binge_join", miaID, "mia", map[string]any{"plan_id": v.ID}))
-	if out["state"] == binge.StateDormant || out["waiting"] == binge.WaitingInvited {
-		t.Fatalf("invited join: %v", out)
+	if out["state"] == binge.StateDormant || out["waiting"] == binge.WaitingJoin {
+		t.Fatalf("open join: %v", out)
 	}
-	if code, _ := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396, "members": []map[string]any{{"userId": "nobody"}}}); code != http.StatusBadRequest {
-		t.Fatalf("unknown member: %d", code)
+	if code, _ := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396}); code != http.StatusConflict {
+		t.Fatalf("turning binge on twice: %d", code)
+	}
+	// The show Curator had is switched to the binge mode, and switching it
+	// back out is turning binge off.
+	if got, _ := db.GetMediaItemFull(t.Context(), item); got.Monitor != domain.MonitorBinge {
+		t.Fatalf("monitor after turning binge on = %q", got.Monitor)
+	}
+	req := httptest.NewRequest("PATCH", "/api/v1/library/1", strings.NewReader(`{"monitor":"all"}`))
+	rr := httptest.NewRecorder()
+	srv.UpdateLibraryItem(rr, req, item)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("mode change: %d %s", rr.Code, rr.Body.String())
+	}
+	if p, _ := db.GetBingePlan(t.Context(), v.ID); p.State != binge.StateEnded || p.EndReason != binge.EndOwner {
+		t.Fatalf("after switching out of binge: %+v", p)
 	}
 }
 

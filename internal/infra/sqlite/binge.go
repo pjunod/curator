@@ -19,7 +19,7 @@ const bingePlanColumns = `p.id, COALESCE(p.media_item_id, 0), p.tmdb_id, COALESC
  p.waiting_for, p.issuer, p.connection_generation, p.requester_user_id, p.requester_name, p.invitations,
  p.invitations_used, p.root_folder_id, p.profile_id, p.lookahead, p.keep_after, p.wait_playback_secs,
  p.wait_mark_secs, p.pause_days, p.skip_days, p.budget_bytes, p.approved_by, p.approved_at, p.dormant_since,
- p.accepted_at, p.dormant_prompt, p.added_show, p.ended_at, p.end_reason, p.ended_by, p.declined_reason, p.created_at, p.updated_at`
+ p.accepted_at, p.dormant_prompt, p.added_show, p.ended_at, p.end_reason, p.ended_by, p.declined_reason, p.open_join, p.created_at, p.updated_at`
 
 const bingePlanFrom = ` FROM binge_plans p LEFT JOIN media_items m ON m.id = p.media_item_id`
 
@@ -38,7 +38,7 @@ func scanBingePlan(r accountScanner) (domain.BingePlan, error) {
 		&p.ConnectionGeneration, &p.RequesterUserID, &p.RequesterName, &p.Invitations, &p.InvitationsUsed,
 		&p.RootFolderID, &p.ProfileID, &p.Lookahead, &p.KeepAfter, &p.WaitPlaybackSecs, &p.WaitMarkSecs,
 		&p.PauseDays, &p.SkipDays, &p.BudgetBytes, &p.ApprovedBy, &approved, &dormant, &accepted, &p.DormantPrompt,
-		&p.AddedShow, &ended, &p.EndReason, &p.EndedBy, &p.DeclinedReason, &created, &updated)
+		&p.AddedShow, &ended, &p.EndReason, &p.EndedBy, &p.DeclinedReason, &p.OpenJoin, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -84,9 +84,9 @@ func openPlanIDForShow(ctx context.Context, q interface {
 	return id, err
 }
 
-// CreateBingePlan inserts a plan with its requester as the first member, and
-// any further members an owner named when starting it. A
-// show that already has an open plan keeps it (contract §4.8 binge_start):
+// CreateBingePlan inserts a plan with its requester as the first member and
+// any others. An owner-opened plan has no requester (an empty UserID) and
+// starts with no members. A show that already has an open plan keeps it (contract §4.8 binge_start):
 // the existing plan is returned with created=false.
 func (d *DB) CreateBingePlan(ctx context.Context, p domain.BingePlan, requester domain.BingeMember, others []domain.BingeMember) (domain.BingePlan, bool, error) {
 	tx, err := d.W.BeginTx(ctx, nil)
@@ -111,11 +111,11 @@ func (d *DB) CreateBingePlan(ctx context.Context, p domain.BingePlan, requester 
 	res, err := tx.ExecContext(ctx, `INSERT INTO binge_plans
  (media_item_id, tmdb_id, state, waiting, issuer, connection_generation, requester_user_id, requester_name,
   invitations, root_folder_id, profile_id, lookahead, keep_after, wait_playback_secs, wait_mark_secs,
-  pause_days, skip_days, budget_bytes, approved_by, approved_at, created_at, updated_at)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  pause_days, skip_days, budget_bytes, approved_by, approved_at, open_join, created_at, updated_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item, p.TmdbID, p.State, p.Waiting, p.Issuer, p.ConnectionGeneration, p.RequesterUserID, p.RequesterName,
 		p.Invitations, p.RootFolderID, p.ProfileID, p.Lookahead, p.KeepAfter, p.WaitPlaybackSecs, p.WaitMarkSecs,
-		p.PauseDays, p.SkipDays, p.BudgetBytes, p.ApprovedBy, timeMs(p.ApprovedAt), now, now)
+		p.PauseDays, p.SkipDays, p.BudgetBytes, p.ApprovedBy, timeMs(p.ApprovedAt), p.OpenJoin, now, now)
 	if err != nil {
 		return p, false, err
 	}
@@ -124,6 +124,9 @@ func (d *DB) CreateBingePlan(ctx context.Context, p domain.BingePlan, requester 
 		return p, false, err
 	}
 	for _, m := range append([]domain.BingeMember{requester}, others...) {
+		if m.UserID == "" {
+			continue // an owner-opened plan starts with no members (open_join)
+		}
 		m.PlanID = id
 		if err := saveBingeMember(ctx, tx, m); err != nil {
 			return p, false, err
@@ -161,11 +164,11 @@ func (d *DB) OpenBingePlans(ctx context.Context) ([]domain.BingePlan, error) {
 }
 
 // BingePlansForPerson returns the open plans a Cinema person requested or
-// belongs to (invited, pending, active or paused).
+// belongs to (pending, active or paused).
 func (d *DB) BingePlansForPerson(ctx context.Context, issuer, userID string) ([]domain.BingePlan, error) {
 	return d.queryBingePlans(ctx, `WHERE `+openBingePlan+` AND p.issuer = ?1 AND (p.requester_user_id = ?2 OR EXISTS
  (SELECT 1 FROM binge_members b WHERE b.plan_id = p.id AND b.issuer = ?1 AND b.user_id = ?2
-   AND b.state IN ('invited','pending','active','paused'))) ORDER BY p.id`, issuer, userID)
+   AND b.state IN ('pending','active','paused'))) ORDER BY p.id`, issuer, userID)
 }
 
 // ErrBingePlanClosed is returned when a write would change a plan that has
@@ -490,37 +493,4 @@ func (d *DB) MedianEpisodeBytes(ctx context.Context, itemID int64) (int64, error
 	}
 	slices.Sort(sizes)
 	return sizes[len(sizes)/2], nil
-}
-
-// CinemaPerson is a Cinema identity Curator has seen in identified watch
-// events, with their current display name: who an owner-started plan can
-// name as members (ADR 0033 phase 2).
-type CinemaPerson struct {
-	UserID   string    `json:"userId"`
-	Name     string    `json:"name"`
-	LastSeen time.Time `json:"lastSeen"`
-}
-
-// CinemaPeople lists the identified people of one Cinema issuer, most
-// recently seen first, each under the name of their latest event.
-func (d *DB) CinemaPeople(ctx context.Context, issuer string) ([]CinemaPerson, error) {
-	rows, err := d.R.QueryContext(ctx, `SELECT user_id, username, updated_at FROM (
- SELECT user_id, username, updated_at,
-        ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY updated_at DESC, id DESC) AS n
-   FROM plurx_watched WHERE issuer = ? AND user_id <> '') WHERE n = 1 ORDER BY updated_at DESC`, issuer)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := []CinemaPerson{}
-	for rows.Next() {
-		var p CinemaPerson
-		var seen int64
-		if err := rows.Scan(&p.UserID, &p.Name, &seen); err != nil {
-			return nil, err
-		}
-		p.LastSeen = msTime(seen)
-		out = append(out, p)
-	}
-	return out, rows.Err()
 }

@@ -35,9 +35,10 @@ func (s *Service) ShowStatus(ctx context.Context, itemID, tmdbID int64, asker Pe
 }
 
 // PersonStatus answers binge_status without show ids: the asker's open
-// plans in the short form (including plans they are invited to, marked
-// `invited: true`), and plan_shows — every open plan's show, which
-// Cinema needs to apply the consent rule and to know when to send holder.
+// plans in the short form, followed by the owner-opened plans they are not
+// in (marked `open: true`), which they may join at once; and plan_shows —
+// every open plan's show, which Cinema needs to apply the consent rule and
+// to know when to send holder.
 func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]any, error) {
 	open, err := s.db.OpenBingePlans(ctx)
 	if err != nil {
@@ -61,6 +62,15 @@ func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]an
 		mine, err := s.db.BingePlansForPerson(ctx, asker.Issuer, asker.UserID)
 		if err != nil {
 			return nil, err
+		}
+		in := map[int64]bool{}
+		for _, p := range mine {
+			in[p.ID] = true
+		}
+		for _, p := range open {
+			if p.Issuer == asker.Issuer && p.OpenJoin && !in[p.ID] {
+				mine = append(mine, p)
+			}
 		}
 		for _, p := range mine {
 			short, err := s.status(ctx, p, asker, false)
@@ -105,9 +115,13 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 		return nil, err
 	}
 	priv := s.privileged(plan, ev.members, asker)
+	var requestedBy any // an owner-opened plan has no requester
+	if plan.RequesterUserID != "" {
+		requestedBy = map[string]string{"user_id": plan.RequesterUserID, "user": plan.RequesterName}
+	}
 	out := map[string]any{
-		"matched": true, "plan_id": plan.ID, "tmdb": plan.TmdbID, "state": plan.State,
-		"waiting": nil, "requested_by": map[string]string{"user_id": plan.RequesterUserID, "user": plan.RequesterName},
+		"matched": true, "plan_id": plan.ID, "tmdb": plan.TmdbID, "state": plan.State, "open": plan.OpenJoin,
+		"waiting": nil, "requested_by": requestedBy,
 		"approver": plan.ApprovedBy, "lookahead": plan.Lookahead, "keep_after": plan.KeepAfter,
 		"pause_days": plan.PauseDays, "lead": epJSON(ev.result.Lead), "trail": epJSON(ev.result.Trail),
 	}
@@ -119,13 +133,6 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 	}
 	if plan.State == StateDeclined {
 		out["declined_reason"] = plan.DeclinedReason
-	}
-	// invited: the owner named the asker when starting the plan and their
-	// binge_join would accept (§2).
-	for _, m := range ev.members {
-		if asker.UserID != "" && m.Issuer == asker.Issuer && m.UserID == asker.UserID && m.State == string(MemberInvited) {
-			out["invited"] = true
-		}
 	}
 	if priv {
 		members := []map[string]any{}

@@ -34,8 +34,9 @@ type BingePlan struct {
 	ApprovedAt           time.Time `json:"approvedAt"`
 	DormantSince         time.Time `json:"dormantSince"`
 	DormantPrompt        bool      `json:"dormantPrompt"`
-	// AcceptedAt: when a member was first active; zero while every member
-	// is still only invited.
+	// AcceptedAt: when a member was first active; zero until someone is, and
+	// zero again once an open plan's last member leaves (no dormancy clock
+	// runs while it waits for a join).
 	AcceptedAt time.Time `json:"acceptedAt"`
 	// AddedShow: approval added the show to the library for this plan.
 	AddedShow bool      `json:"addedShow"`
@@ -43,10 +44,14 @@ type BingePlan struct {
 	EndReason string    `json:"endReason,omitempty"`
 	// EndedBy is the Cinema user id that sent binge_end (the requester or
 	// a Cinema admin); empty for the owner and automatic ends.
-	EndedBy        string    `json:"endedBy,omitempty"`
-	DeclinedReason string    `json:"declinedReason,omitempty"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	EndedBy        string `json:"endedBy,omitempty"`
+	DeclinedReason string `json:"declinedReason,omitempty"`
+	// OpenJoin: the owner turned binge on for the show (ADR 0033 §2, §11).
+	// The plan has no requester, any user of its Cinema joins at once, and
+	// it is not ended for having no members.
+	OpenJoin  bool      `json:"openJoin"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // BingeMember is one Cinema identity in a plan (ADR 0033 §2). The display

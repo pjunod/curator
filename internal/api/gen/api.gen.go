@@ -2792,12 +2792,7 @@ type BingePlanDecline struct {
 
 // BingePlanStart defines model for BingePlanStart.
 type BingePlanStart struct {
-	BudgetBytes *int64 `json:"budgetBytes,omitempty"`
-	Members     []struct {
-		From   *BingeEpisodeRef `json:"from,omitempty"`
-		Name   *string          `json:"name,omitempty"`
-		UserId string           `json:"userId"`
-	} `json:"members"`
+	BudgetBytes  *int64 `json:"budgetBytes,omitempty"`
 	PauseDays    *int   `json:"pauseDays,omitempty"`
 	ProfileId    *int64 `json:"profileId,omitempty"`
 	RootFolderId *int64 `json:"rootFolderId,omitempty"`
@@ -4475,7 +4470,7 @@ type PlurxWatchedEvent struct {
 	HolderRef *string `json:"holder_ref,omitempty"`
 	Imdb      *string `json:"imdb,omitempty"`
 
-	// Invitation binge_join only. The invitation id being accepted. A person the owner invited when starting the plan in Curator accepts by joining without one.
+	// Invitation binge_join only. The invitation id being accepted. A join to an owner-opened plan needs none.
 	Invitation *string `json:"invitation,omitempty"`
 
 	// Invitations binge_start only. How many invitations Cinema sent; never who.
@@ -6881,13 +6876,10 @@ type ServerInterface interface {
 	// GetBingeDefaults What approving or starting a plan for a show would freeze (owner, ADR 0033 §11)
 	// (GET /binge/defaults)
 	GetBingeDefaults(w http.ResponseWriter, r *http.Request, params GetBingeDefaultsParams)
-	// ListBingePeople Cinema people seen in identified watch events (owner)
-	// (GET /binge/people)
-	ListBingePeople(w http.ResponseWriter, r *http.Request)
 	// ListBingePlans Every binge plan, open ones first (owner)
 	// (GET /binge/plans)
 	ListBingePlans(w http.ResponseWriter, r *http.Request)
-	// CreateBingePlan Start a plan in Curator, approved by that act (owner, ADR 0033 §11)
+	// CreateBingePlan Turn binge on for a show, approved by that act (owner, ADR 0033 §2, §11)
 	// (POST /binge/plans)
 	CreateBingePlan(w http.ResponseWriter, r *http.Request)
 	// GetBingePlan One binge plan (owner)
@@ -8142,20 +8134,6 @@ func (siw *ServerInterfaceWrapper) GetBingeDefaults(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBingeDefaults(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListBingePeople operation middleware
-func (siw *ServerInterfaceWrapper) ListBingePeople(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListBingePeople(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13805,7 +13783,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans", wrapper.ListBingePlans)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans", wrapper.CreateBingePlan)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/defaults", wrapper.GetBingeDefaults)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/people", wrapper.ListBingePeople)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/binge/plans/{id}", wrapper.GetBingePlan)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/binge/plans/{id}", wrapper.UpdateBingePlan)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/approve", wrapper.ApproveBingePlan)
