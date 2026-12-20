@@ -44,6 +44,7 @@ type Client struct {
 	// limit is reached: calls fail at once with ErrProviderQuotaExhausted
 	// instead of each waiting on the limiter for another refusal.
 	quotaUntil time.Time
+	quotaKey   string // the key that hit the limit; a new key resets it
 	now        func() time.Time
 }
 
@@ -103,9 +104,12 @@ func (c *Client) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, e
 	}
 
 	c.mu.Lock()
-	if e, ok := c.cache[imdbID]; ok && time.Now().Before(e.expires) {
+	if e, ok := c.cache[imdbID]; ok && c.now().Before(e.expires) {
 		c.mu.Unlock()
 		return e.ratings, nil
+	}
+	if c.quotaKey != key {
+		c.quotaUntil = time.Time{} // a different key has its own quota
 	}
 	if err := c.quotaErrLocked(); err != nil {
 		c.mu.Unlock()
@@ -146,7 +150,7 @@ func (c *Client) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, e
 	// body tells them apart.
 	if quotaReached(out.Error) {
 		c.mu.Lock()
-		c.quotaUntil = c.now().Add(quotaCooldown)
+		c.quotaUntil, c.quotaKey = c.now().Add(quotaCooldown), key
 		err := c.quotaErrLocked()
 		c.mu.Unlock()
 		return nil, err
@@ -175,7 +179,7 @@ func (c *Client) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, e
 
 	ratings := parseRatings(out)
 	c.mu.Lock()
-	c.cache[imdbID] = cacheEntry{ratings: ratings, expires: time.Now().Add(c.ttl)}
+	c.cache[imdbID] = cacheEntry{ratings: ratings, expires: c.now().Add(c.ttl)}
 	c.mu.Unlock()
 	return ratings, nil
 }

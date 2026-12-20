@@ -181,3 +181,27 @@ func TestInvalidKeyDoesNotTripQuotaBreaker(t *testing.T) {
 		t.Fatalf("calls = %d, want 2", calls)
 	}
 }
+
+// A new key in settings has its own quota: it is not paused by the old one.
+func TestNewKeyResetsQuotaBreaker(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Query().Get("apikey") == "old" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"Response":"False","Error":"Request limit reached!"}`))
+			return
+		}
+		_, _ = w.Write([]byte(payload))
+	}))
+	t.Cleanup(srv.Close)
+	key := "old"
+	c := New(srv.URL, func(context.Context) (string, error) { return key, nil })
+	if _, err := c.Ratings(context.Background(), "tt1"); !errors.Is(err, ports.ErrProviderQuotaExhausted) {
+		t.Fatalf("old key: %v", err)
+	}
+	key = "new"
+	if rs, err := c.Ratings(context.Background(), "tt1"); err != nil || len(rs) != 3 || calls != 2 {
+		t.Fatalf("new key still paused: calls=%d rs=%v err=%v", calls, rs, err)
+	}
+}
