@@ -189,9 +189,20 @@ func (s *Service) enrichRatings(ctx context.Context, item *domain.MediaItem) boo
 	if s.ratings == nil || item.IDs.IMDB == "" {
 		return false
 	}
+	run, _ := ctx.Value(refreshRunKey{}).(*refreshRun)
+	if run != nil && run.ratingsQuotaSpent {
+		return false
+	}
 	extra, err := s.ratings.Ratings(ctx, item.IDs.IMDB)
 	if err != nil {
-		if !errors.Is(err, ports.ErrProviderNotConfigured) {
+		switch {
+		case errors.Is(err, ports.ErrProviderNotConfigured):
+		case errors.Is(err, ports.ErrProviderQuotaExhausted) && run != nil:
+			// Once per run: the rest of this pass keeps stored ratings
+			// and leaves items due without asking again.
+			run.ratingsQuotaSpent = true
+			s.log.Warn("library: ratings provider quota exhausted; skipping it for the rest of this refresh", "err", err)
+		default:
 			s.log.Warn("library: ratings enrichment failed", "imdb", item.IDs.IMDB, "err", err)
 		}
 		return false
@@ -208,6 +219,13 @@ func (s *Service) enrichRatings(ctx context.Context, item *domain.MediaItem) boo
 	item.RatingsFetchedAt = s.now().UnixMilli()
 	return true
 }
+
+// refreshRun is per-pass state RefreshAll carries in its context.
+type refreshRun struct {
+	ratingsQuotaSpent bool // the ratings provider reported its quota spent
+}
+
+type refreshRunKey struct{}
 
 // ratingsMaxAge is how long fetched external ratings are kept before a
 // refresh asks the provider again. OMDb allows 1 request/s and a daily
@@ -1297,6 +1315,7 @@ func (s *Service) RefreshAll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	ctx = context.WithValue(ctx, refreshRunKey{}, &refreshRun{})
 	var firstErr error
 	for _, item := range items {
 		if ctx.Err() != nil {

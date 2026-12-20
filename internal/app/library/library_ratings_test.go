@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -100,12 +101,17 @@ type switchableRatings struct {
 	fakeRatings
 	broken bool
 	empty  bool
+	quota  bool
 }
 
 func (f *switchableRatings) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, error) {
 	if f.broken {
 		f.calls++
 		return nil, errors.New("omdb: 503")
+	}
+	if f.quota {
+		f.calls++
+		return nil, fmt.Errorf("omdb: limit: %w", ports.ErrProviderQuotaExhausted)
 	}
 	if f.empty {
 		f.calls++
@@ -124,7 +130,20 @@ func ratingsBySource(rs []domain.Rating) map[string]domain.Rating {
 
 // newRatingsService adds Fight Club with OMDb extras, on a clock the test
 // moves. The add itself is one provider call.
-func newRatingsService(t *testing.T) (*Service, *mutableProvider, *switchableRatings, *time.Time, domain.MediaItem) {
+// moviesByID answers GetMovie per TMDB id, falling back to movie.
+type moviesByID struct {
+	mutableProvider
+	byID map[int64]domain.MediaItem
+}
+
+func (p *moviesByID) GetMovie(ctx context.Context, id int64) (domain.MediaItem, error) {
+	if m, ok := p.byID[id]; ok {
+		return m, nil
+	}
+	return p.movie, nil
+}
+
+func newRatingsService(t *testing.T) (*Service, *moviesByID, *switchableRatings, *time.Time, domain.MediaItem) {
 	t.Helper()
 	db, err := sqlite.Open(sqlitetest.Dir(t))
 	if err != nil {
@@ -137,12 +156,12 @@ func newRatingsService(t *testing.T) (*Service, *mutableProvider, *switchableRat
 	}
 	b := bus.New(nil)
 	t.Cleanup(b.Close)
-	prov := &mutableProvider{movie: domain.MediaItem{
+	prov := &moviesByID{mutableProvider: mutableProvider{movie: domain.MediaItem{
 		Kind: domain.KindMovie, Title: "Fight Club", SortTitle: "fight club",
 		Year: 1999, IDs: domain.ExternalIDs{TMDB: 550, IMDB: "tt0137523"},
 		Rating: 8.4, RatingVotes: 26280,
 		Ratings: []domain.Rating{{Source: "tmdb", Value: 8.4, Votes: 26280, Scale: 10}},
-	}}
+	}}, byID: map[int64]domain.MediaItem{}}
 	fr := &switchableRatings{}
 	svc := New(db, prov, b, nil).WithRatings(fr)
 	clock := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
@@ -329,5 +348,41 @@ func TestEmptyRatingsAnswerNeverErasesStoredOnes(t *testing.T) {
 	}
 	if other.RatingsFetchedAt != clock.UnixMilli() {
 		t.Fatalf("a confirmed-empty answer should be stamped: %d", other.RatingsFetchedAt)
+	}
+}
+
+// Once the provider reports its quota spent, the rest of the scheduled
+// pass does not ask it again; stored ratings stay and items stay due.
+func TestRefreshAllStopsAskingAfterQuotaExhausted(t *testing.T) {
+	svc, prov, fr, clock, first := newRatingsService(t)
+	ctx := context.Background()
+	prov.byID[550] = prov.movie
+	second := prov.movie
+	second.IDs = domain.ExternalIDs{TMDB: 551, IMDB: "tt0137524"}
+	second.Title, second.SortTitle = "Second", "second"
+	prov.byID[551] = second
+	if _, err := svc.Add(ctx, AddRequest{Kind: domain.KindMovie, TMDBID: 551, Monitored: true}); err != nil {
+		t.Fatal(err)
+	}
+	stamp := clock.UnixMilli()
+	fr.quota = true
+	before := fr.calls
+	*clock = clock.Add(ratingsMaxAge + time.Hour)
+	if err := svc.RefreshAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fr.calls != before+1 {
+		t.Fatalf("provider asked %d times after its quota was spent, want 1", fr.calls-before)
+	}
+	got, _ := svc.Get(ctx, first.ID)
+	if by := ratingsBySource(got.Ratings); by["imdb"].Value != 8.8 || got.RatingsFetchedAt != stamp {
+		t.Fatalf("stored ratings not kept: at=%d %+v", got.RatingsFetchedAt, got.Ratings)
+	}
+	// A later explicit refresh asks again (the client's breaker decides).
+	if _, err := svc.RefreshItem(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if fr.calls != before+2 {
+		t.Fatalf("explicit refresh after the pass: calls=%d", fr.calls-before)
 	}
 }

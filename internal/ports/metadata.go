@@ -18,6 +18,11 @@ import (
 // credentials are set (e.g. no TMDB API key in settings yet).
 var ErrProviderNotConfigured = errors.New("metadata provider not configured")
 
+// ErrProviderQuotaExhausted is returned while a provider's request quota is
+// spent (OMDb's daily limit). Callers treat it as a failure that will pass:
+// keep what they have and try again later, without asking again this run.
+var ErrProviderQuotaExhausted = errors.New("metadata provider quota exhausted")
+
 // SearchResult is one candidate from a metadata search. TMDBID identifies
 // movies/series; OLID identifies books (ADR 0006).
 type SearchResult struct {

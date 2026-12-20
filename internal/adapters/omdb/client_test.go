@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/pjunod/monarr/internal/ports"
 )
@@ -109,5 +111,97 @@ func TestRatingsSoftFailuresAreErrors(t *testing.T) {
 		if err != nil || rs != nil {
 			t.Errorf("%q is absence: rs=%v err=%v", msg, rs, err)
 		}
+	}
+}
+
+// A spent daily quota trips a breaker: later calls fail at once with the
+// port sentinel and no request, cached answers are still served, and the
+// first call after the cooldown probes OMDb again.
+func TestQuotaReachedPausesCalls(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusOK} {
+		calls, limited := 0, true
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if r.URL.Query().Get("i") == "tt0137523" && calls == 1 {
+				_, _ = w.Write([]byte(payload)) // primes the cache
+				return
+			}
+			if limited {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"Response":"False","Error":"Request limit reached!"}`))
+				return
+			}
+			_, _ = w.Write([]byte(payload))
+		}))
+		c := New(srv.URL, staticKey("k"))
+		now := time.Date(2026, 12, 20, 22, 0, 0, 0, time.UTC)
+		c.now = func() time.Time { return now }
+		ctx := context.Background()
+
+		if _, err := c.Ratings(ctx, "tt0137523"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Ratings(ctx, "tt1"); !errors.Is(err, ports.ErrProviderQuotaExhausted) {
+			t.Fatalf("status %d: want quota sentinel, got %v", status, err)
+		}
+		if _, err := c.Ratings(ctx, "tt2"); !errors.Is(err, ports.ErrProviderQuotaExhausted) || calls != 2 {
+			t.Fatalf("status %d: open breaker must not call OMDb: calls=%d err=%v", status, calls, err)
+		}
+		if rs, err := c.Ratings(ctx, "tt0137523"); err != nil || len(rs) != 3 {
+			t.Fatalf("status %d: cached answer while paused: rs=%v err=%v", status, rs, err)
+		}
+
+		now = now.Add(quotaCooldown + time.Second)
+		limited = false
+		if rs, err := c.Ratings(ctx, "tt3"); err != nil || len(rs) != 3 || calls != 3 {
+			t.Fatalf("status %d: probe after cooldown: calls=%d rs=%v err=%v", status, calls, rs, err)
+		}
+		srv.Close()
+	}
+}
+
+// A rejected key is not a spent quota: it reports OMDb's own words and
+// does not pause later calls.
+func TestInvalidKeyDoesNotTripQuotaBreaker(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"Response":"False","Error":"Invalid API key!"}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := New(srv.URL, staticKey("bad"))
+	for i := 0; i < 2; i++ {
+		_, err := c.Ratings(context.Background(), "tt1")
+		if err == nil || errors.Is(err, ports.ErrProviderQuotaExhausted) || !strings.Contains(err.Error(), "Invalid API key!") {
+			t.Fatalf("call %d: err = %v", i, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+}
+
+// A new key in settings has its own quota: it is not paused by the old one.
+func TestNewKeyResetsQuotaBreaker(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Query().Get("apikey") == "old" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"Response":"False","Error":"Request limit reached!"}`))
+			return
+		}
+		_, _ = w.Write([]byte(payload))
+	}))
+	t.Cleanup(srv.Close)
+	key := "old"
+	c := New(srv.URL, func(context.Context) (string, error) { return key, nil })
+	if _, err := c.Ratings(context.Background(), "tt1"); !errors.Is(err, ports.ErrProviderQuotaExhausted) {
+		t.Fatalf("old key: %v", err)
+	}
+	key = "new"
+	if rs, err := c.Ratings(context.Background(), "tt1"); err != nil || len(rs) != 3 || calls != 2 {
+		t.Fatalf("new key still paused: calls=%d rs=%v err=%v", calls, rs, err)
 	}
 }
