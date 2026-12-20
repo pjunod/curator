@@ -425,6 +425,25 @@ func TestOwnerTurnsBingeOn(t *testing.T) {
 	if code, _ := ownerCall(t, srv.CreateBingePlan, map[string]any{"tmdbId": 95396}); code != http.StatusConflict {
 		t.Fatalf("turning binge on twice: %d", code)
 	}
+	// The owner removes her; her next join waits for them.
+	members, _ := db.BingeMembers(t.Context(), v.ID)
+	if len(members) != 1 {
+		t.Fatalf("members = %+v", members)
+	}
+	rr0 := httptest.NewRecorder()
+	srv.RemoveBingeMember(rr0, httptest.NewRequest("POST", "/", nil), v.ID, members[0].ID)
+	if rr0.Code != http.StatusOK {
+		t.Fatalf("remove: %d %s", rr0.Code, rr0.Body.String())
+	}
+	rr0 = httptest.NewRecorder()
+	srv.RemoveBingeMember(rr0, httptest.NewRequest("POST", "/", nil), v.ID, members[0].ID)
+	if rr0.Code != http.StatusConflict {
+		t.Fatalf("removing twice: %d", rr0.Code)
+	}
+	_, out = postWatched(t, srv, planEvent("binge_join", miaID, "mia", map[string]any{"plan_id": v.ID}))
+	if m, _ := db.BingeMembers(t.Context(), v.ID); m[0].State != string(binge.MemberPending) {
+		t.Fatalf("join after removal: %+v %v", m[0], out)
+	}
 	// The show Curator had is switched to the binge mode, and switching it
 	// back out is turning binge off.
 	if got, _ := db.GetMediaItemFull(t.Context(), item); got.Monitor != domain.MonitorBinge {

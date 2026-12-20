@@ -4621,6 +4621,21 @@ paths:
       responses:
         "200": { description: The plan with the join declined. }
         "409": { description: The member is not a pending join, or the plan is over. }
+  /binge/plans/{id}/members/{memberId}/remove:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      - { name: memberId, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      operationId: removeBingeMember
+      summary: Remove an active or paused member from an open plan (owner, ADR 0033 §2)
+      description: >
+        The member is out at once, as if they had left (their state reads
+        `declined`, with `leftAt` set). A later binge_join from them is a
+        join the owner decides, even on a plan the owner opened.
+      responses:
+        "200": { description: The plan without the member. }
+        "404": { description: No such plan or member. }
+        "409": { description: The member is not active or paused, or the plan is over. }
 
   /webhooks/plurx:
     post:
