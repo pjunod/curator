@@ -40,7 +40,18 @@ type Client struct {
 	mu    sync.Mutex
 	cache map[string]cacheEntry
 	ttl   time.Duration
+	// quotaUntil, while in the future, means OMDb said the daily request
+	// limit is reached: calls fail at once with ErrProviderQuotaExhausted
+	// instead of each waiting on the limiter for another refusal.
+	quotaUntil time.Time
+	now        func() time.Time
 }
+
+// quotaCooldown is how long a "Request limit reached!" answer pauses calls.
+// OMDb does not publish when its daily window resets, so rather than guess,
+// the first call after each cooldown is the probe: about 24 calls a day at
+// most while the quota is spent, and calls resume within an hour of reset.
+const quotaCooldown = time.Hour
 
 type cacheEntry struct {
 	ratings []domain.Rating
@@ -63,6 +74,7 @@ func New(baseURL string, keyFn KeyFunc) *Client {
 		cache:   map[string]cacheEntry{},
 		// Ratings drift slowly; a long TTL conserves the daily quota.
 		ttl: 12 * time.Hour,
+		now: time.Now,
 	}
 }
 
@@ -95,9 +107,21 @@ func (c *Client) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, e
 		c.mu.Unlock()
 		return e.ratings, nil
 	}
+	if err := c.quotaErrLocked(); err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
 	c.mu.Unlock()
 
 	if err := c.limiter.Wait(ctx); err != nil {
+		return nil, err
+	}
+	// Calls queued on the limiter when the breaker tripped must not each
+	// spend a request on another refusal.
+	c.mu.Lock()
+	err = c.quotaErrLocked()
+	c.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	params := url.Values{"apikey": {key}, "i": {imdbID}}
@@ -115,15 +139,29 @@ func (c *Client) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, e
 	if err != nil {
 		return nil, fmt.Errorf("omdb: reading response: %w", err)
 	}
+	var out omdbResp
+	jsonErr := json.Unmarshal(body, &out)
+	// OMDb answers a spent daily quota with 401 and "Request limit
+	// reached!"; a bad key is 401 too, with "Invalid API key!". Only the
+	// body tells them apart.
+	if quotaReached(out.Error) {
+		c.mu.Lock()
+		c.quotaUntil = c.now().Add(quotaCooldown)
+		err := c.quotaErrLocked()
+		c.mu.Unlock()
+		return nil, err
+	}
 	if resp.StatusCode == http.StatusUnauthorized {
+		if out.Error != "" {
+			return nil, fmt.Errorf("omdb: %s (401)", out.Error)
+		}
 		return nil, fmt.Errorf("omdb: API key rejected (401)")
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("omdb: unexpected status %d", resp.StatusCode)
 	}
-	var out omdbResp
-	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("omdb: bad JSON: %w", err)
+	if jsonErr != nil {
+		return nil, fmt.Errorf("omdb: bad JSON: %w", jsonErr)
 	}
 	if out.Response != "True" {
 		if notFound(out.Error) {
@@ -140,6 +178,20 @@ func (c *Client) Ratings(ctx context.Context, imdbID string) ([]domain.Rating, e
 	c.cache[imdbID] = cacheEntry{ratings: ratings, expires: time.Now().Add(c.ttl)}
 	c.mu.Unlock()
 	return ratings, nil
+}
+
+// quotaErrLocked returns ErrProviderQuotaExhausted while the breaker is
+// open. c.mu must be held.
+func (c *Client) quotaErrLocked() error {
+	if c.now().Before(c.quotaUntil) {
+		return fmt.Errorf("omdb: daily request limit reached; paused until %s: %w",
+			c.quotaUntil.UTC().Format(time.RFC3339), ports.ErrProviderQuotaExhausted)
+	}
+	return nil
+}
+
+func quotaReached(msg string) bool {
+	return strings.Contains(strings.ToLower(msg), "request limit reached")
 }
 
 // notFound reports whether an OMDb error says the title is unknown. OMDb
