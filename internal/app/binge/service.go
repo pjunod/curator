@@ -269,6 +269,8 @@ type JoinRequest struct {
 //   - an active member: nothing changes (idempotent);
 //   - a paused member, or the requester rejoining their own plan after
 //     leaving: active again at once, at a new `from` if given;
+//   - someone the owner removed: a join awaiting the owner, whatever the
+//     plan, invitation or not; only the owner lets them back (§2);
 //   - anyone joining a plan the owner opened (OpenJoin): active at once.
 //     Turning binge on is the owner's standing approval, of their backfill
 //     too, within the owner-offloaded episodes frozen at opening (§2, §6);
@@ -302,6 +304,9 @@ func (s *Service) Join(ctx context.Context, r JoinRequest) (domain.BingePlan, er
 	case state == MemberPaused, state == MemberLeft && m.JoinedBy == "requester":
 		activate(&m, now)
 		err = s.db.SaveBingeMember(ctx, m)
+	case removed(m):
+		m.State, m.JoinedBy, m.JoinedAt, m.LeftAt = string(MemberPending), "request", now, time.Time{}
+		err = s.db.SaveBingeMember(ctx, m)
 	case plan.OpenJoin:
 		m.JoinedBy, m.JoinedAt = "approved", now
 		activate(&m, now)
@@ -327,6 +332,11 @@ func (s *Service) Join(ctx context.Context, r JoinRequest) (domain.BingePlan, er
 		return plan, err
 	}
 	return s.reconcileLocked(ctx, plan.ID)
+}
+
+// removed reports whether the owner removed the member from the plan.
+func removed(m domain.BingeMember) bool {
+	return m.State == string(MemberDeclined) && !m.LeftAt.IsZero()
 }
 
 // Leave applies binge_leave: always allowed, at once, idempotent.

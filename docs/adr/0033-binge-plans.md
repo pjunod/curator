@@ -108,8 +108,14 @@ open means not `ended` or `declined`.
   - **Discovery.** `binge_status` without show ids lists the opened plans
     the asker is not in under a separate `open_plans` key, so Cinema can
     offer them without mistaking them for the asker's own.
-  - **Gap.** The owner has no way to remove one member; ending the plan is
-    the recourse against an unwanted joiner.
+  - **Removing a member** (amended 2026-12-20; this closes the gap the
+    first amendment left). The owner can remove an active or paused member
+    of any open plan, at once. It reads as an owner's no (`declined`, with
+    `left_at` set), as does a declined join: what only they still needed is
+    offloaded like after a leave, `binge_leave` changes nothing more, and
+    their next `binge_join` is a join request the owner decides, invitation
+    or not, even on an opened plan. `open_plans` stops offering them that
+    plan. The owner approving a later join lets them back in.
   - **Migration.** Plans that had invitees become opened plans, and the
     invitees are removed; none of them had consented.
 - **No Curator account is needed:** a member is a Cinema person. A Curator

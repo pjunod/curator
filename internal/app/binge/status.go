@@ -36,7 +36,7 @@ func (s *Service) ShowStatus(ctx context.Context, itemID, tmdbID int64, asker Pe
 
 // PersonStatus answers binge_status without show ids: the asker's open
 // plans in the short form; open_plans, the owner-opened plans they are not
-// in, which they may join at once; and plan_shows — every open plan's
+// in and were not removed from, which they may join at once; and plan_shows — every open plan's
 // show, which Cinema needs to apply the consent rule and to know when to
 // send holder.
 func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]any, error) {
@@ -74,6 +74,12 @@ func (s *Service) PersonStatus(ctx context.Context, asker Person) (map[string]an
 		}
 		for _, p := range open {
 			if p.Issuer != asker.Issuer || !p.OpenJoin || in[p.ID] {
+				continue
+			}
+			// Someone the owner removed may not join at once (§2).
+			if m, ok, err := s.member(ctx, p.ID, asker); err != nil {
+				return nil, err
+			} else if ok && removed(m) {
 				continue
 			}
 			short, err := s.status(ctx, p, asker, false)

@@ -77,6 +77,15 @@ describe('members', () => {
     expect(html).toContain('Next S1 E3')
     expect(html).not.toContain('Lee')
   })
+
+  it('offers Remove on active and paused members only, and only where the owner may remove', () => {
+    const p = plan({ members: [member(), member({ id: 3, name: 'Lee', state: 'paused' }), member({ id: 4, name: 'Jo', state: 'pending', joinedBy: 'request' })] })
+    const html = renderToStaticMarkup(<MemberList plan={p} onRemove={() => {}} onDecide={() => {}} />)
+    expect(html).toContain('Remove Lee from the binge')
+    expect(html).not.toContain('Remove Jo from the binge')
+    expect(html.match(/Remove…/g)?.length).toBe(2)
+    expect(renderToStaticMarkup(<MemberList plan={p} />)).not.toContain('Remove…')
+  })
 })
 
 describe('series panel', () => {

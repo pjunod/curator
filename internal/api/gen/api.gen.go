@@ -6903,6 +6903,9 @@ type ServerInterface interface {
 	// DeclineBingeMember Decline a pending join (owner)
 	// (POST /binge/plans/{id}/members/{memberId}/decline)
 	DeclineBingeMember(w http.ResponseWriter, r *http.Request, id int64, memberId int64)
+	// RemoveBingeMember Remove an active or paused member from an open plan (owner, ADR 0033 §2)
+	// (POST /binge/plans/{id}/members/{memberId}/remove)
+	RemoveBingeMember(w http.ResponseWriter, r *http.Request, id int64, memberId int64)
 	// ListBlocklist Failed releases that will never be re-grabbed
 	// (GET /blocklist)
 	ListBlocklist(w http.ResponseWriter, r *http.Request)
@@ -8362,6 +8365,41 @@ func (siw *ServerInterfaceWrapper) DeclineBingeMember(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeclineBingeMember(w, r, id, memberId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveBingeMember operation middleware
+func (siw *ServerInterfaceWrapper) RemoveBingeMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "memberId" -------------
+	var memberId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "memberId", r.PathValue("memberId"), &memberId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "memberId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveBingeMember(w, r, id, memberId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13790,6 +13828,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/end", wrapper.EndBingePlan)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/members/{memberId}/approve", wrapper.ApproveBingeMember)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/members/{memberId}/decline", wrapper.DeclineBingeMember)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/binge/plans/{id}/members/{memberId}/remove", wrapper.RemoveBingeMember)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/webhooks/plurx", wrapper.PlurxWebhook)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/transfers", wrapper.ListTransfers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/system/pipeline", wrapper.PipelineSummary)

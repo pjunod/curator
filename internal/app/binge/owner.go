@@ -401,7 +401,9 @@ func (s *Service) DecideMember(ctx context.Context, planID, memberID int64, appr
 			m.JoinedBy = "approved"
 			activate(&m, s.now())
 		} else {
-			m.State = string(MemberDeclined)
+			// LeftAt marks the owner's no: only they let this person in
+			// later, even on a plan they opened (removed).
+			m.State, m.LeftAt = string(MemberDeclined), s.now()
 		}
 		if err := s.db.SaveBingeMember(ctx, m); err != nil {
 			return PlanView{}, err
@@ -412,6 +414,42 @@ func (s *Service) DecideMember(ctx context.Context, planID, memberID int64, appr
 			if err := s.listOwnerOffloaded(ctx, plan); err != nil {
 				return PlanView{}, err
 			}
+		}
+		if plan, err = s.reconcileLocked(ctx, planID); err != nil {
+			return PlanView{}, err
+		}
+		return s.view(ctx, plan, false)
+	}
+	return PlanView{}, ErrNotFound
+}
+
+// RemoveMember takes an active or paused member out of an open plan, at
+// once (ADR 0033 §2). What only they still needed is offloaded by the next
+// reconcile, as when someone leaves. They can ask to join again, but that
+// is a join the owner decides, even on a plan the owner opened.
+func (s *Service) RemoveMember(ctx context.Context, planID, memberID int64) (PlanView, error) {
+	defer s.lock(planID)()
+	plan, err := s.ownerPlan(ctx, planID)
+	if err != nil {
+		return PlanView{}, err
+	}
+	if !Open(plan.State) {
+		return PlanView{}, fmt.Errorf("%w: the plan is over", ErrConflict)
+	}
+	members, err := s.db.BingeMembers(ctx, planID)
+	if err != nil {
+		return PlanView{}, err
+	}
+	for _, m := range members {
+		if m.ID != memberID {
+			continue
+		}
+		if m.State != string(MemberActive) && m.State != string(MemberPaused) {
+			return PlanView{}, fmt.Errorf("%w: only an active or paused member can be removed; decline a pending join instead", ErrConflict)
+		}
+		m.State, m.LeftAt, m.ClockTicked = string(MemberDeclined), s.now(), time.Time{}
+		if err := s.db.SaveBingeMember(ctx, m); err != nil {
+			return PlanView{}, err
 		}
 		if plan, err = s.reconcileLocked(ctx, planID); err != nil {
 			return PlanView{}, err

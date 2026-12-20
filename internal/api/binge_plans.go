@@ -124,6 +124,11 @@ func (s *Server) DeclineBingeMember(w http.ResponseWriter, r *http.Request, id, 
 	s.writeBingePlan(w, plan, err)
 }
 
+func (s *Server) RemoveBingeMember(w http.ResponseWriter, r *http.Request, id, memberID int64) {
+	plan, err := s.bingeService().RemoveMember(r.Context(), id, memberID)
+	s.writeBingePlan(w, plan, err)
+}
+
 func (s *Server) writeBingePlan(w http.ResponseWriter, plan binge.PlanView, err error) {
 	if !s.bingeOwnerErr(w, err) {
 		writeJSON(w, http.StatusOK, plan)

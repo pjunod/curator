@@ -84,7 +84,7 @@ const (
 	MemberActive   MemberState = "active"
 	MemberPaused   MemberState = "paused"
 	MemberLeft     MemberState = "left"
-	MemberDeclined MemberState = "declined" // a join the owner refused
+	MemberDeclined MemberState = "declined" // a join the owner refused, or a member they removed (LeftAt set)
 )
 
 // Member is one plan member with their watches of this show. Only identified

@@ -513,3 +513,79 @@ func TestApproveRechecksUnderTheLock(t *testing.T) {
 		t.Fatalf("approve after a decline: %v", err)
 	}
 }
+
+// §2: the owner removes a member at once; on a plan they opened, the
+// removed person's next join waits for the owner, and a declined one
+// stays out until the owner says yes.
+func TestOwnerRemovesAMember(t *testing.T) {
+	c, db := newService(t)
+	show(t, db, false)
+	v, err := c.Open(t.Context(), OpenInput{TmdbID: 7}, "Paul")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mia := Person{Issuer: issuer, UserID: "mia", Name: "Mia"}
+	sam := Person{Issuer: issuer, UserID: "sam", Name: "Sam"}
+	for _, p := range []Person{mia, sam} {
+		if _, err := c.Join(t.Context(), JoinRequest{Person: p, PlanID: v.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	memberID := func(user string) int64 {
+		ms, _ := db.BingeMembers(t.Context(), v.ID)
+		for _, m := range ms {
+			if m.UserID == user {
+				return m.ID
+			}
+		}
+		t.Fatalf("no member %s", user)
+		return 0
+	}
+	stateOf := func(user string) string {
+		ms, _ := db.BingeMembers(t.Context(), v.ID)
+		for _, m := range ms {
+			if m.UserID == user {
+				return m.State
+			}
+		}
+		return ""
+	}
+	got, err := c.RemoveMember(t.Context(), v.ID, memberID("mia"))
+	if err != nil || got.State != StateActive || stateOf("mia") != string(MemberDeclined) || stateOf("sam") != string(MemberActive) {
+		t.Fatalf("remove: %+v %v", got.BingePlan, err)
+	}
+	if _, err := c.RemoveMember(t.Context(), v.ID, memberID("mia")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("removing twice: %v", err)
+	}
+	// Cinema no longer offers her the plan to join at once.
+	st, _ := c.PersonStatus(t.Context(), mia)
+	if joinable, _ := st["open_plans"].([]map[string]any); len(joinable) != 0 {
+		t.Fatalf("a removed person is offered the open plan: %+v", st)
+	}
+	// Leaving does not undo the removal.
+	if _, err := c.Leave(t.Context(), mia, v.ID); err != nil || stateOf("mia") != string(MemberDeclined) {
+		t.Fatalf("leave after removal: %s %v", stateOf("mia"), err)
+	}
+	// Her join waits for the owner, though the plan is open to anyone.
+	if _, err := c.Join(t.Context(), JoinRequest{Person: mia, PlanID: v.ID}); err != nil || stateOf("mia") != string(MemberPending) {
+		t.Fatalf("join after removal: %s %v", stateOf("mia"), err)
+	}
+	if _, err := c.DecideMember(t.Context(), v.ID, memberID("mia"), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Join(t.Context(), JoinRequest{Person: mia, PlanID: v.ID}); err != nil || stateOf("mia") != string(MemberPending) {
+		t.Fatalf("join after a declined rejoin: %s %v", stateOf("mia"), err)
+	}
+	if _, err := c.DecideMember(t.Context(), v.ID, memberID("mia"), true); err != nil || stateOf("mia") != string(MemberActive) {
+		t.Fatalf("approved rejoin: %s %v", stateOf("mia"), err)
+	}
+	// Removing everyone leaves an open plan waiting, not ended.
+	for _, u := range []string{"mia", "sam"} {
+		if got, err = c.RemoveMember(t.Context(), v.ID, memberID(u)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got.State != StateDormant || got.Waiting != WaitingJoin {
+		t.Fatalf("open plan with everyone removed: %+v", got.BingePlan)
+	}
+}

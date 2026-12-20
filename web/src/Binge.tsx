@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ActionDialog, ActionNotice, focusActionTrigger } from './ActionDialog'
 import {
-  approveBingePlan, bookTypeForSource, fmtBytes, createBingePlan, decideBingeMember, declineBingePlan, endBingePlan,
+  approveBingePlan, bookTypeForSource, fmtBytes, createBingePlan, decideBingeMember, removeBingeMember, declineBingePlan, endBingePlan,
   getBingeDefaults, getBingePlan, getProfiles, getRootFolders, listBingePlans, updateBingePlan, updateLibraryItem,
   type BingeDefaults, type BingeMember, type BingePlan, type BingePolicy, type MediaItemDetail, type QualityProfile,
   type RootFolder,
@@ -83,9 +83,11 @@ function memberPill(state: string): string {
 }
 
 /** Each member with their start, state and position ("Sam · from S1 E1"). */
-export function MemberList({ plan, onDecide, deciding = false }: {
+export function MemberList({ plan, onDecide, onRemove, deciding = false }: {
   plan: BingePlan
   onDecide?: (member: BingeMember, approve: boolean) => void
+  /** Offers Remove on each active or paused member (ADR 0033 §2). */
+  onRemove?: (member: BingeMember) => void
   deciding?: boolean
 }) {
   const list = currentMembers(plan)
@@ -106,6 +108,11 @@ export function MemberList({ plan, onDecide, deciding = false }: {
             <span className="row-actions">
               <button disabled={deciding} onClick={() => onDecide(m, true)} aria-label={`Approve ${m.name}'s join`}>Approve join</button>
               <button disabled={deciding} onClick={() => onDecide(m, false)} aria-label={`Decline ${m.name}'s join`}>Decline join</button>
+            </span>
+          )}
+          {(m.state === 'active' || m.state === 'paused') && onRemove && (
+            <span className="row-actions">
+              <button onClickCapture={focusActionTrigger} onClick={() => onRemove(m)} aria-label={`Remove ${m.name || 'this member'} from the binge`}>Remove…</button>
             </span>
           )}
         </li>
@@ -487,6 +494,36 @@ function EditDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () =>
   )
 }
 
+/** Takes one member out of the plan, at once (ADR 0033 §2). */
+function RemoveMemberDialog({ plan, member, onClose, onDone }: {
+  plan: BingePlan
+  member: BingeMember
+  onClose: () => void
+  onDone: (plan: BingePlan, message: string) => void
+}) {
+  const qc = useQueryClient()
+  const name = member.name || 'this member'
+  const remove = useMutation({
+    mutationFn: () => removeBingeMember(plan.id, member.id),
+    onSuccess: (updated) => {
+      storePlan(qc, updated)
+      refreshPlans(qc)
+      onDone(updated, `Removed ${name} from the binge of ${planTitle(updated)}.`)
+    },
+    onError: () => refreshPlans(qc),
+  })
+  return (
+    <ActionDialog title={`Remove ${name} from the binge of ${planTitle(plan)}?`} onClose={onClose}>
+      {remove.error && <ActionNotice warning>{remove.error.message}</ActionNotice>}
+      <p>They are out at once, as if they had left: episodes only they still needed are offloaded, and Cinema shows them the binge without them. If they ask to join again, it waits for your OK{plan.openJoin ? ', even though anyone else in Cinema can join this binge at once' : ''}.</p>
+      <div className="row-actions">
+        <button disabled={remove.isPending} onClick={onClose}>Cancel</button>
+        <button className="btn-danger" disabled={remove.isPending} onClick={() => remove.mutate()}>{remove.isPending ? 'Removing…' : 'Remove'}</button>
+      </div>
+    </ActionDialog>
+  )
+}
+
 function EndDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () => void; onDone: (plan: BingePlan, message: string) => void }) {
   const qc = useQueryClient()
   // An owner-opened plan is the show's binge mode: picking another mode is
@@ -534,13 +571,13 @@ function EndDialog({ plan, onClose, onDone }: { plan: BingePlan; onClose: () => 
   )
 }
 
-type Dialog = 'approve' | 'joins' | 'edit' | 'end' | 'start' | null
+type Dialog = 'approve' | 'joins' | 'edit' | 'end' | 'start' | 'remove' | null
 
 /** A plan's actions, shared by the list and the series panel. */
 export function usePlanActions() {
-  const [dialog, setDialog] = useState<{ kind: Dialog; plan?: BingePlan }>({ kind: null })
+  const [dialog, setDialog] = useState<{ kind: Dialog; plan?: BingePlan; member?: BingeMember }>({ kind: null })
   const [notice, setNotice] = useState<{ text: string; at: number } | null>(null)
-  const open = (kind: Dialog, plan?: BingePlan) => setDialog({ kind, plan })
+  const open = (kind: Dialog, plan?: BingePlan, member?: BingeMember) => setDialog({ kind, plan, member })
   const close = () => setDialog({ kind: null })
   const done = (_plan: BingePlan, text: string) => { setDialog({ kind: null }); setNotice({ text, at: Date.now() }) }
   const render = (startShow?: StartShow) => {
@@ -551,6 +588,7 @@ export function usePlanActions() {
       case 'edit': return plan && <EditDialog plan={plan} onClose={close} onDone={done} />
       case 'end': return plan && <EndDialog plan={plan} onClose={close} onDone={done} />
       case 'start': return startShow && <StartDialog show={startShow} onClose={close} onDone={done} />
+      case 'remove': return plan && dialog.member && <RemoveMemberDialog plan={plan} member={dialog.member} onClose={close} onDone={done} />
       default: return null
     }
   }
@@ -626,7 +664,7 @@ export function BingeSeriesPanel({ item }: { item: Pick<MediaItemDetail, 'id' | 
           <PlanFacts plan={plan} />
           {plan.reacquire.length > 0 && <p className="muted small">Approval re-acquires {epList(plan.reacquire)}, which you had offloaded.</p>}
           <h3>Members</h3>
-          <MemberList plan={plan} />
+          <MemberList plan={plan} onRemove={plan.state === 'pending_approval' ? undefined : (member) => actions.open('remove', plan, member)} />
           <h3>Episodes</h3>
           <EpisodeGrid plan={plan} />
           <div className="row-actions binge-panel-actions">
