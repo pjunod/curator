@@ -1,5 +1,6 @@
 import { AvailabilityBadge } from '../AvailabilityBadge'
-import { ADDABLE_MONITOR_MODES, SERIES_MONITOR_MODES, type SeriesMonitorMode } from '../monitoring'
+import { SERIES_MONITOR_MODES, type SeriesMonitorMode } from '../monitoring'
+import { BINGE_PLANS_KEY } from '../Binge'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useRouter, useSearch } from '@tanstack/react-router'
@@ -10,6 +11,7 @@ import { matchesPreviewKey, parsePreviewKey, previewKey } from '../metadataPrevi
 import type { BookType, MediaKind, SearchResult } from '../api'
 import {
   addLibraryItem,
+  createBingePlan,
   getProfiles,
   getRootFolders,
   getSettings,
@@ -102,7 +104,10 @@ export function AddMediaPage() {
     return bookType === 'ebook' ? ebookSources.has(p.target.source) : audiobookSources.has(p.target.source)
   })
   const [monitored, setMonitored] = useState(true)
-  const [monitor, setMonitor] = useState<SeriesMonitorMode>('all')
+  const [monitor, setMonitor] = useState<SeriesMonitorMode>(search.monitor === 'binge' ? 'binge' : 'all')
+  // Binge is the show's toggle (ADR 0033 §2): adding in it turns binge on,
+  // which adds the show wanting only what its plan admits.
+  const binge = kind === 'series' && monitor === 'binge'
   const [searchNow, setSearchNow] = useState(true)
 
   // Root folders declare which kind they hold (ADR 0009), so only some of
@@ -138,7 +143,15 @@ export function AddMediaPage() {
   })
 
   const add = useMutation({
-    mutationFn: (r: SearchResult) => {
+    mutationFn: async (r: SearchResult): Promise<{ id: number; title: string }> => {
+      if (r.kind === 'series' && monitor === 'binge') {
+        if (!r.tmdbId) throw new Error(`Binge needs ${r.title}'s TMDB match. Search by its title or tmdb: id to find it.`)
+        const plan = await createBingePlan({
+          tmdbId: r.tmdbId, rootFolderId: selectedRootId,
+          profileId: profileId === '' ? undefined : Number(profileId),
+        })
+        return { id: plan.mediaItemId, title: plan.title }
+      }
       const common = {
         rootFolderId: selectedRootId,
         qualityProfileId: profileId === '' ? undefined : Number(profileId),
@@ -176,6 +189,7 @@ export function AddMediaPage() {
       // cannot find".
       void qc.invalidateQueries({ queryKey: ['library'] })
       void qc.invalidateQueries({ queryKey: ['wanted'] })
+      void qc.invalidateQueries({ queryKey: BINGE_PLANS_KEY })
       void qc.invalidateQueries({ queryKey: ['metadata-preview'] })
       void qc.invalidateQueries({ queryKey: ['metadata-search'] })
       // Stay put. The search, the tab, and every option above are still set,
@@ -257,22 +271,25 @@ export function AddMediaPage() {
             ))}
           </select>
         </label>
-        <label className="inline">
+        {!binge && <label className="inline">
           <input
             type="checkbox"
             checked={monitored}
             onChange={(e) => setMonitored(e.target.checked)}
           />{' '}
           Monitored
-        </label>
+        </label>}
         {kind === 'series' && (
           <label className="inline" title={SERIES_MONITOR_MODES.find((option) => option.value === monitor)?.description}>
             Episode monitoring:{' '}
             <select aria-label="Episode monitoring" value={monitor} onChange={(e) => setMonitor(e.target.value as SeriesMonitorMode)}>
-              {ADDABLE_MONITOR_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              {SERIES_MONITOR_MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
         )}
+        {binge ? (
+          <span className="muted small">Adding turns binge on: anyone in Cinema can join, and nothing downloads until someone does. Change its budget and pause days on the show's page.</span>
+        ) : (
         <label className="inline" title="Automatically search and grab the best release right after adding">
           <input
             type="checkbox"
@@ -281,6 +298,7 @@ export function AddMediaPage() {
           />{' '}
           Search on add
         </label>
+        )}
   </>)
 
   return (

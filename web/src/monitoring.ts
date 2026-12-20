@@ -7,11 +7,12 @@ export const SERIES_MONITOR_MODES: { value: SeriesMonitorMode; label: string; de
   { value: 'new_seasons', label: 'New seasons', description: 'Select seasons that have not started airing yet and seasons announced later.' },
   { value: 'first_season', label: 'First season only', description: 'Select the first season. Later seasons arrive in the library unmonitored; tick them and search when you get there.' },
   { value: 'none', label: 'Manual selection', description: 'Clear selections. Choose seasons and episodes yourself; new seasons stay unselected.' },
-  { value: 'binge', label: 'Binge plan', description: 'Want exactly the episodes the show\'s binge plan admits, and nothing else. Checkboxes play no part; after the plan ends the show wants nothing until you pick another mode.' },
+  { value: 'binge', label: 'Binge', description: 'Anyone in Cinema can join the show\'s binge; Curator keeps the next few episodes ready for the people watching and offloads what all of them have seen, within a budget. The show wants nothing else, and nothing at all until someone joins. Pick another mode to turn binge off.' },
 ]
 
-// ADDABLE_MONITOR_MODES are the modes a new series can start in. A show
-// starts in binge mode only when a binge plan adds it.
+// ADDABLE_MONITOR_MODES are the modes a show can be switched to directly.
+// Binge is turned on with its own dialog (its budget and settings), from
+// Add media or the show's binge panel, so it is not among them.
 export const ADDABLE_MONITOR_MODES = SERIES_MONITOR_MODES.filter((option) => option.value !== 'binge')
 
 export function monitorLabel(mode?: SeriesMonitorMode): string {

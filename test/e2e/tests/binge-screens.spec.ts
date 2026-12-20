@@ -17,9 +17,10 @@ const pending = {
   members: [member(1, 'u-sam', 'Sam', 'active'), member(2, 'u-jo', 'Jo', 'pending', { joinedBy: 'request', fromSeason: 2 })],
   lead: null, trail: null, window: [], budgetEstimate: 12 * GIB, usageBytes: 0, reacquire: [], episodes: [], holders: 0,
 }
+// Binge the owner turned on: no requester, waiting for anyone in Cinema.
 const dormant = {
-  ...pending, id: 8, mediaItemId: 0, tmdbId: 1399, title: '', state: 'dormant', waiting: 'invited',
-  members: [member(3, 'u-mia', 'Mia', 'invited', { planId: 8 })], createdAt: '2026-12-09T12:00:00Z',
+  ...pending, id: 8, mediaItemId: 0, tmdbId: 1399, title: '', state: 'dormant', waiting: 'join', openJoin: true,
+  requesterUserId: '', requesterName: '', members: [], createdAt: '2026-12-09T12:00:00Z',
 }
 
 for (const width of [390, 1280]) {
@@ -47,9 +48,9 @@ for (const width of [390, 1280]) {
 
     await page.goto('/binges')
     await expect(page.getByRole('heading', { name: 'Binges', exact: true })).toBeVisible()
-    // An owner-started plan's people are invited, shown apart from members.
-    await expect(page.getByText('Invited, not yet accepted')).toBeVisible()
-    await expect(page.getByText('Waiting for invited people to accept in Cinema.', { exact: false })).toBeVisible()
+    // Binge the owner turned on waits for anyone in Cinema, not for named people.
+    await expect(page.getByText('No one has joined yet')).toBeVisible()
+    await expect(page.getByText('waiting for someone to join from Cinema', { exact: false })).toBeVisible()
 
     const trigger = page.getByRole('button', { name: 'Review…', exact: true })
     await trigger.scrollIntoViewIfNeeded()
@@ -120,4 +121,14 @@ test('pending binge plans wait in the Requests view and its badge', async ({ pag
   await expect(section.getByText('TMDB 1399')).toHaveCount(0)
   await section.getByRole('button', { name: 'Review…', exact: true }).click()
   await expect(page.getByRole('dialog', { name: /Approve binge/ })).toBeVisible()
+})
+
+test('the Binges page adds a new series with Binge as its monitoring', async ({ page }) => {
+  await page.route('**/api/v1/binge/plans', (route) => route.fulfill({ json: [] }))
+  await page.goto('/binges')
+  await page.getByRole('button', { name: 'Add a series to binge…', exact: true }).click()
+  await expect(page).toHaveURL(/\/add\?.*monitor=binge/)
+  await expect(page.getByRole('combobox', { name: 'Episode monitoring' })).toHaveValue('binge')
+  await expect(page.getByText('Adding turns binge on', { exact: false })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Search on add' })).toHaveCount(0)
 })

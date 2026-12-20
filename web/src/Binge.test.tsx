@@ -11,7 +11,7 @@ import { PlanMembers } from './pages/Binges'
 const GIB = 1024 ** 3
 const defaults: BingeDefaults = {
   mediaItemId: 12, rootFolderId: 0, profileId: 4, pauseDays: 21, lookahead: 3, keepAfter: 1,
-  episodeBytes: 2 * GIB, budgetEstimate: 12 * GIB, reacquire: [],
+  episodeBytes: 2 * GIB, budgetEstimate: 12 * GIB, reacquire: [], offloaded: [],
 }
 const roots = [
   { id: 1, path: '/movies', kind: 'movie', freeBytes: 0, accessible: true },
@@ -66,14 +66,10 @@ describe('approve view', () => {
 })
 
 describe('members', () => {
-  it('shows invited people distinctly, as not yet counting', () => {
-    const p = plan({ state: 'dormant', waiting: 'invited', members: [member({ state: 'invited', next: null })] })
-    const html = renderToStaticMarkup(<MemberList plan={p} />)
-    expect(html).toContain('binge-member-invited')
-    expect(html).toContain('Invited')
-    expect(html).toContain('Counts for nothing until they accept in Cinema.')
-    expect(html).not.toContain('Next ')
-    expect(renderToStaticMarkup(<PlanMembers plan={p} />)).toContain('Invited, not yet accepted')
+  it('says an open plan nobody joined is waiting for Cinema, not short of members', () => {
+    const p = plan({ state: 'dormant', waiting: 'join', openJoin: true, requesterUserId: '', requesterName: '', members: [] })
+    expect(renderToStaticMarkup(<MemberList plan={p} />)).toContain('Anyone in Cinema can')
+    expect(renderToStaticMarkup(<PlanMembers plan={p} />)).toContain('No one has joined yet')
   })
 
   it("lists each watching member's position and hides people who left", () => {

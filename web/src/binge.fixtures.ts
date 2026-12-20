@@ -14,5 +14,5 @@ export const plan = (patch: Partial<BingePlan> = {}): BingePlan => ({
   endedAt: '0001-01-01T00:00:00Z', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
   members: [member(), member({ id: 2, userId: 'u-mia', name: 'Mia', joinedBy: 'invitation', next: { season: 1, episode: 1 } })],
   lead: { season: 1, episode: 3 }, trail: { season: 1, episode: 1 }, window: [], budgetEstimate: 12 * 1024 ** 3,
-  usageBytes: 3 * 1024 ** 3, reacquire: [], episodes: [], holders: 0, ...patch,
+  usageBytes: 3 * 1024 ** 3, reacquire: [], episodes: [], holders: 0, openJoin: false, ...patch,
 })
