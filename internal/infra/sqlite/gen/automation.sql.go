@@ -521,7 +521,7 @@ func (q *Queries) ListImportLists(ctx context.Context) ([]ImportList, error) {
 
 const listItemDeliveries = `-- name: ListItemDeliveries :many
 SELECT id, notifier_id, download_id, event, payload, attempts, last_error, result, status, next_at, created_at, updated_at, publication_id, directory, idempotency_key, attempt, expected_files_json, remote_request_id, remote_state, waiting_on, visible_at, item_ids_json, media_item_id, file_results_json, operation_id, removed_sent FROM notifier_deliveries
- WHERE media_item_id = ? AND idempotency_key != ''
+ WHERE media_item_id = ? AND media_item_id != 0 AND idempotency_key != ''
  ORDER BY id DESC
  LIMIT ?
 `
@@ -532,6 +532,10 @@ type ListItemDeliveriesParams struct {
 }
 
 // An item's Cinema sub-deliveries, newest first (the status panel).
+// notifier_deliveries_item is a partial index (WHERE media_item_id != 0):
+// the planner uses it only when the query repeats that term, because it
+// cannot prove a bound parameter is non-zero. Without it this is a scan of
+// every delivery.
 func (q *Queries) ListItemDeliveries(ctx context.Context, arg ListItemDeliveriesParams) ([]NotifierDelivery, error) {
 	rows, err := q.db.QueryContext(ctx, listItemDeliveries, arg.MediaItemID, arg.Limit)
 	if err != nil {
