@@ -334,7 +334,7 @@ func retryAt(raw string) time.Time {
 	return parsed
 }
 
-// FetchRSS implements ports.Indexer: an empty-query t=search returns the
+// FetchRSS implements ports.Indexer: a t=search without q returns the
 // indexer's most recent releases (the standard Torznab RSS mode).
 func (c *Client) FetchRSS(ctx context.Context) ([]ports.Release, error) {
 	return c.Search(ctx, domain.SearchQuery{})
@@ -393,7 +393,9 @@ func (c *Client) searchPage(ctx context.Context, q domain.SearchQuery, offset in
 			value = strings.TrimPrefix(value, "tt")
 		}
 		params.Set(name, value)
-	} else {
+	} else if q.Q != "" {
+		// A feed request has no text. Some indexers answer an empty q with
+		// error 201 instead of their newest releases, so leave it out.
 		params.Set("q", q.Q)
 	}
 	cats := c.cfg.Categories
