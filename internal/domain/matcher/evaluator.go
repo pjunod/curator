@@ -64,6 +64,9 @@ type identityLookup struct {
 	titles  map[domain.MediaKind]map[string][]int64 // normalized title -> works
 	aliases map[domain.MediaKind]map[string][]int64 // normalized work-scope alias -> works
 	ids     map[domain.MediaKind]map[string][]int64 // provider|value -> works
+	// scoped holds the normalized form of every alias that names less than a
+	// whole work, which each target checks against each release.
+	scoped map[string]string
 }
 
 func newIdentityLookup(works map[int64]IndexedWork) *identityLookup {
@@ -71,6 +74,7 @@ func newIdentityLookup(works map[int64]IndexedWork) *identityLookup {
 		titles:  map[domain.MediaKind]map[string][]int64{},
 		aliases: map[domain.MediaKind]map[string][]int64{},
 		ids:     map[domain.MediaKind]map[string][]int64{},
+		scoped:  map[string]string{},
 	}
 	file := func(table map[domain.MediaKind]map[string][]int64, kind domain.MediaKind, key string, itemID int64) {
 		if key == "" {
@@ -93,6 +97,8 @@ func newIdentityLookup(works map[int64]IndexedWork) *identityLookup {
 		for _, alias := range work.Identity.Aliases {
 			if alias.Scope == "work" {
 				file(lk.aliases, work.Kind, NormalizeTitle(alias.Title), itemID)
+			} else {
+				lk.scoped[alias.Title] = NormalizeTitle(alias.Title)
 			}
 		}
 		for _, provider := range idProviders {
@@ -283,7 +289,7 @@ func (r *Resolution) Evaluate(want domain.Wantable) MatchDecision {
 	if r.idIssue != "" {
 		return rejected("id_conflict", r.idIssue)
 	}
-	if blockedAlias(r.titleKeys, target.Aliases) {
+	if r.blockedAlias(target.Aliases) {
 		return rejected("numbering_scope_conflict",
 			"This alias names a provider grouping whose episode numbering cannot be mapped")
 	}
@@ -647,16 +653,19 @@ func countryConflict(identity domain.MediaIdentity, releaseCountry string) strin
 	return ""
 }
 
-func blockedAlias(keys [2]string, aliases []domain.TitleAlias) bool {
+func (r *Resolution) blockedAlias(aliases []domain.TitleAlias) bool {
 	for _, alias := range aliases {
 		if alias.Scope == "work" {
 			continue
 		}
-		key := NormalizeTitle(alias.Title)
+		key, known := r.index.lookup.scoped[alias.Title]
+		if !known {
+			key = NormalizeTitle(alias.Title)
+		}
 		if key == "" {
 			continue
 		}
-		for _, candidate := range keys {
+		for _, candidate := range r.titleKeys {
 			if candidate == key {
 				return true
 			}

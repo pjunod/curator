@@ -213,9 +213,43 @@ func TestResolutionDecidesEachTargetAsIfAlone(t *testing.T) {
 	}
 }
 
+// When a release breaks several rules, the first one names the rejection.
+func TestResolutionKeepsRejectionOrder(t *testing.T) {
+	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	raw := "(US) Ghosts (UK) S01E01 1080p WEB-DL"
+	parsed := parser.Parse(raw)
+	item := domain.MediaItem{ID: 1, Kind: domain.KindSeries, Title: "Ghosts",
+		Aliases: []domain.TitleAlias{{Title: parsed.Title, Scope: "season"}}}
+	want := domain.EpisodeWantable{Item: 1, Title: "Ghosts", Season: 1, Episode: 1,
+		Identity: domain.MediaIdentity{Title: "Ghosts", Aliases: item.Aliases}}
+	index := NewIdentityIndex([]domain.MediaItem{item}, now)
+	conflicts := []domain.IdentityIssue{{Code: "conflicting_ids", Provider: "tvdb"}, {Code: "conflicting_ids", Provider: "imdb"}}
+	for _, tc := range []struct {
+		name         string
+		evidence     ReleaseEvidence
+		code, reason string
+	}{
+		{"first ID conflict", ReleaseEvidence{Parsed: parsed, IDIssues: conflicts}, "id_conflict", "Release reports conflicting TVDB IDs"},
+		{"blocked alias before country", ReleaseEvidence{Parsed: parsed}, "numbering_scope_conflict", ""},
+	} {
+		got := Evaluate(tc.evidence, want, index)
+		if got.Code != tc.code || tc.reason != "" && got.Reason != tc.reason {
+			t.Errorf("%s: got %+v", tc.name, got)
+		}
+		if expected := referenceEvaluate(tc.evidence, want, index); !reflect.DeepEqual(got, expected) {
+			t.Errorf("%s: got %+v, previously %+v", tc.name, got, expected)
+		}
+	}
+	want.Identity.Aliases = nil
+	if got := Evaluate(ReleaseEvidence{Parsed: parsed}, want, index); got.Code != "country_conflict" {
+		t.Errorf("fixture must also conflict on country: %+v", got)
+	}
+}
+
 // BenchmarkReleaseAgainstWanted is one release compared with a whole wanted
-// list. "resolve-once" is what an RSS pass does; "resolve-per-target" redoes
-// the release's identity for each wanted item, as it did before.
+// list. "resolve-once" is what an RSS pass does: the identity is worked out
+// once and each wanted item adds only a cheap comparison.
+// "resolve-per-target" works it out again for each wanted item.
 func BenchmarkReleaseAgainstWanted(b *testing.B) {
 	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
 	for _, works := range []int{250, 1000, 4000} {
@@ -227,6 +261,7 @@ func BenchmarkReleaseAgainstWanted(b *testing.B) {
 				Aliases: []domain.TitleAlias{
 					{Title: title + " Alt", Scope: "work", Source: "tmdb"},
 					{Title: title + " (US)", Scope: "work", Source: "tvmaze"},
+					{Title: title + " Part Two", Scope: "season", Source: "tmdb"},
 				}})
 		}
 		index := NewIdentityIndex(items, now)
