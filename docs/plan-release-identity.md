@@ -885,7 +885,8 @@ season/episode presence separately from numeric values (`*int` or presence
 flags), because season 0 is valid. Select `tvsearch` by kind and capability,
 not by `Season > 0`. For movies use `t=movie` only when advertised; retain
 generic `t=search` only when advertised or capabilities are unknown as above.
-RSS retains the empty generic query when allowed. With explicitly disabled
+RSS retains the generic query when allowed, without a `q` parameter: some
+indexers answer an empty `q` with error 201. With explicitly disabled
 generic search, skip RSS on that indexer and report unsupported RSS in its
 health/diagnostics; targeted TV/movie searches may still work. Do not turn
 RSS into an expensive loop over every library ID.

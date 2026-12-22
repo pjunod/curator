@@ -56,11 +56,25 @@ func TestGapAdFetchRSSIsAnEmptyPlainSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q.Get("t") != "search" || q.Get("q") != "" || q.Has("season") || q.Has("cat") {
+	if q.Get("t") != "search" || q.Has("q") || q.Has("season") || q.Has("cat") {
 		t.Errorf("rss query = %q", (*queries)[0])
 	}
-	if _, ok := q["q"]; !ok {
-		t.Errorf("rss mode still sends an (empty) q parameter: %q", (*queries)[0])
+}
+
+// DrunkenSlug answers a present but empty q with error 201 and serves its
+// newest releases only when q is absent.
+func TestFetchRSSFromIndexerThatRejectsEmptyQ(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if q, sent := r.URL.Query()["q"]; sent && q[0] == "" {
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><error code="201" description="Incorrect parameter (q must not be empty)"/>`))
+			return
+		}
+		_, _ = w.Write([]byte(feed))
+	}))
+	t.Cleanup(srv.Close)
+	rs, err := gapClient(t, 9099, srv.URL).FetchRSS(context.Background())
+	if err != nil || len(rs) != 3 {
+		t.Fatalf("releases = %d, err = %v; want the 3 newest releases", len(rs), err)
 	}
 }
 
