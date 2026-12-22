@@ -427,8 +427,8 @@ func TestGapLibIdentityProvidersOrderAndSelection(t *testing.T) {
 	svc.meta = &gapMetaProvider{}
 	svc.WithSeriesProviders(gapSeriesProvider{chainProvider: chainProvider{name: "tvmaze"}})
 
-	// A movie has a TMDB id only: the chain is not consulted.
-	got := svc.identityProviders(domain.MediaItem{Kind: domain.KindMovie, Source: "tmdb", IDs: domain.ExternalIDs{TMDB: 1}})
+	// The chain knows series only: a movie is not offered to it, IMDb id or not.
+	got := svc.identityProviders(domain.MediaItem{Kind: domain.KindMovie, Source: "tmdb", IDs: domain.ExternalIDs{TMDB: 1, IMDB: "tt1"}})
 	if len(got) != 1 || got[0].name != "tmdb" {
 		t.Errorf("movie providers = %+v", got)
 	}
@@ -557,6 +557,64 @@ func TestGapLibSweepIdentityQueuesStaleSkipsFresh(t *testing.T) {
 	}
 	if len(q2.enqueued) != len(want)-1 {
 		t.Errorf("second sweep queued %d, want %d", len(q2.enqueued), len(want)-1)
+	}
+}
+
+// More refreshes that fail every time than one sweep has room for must not
+// keep the rest of the library from being refreshed.
+func TestSweepIdentityFailuresDoNotStarveTheRest(t *testing.T) {
+	svc, db, _ := newService(t)
+	ctx := context.Background()
+	const failing = 2*identitySweepLimit + 10
+	stale := time.Now().Add(-identityFreshFor - time.Hour)
+	for i := int64(1); i <= failing+1; i++ {
+		item := gapAddMovie(t, svc, i)
+		if err := db.ReplaceIdentitySnapshot(ctx, item.ID, "tmdb", nil, nil, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The one that would succeed sorts last.
+	if _, err := db.W.ExecContext(ctx, `UPDATE media_items SET sort_title = printf('%05d', tmdb_id)`); err != nil {
+		t.Fatal(err)
+	}
+	svc.meta = &gapMetaProvider{identity: func(_ domain.MediaKind, ids domain.ExternalIDs) (ports.IdentityMetadata, error) {
+		if ids.TMDB <= failing {
+			return ports.IdentityMetadata{}, errors.New("always fails")
+		}
+		return ports.IdentityMetadata{}, nil
+	}}
+	refreshed := func() bool {
+		var n int
+		if err := db.R.QueryRowContext(ctx, `SELECT count(*) FROM media_identity_sources WHERE last_error = '' AND fetched_at > ?`, stale.UnixMilli()).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	for sweep := 1; sweep <= 3; sweep++ {
+		q := &fakeQueue{}
+		svc.WithQueue(q)
+		if err := svc.SweepIdentity(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(q.enqueued) != identitySweepLimit {
+			t.Fatalf("sweep %d queued %d, want %d", sweep, len(q.enqueued), identitySweepLimit)
+		}
+		for _, j := range q.enqueued {
+			var id int64
+			if _, err := fmt.Sscanf(j.Payload, `{"itemId":%d}`, &id); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.RefreshIdentity(ctx, id, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// An hour passes: every failure is due again.
+		if _, err := db.W.ExecContext(ctx, `UPDATE media_identity_sources SET attempted_at = attempted_at - 3600000, retry_after = 0`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !refreshed() {
+		t.Error("the last title was never refreshed: failing titles took every place")
 	}
 }
 

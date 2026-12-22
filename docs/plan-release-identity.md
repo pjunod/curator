@@ -348,7 +348,9 @@ Implement one sweep at startup and every **1 hour** thereafter. The sweep
 selects only video items with usable provider identities, stale/missing
 successful data, and `retry_after <= now`; skip manual-only items. Failed
 or unconfigured providers set a retry time and cannot monopolize the first
-batch. Enqueue at most **100 new jobs per sweep**, priority **80** so scans
+batch: items go in order of their oldest due attempt, so a refresh that keeps
+failing goes to the back. A provider is only offered kinds it covers (TVmaze:
+series), because a kind it rejects would fail on every retry. Enqueue at most **100 new jobs per sweep**, priority **80** so scans
 and interactive work win. Coalesced jobs do not consume that insertion
 budget; advance keyset paging past them. Workers record failures and finish
 that attempt; the sweep owns the next retry, avoiding an independent queue
@@ -368,7 +370,8 @@ Sources and rules:
   Retain origin-country data separately from alternative-title market
   codes. Do not label an imported title's release country as the work's
   origin.
-- TVmaze: resolve the same show by TVDB/IMDb, then fetch `/shows/{id}/akas`.
+- TVmaze: resolve the same show by TVDB, or by IMDb when there is no TVDB ID
+  or TVmaze does not know it, then fetch `/shows/{id}/akas`. Series only.
   Retain network country as weaker evidence, never as a universal origin
   fact. AKA country describes a naming market, not a regional remake.
 - Enrich across providers only through verified shared IDs. An identical
