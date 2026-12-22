@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
@@ -58,12 +59,14 @@ type IdentityIndex struct {
 // identityLookup narrows a release to the works that can possibly match it.
 // A title, alias or ID hit requires an exact normalized key, so the works
 // worth examining are exactly those filed under the release's keys. Without
-// it every Evaluate re-normalized every title and alias in the library, and
-// an RSS pass or season search is one Evaluate per (release, wanted) pair.
+// it every Resolve would re-normalize every title and alias in the library.
 type identityLookup struct {
 	titles  map[domain.MediaKind]map[string][]int64 // normalized title -> works
 	aliases map[domain.MediaKind]map[string][]int64 // normalized work-scope alias -> works
 	ids     map[domain.MediaKind]map[string][]int64 // provider|value -> works
+	// scoped holds the normalized form of every alias that names less than a
+	// whole work, which each target checks against each release.
+	scoped map[string]string
 }
 
 func newIdentityLookup(works map[int64]IndexedWork) *identityLookup {
@@ -71,6 +74,7 @@ func newIdentityLookup(works map[int64]IndexedWork) *identityLookup {
 		titles:  map[domain.MediaKind]map[string][]int64{},
 		aliases: map[domain.MediaKind]map[string][]int64{},
 		ids:     map[domain.MediaKind]map[string][]int64{},
+		scoped:  map[string]string{},
 	}
 	file := func(table map[domain.MediaKind]map[string][]int64, kind domain.MediaKind, key string, itemID int64) {
 		if key == "" {
@@ -93,6 +97,8 @@ func newIdentityLookup(works map[int64]IndexedWork) *identityLookup {
 		for _, alias := range work.Identity.Aliases {
 			if alias.Scope == "work" {
 				file(lk.aliases, work.Kind, NormalizeTitle(alias.Title), itemID)
+			} else {
+				lk.scoped[alias.Title] = NormalizeTitle(alias.Title)
 			}
 		}
 		for _, provider := range idProviders {
@@ -172,110 +178,180 @@ type titleHit struct {
 	country string
 }
 
-// Evaluate applies hard conflicts, ranked title evidence, exact IDs,
-// ambiguity resolution, and finally requested coverage. It performs no I/O.
-func Evaluate(e ReleaseEvidence, want domain.Wantable, index IdentityIndex) MatchDecision {
-	target := identityOf(want)
-	if target.Title == "" {
-		return rejected("identity_unresolved", "Target has no usable identity metadata")
-	}
+// Resolution is one release's identity against one library snapshot: which
+// work it names, worked out once and then compared with any number of wanted
+// items. An RSS pass or season search asks about many wanted items per
+// release, and nothing here depends on which one is asking.
+//
+// It is safe for concurrent use.
+type Resolution struct {
+	evidence ReleaseEvidence
+	index    IdentityIndex
+	idIssue  string   // hard conflict in the release's own IDs
+	warnings []string // non-fatal ID problems
+	variants []TitleVariant
+	conflict bool // variants name different countries
+	literal  string
+	// titleKeys are the release's names as a blocked alias would spell them.
+	titleKeys [2]string
+	movie     lazyIdentity
+	series    lazyIdentity
+}
+
+type lazyIdentity struct {
+	once  sync.Once
+	value releaseIdentity
+}
+
+// releaseIdentity is the work a release selects among one media kind.
+type releaseIdentity struct {
+	idItems   []int64
+	matchedID *domain.ExternalRef
+	idErr     string
+	selection identitySelection
+}
+
+// Resolve reads what the release says about itself. The library lookup for
+// each media kind happens the first time a target of that kind is evaluated.
+func Resolve(e ReleaseEvidence, index IdentityIndex) *Resolution {
 	if index.Now.IsZero() {
 		index.Now = time.Now()
 	}
-	view := indexView{index: index, lookup: index.lookup}
-	if view.lookup == nil {
+	if index.lookup == nil {
 		// Built by hand rather than by NewIdentityIndex: file it now.
-		view.lookup = newIdentityLookup(index.Works)
+		index.lookup = newIdentityLookup(index.Works)
 	}
-	if _, ok := index.Works[want.MediaItemID()]; !ok {
-		view.extra = &IndexedWork{ItemID: want.MediaItemID(), Kind: kindOf(want), Identity: target}
-	}
-
-	var warnings []string
+	r := &Resolution{evidence: e, index: index}
 	for _, issue := range e.IDIssues {
 		if issue.Code == "conflicting_ids" {
-			return rejected("id_conflict", fmt.Sprintf(
-				"Release reports conflicting %s IDs", strings.ToUpper(issue.Provider)))
+			r.idIssue = fmt.Sprintf("Release reports conflicting %s IDs", strings.ToUpper(issue.Provider))
+			break
 		}
-		warnings = append(warnings, fmt.Sprintf("ignored malformed %s id", issue.Provider))
+		r.warnings = append(r.warnings, fmt.Sprintf("ignored malformed %s id", issue.Provider))
 	}
-	if blockedAlias(e.Parsed, target.Aliases) {
-		return rejected("numbering_scope_conflict",
-			"This alias names a provider grouping whose episode numbering cannot be mapped")
-	}
-
 	rawTitle := e.Parsed.RawTitle
 	if rawTitle == "" {
 		rawTitle = e.Parsed.Title
 	}
-	variants := TitleVariants(rawTitle)
-	for _, variant := range variants {
-		if variant.Conflict {
-			return rejected("country_conflict", "Release contains conflicting country qualifiers")
-		}
+	r.variants = TitleVariants(rawTitle)
+	for _, variant := range r.variants {
+		r.conflict = r.conflict || variant.Conflict
 	}
+	r.titleKeys = [2]string{NormalizeTitle(e.Parsed.Title), NormalizeTitle(e.Parsed.RawTitle)}
+	r.literal = r.titleKeys[0]
+	if r.literal == "" {
+		r.literal = NormalizeTitle(rawTitle)
+	}
+	return r
+}
 
-	literalKey := NormalizeTitle(e.Parsed.Title)
-	if literalKey == "" {
-		literalKey = NormalizeTitle(rawTitle)
+// identity is the work the release selects for want. Every target in the
+// snapshot shares one answer per kind. A target the snapshot does not hold
+// takes part in its own evaluation, so it gets an answer of its own.
+func (r *Resolution) identity(want domain.Wantable, target domain.MediaIdentity) releaseIdentity {
+	kind := kindOf(want)
+	if _, ok := r.index.Works[want.MediaItemID()]; !ok {
+		return r.resolveKind(kind, &IndexedWork{ItemID: want.MediaItemID(), Kind: kind, Identity: target})
 	}
-	if !yearCompatible(kindOf(want), e.Parsed, target.Year) {
-		actual := e.Parsed.Year
+	lazy := &r.series
+	if kind == domain.KindMovie {
+		lazy = &r.movie
+	}
+	lazy.once.Do(func() { lazy.value = r.resolveKind(kind, nil) })
+	return lazy.value
+}
+
+func (r *Resolution) resolveKind(kind domain.MediaKind, extra *IndexedWork) releaseIdentity {
+	view := indexView{index: r.index, lookup: r.index.lookup, extra: extra}
+	var id releaseIdentity
+	id.idItems, id.matchedID, id.idErr = resolveReleaseIDs(view, kind, r.evidence.IDs)
+	if id.idErr == "" {
+		hits := collectTitleHits(view, kind, r.literal, r.variants, r.evidence.Parsed)
+		id.selection = selectIdentity(view, hits, id.idItems, r.variants)
+	}
+	return id
+}
+
+// Evaluate resolves the release and decides one target. Callers with several
+// targets for a release should Resolve once and reuse the result.
+func Evaluate(e ReleaseEvidence, want domain.Wantable, index IdentityIndex) MatchDecision {
+	return Resolve(e, index).Evaluate(want)
+}
+
+// Evaluate applies hard conflicts, ranked title evidence, exact IDs,
+// ambiguity resolution, and finally requested coverage. It performs no I/O.
+// Decisions from one Resolution share their slices; treat them as read-only.
+func (r *Resolution) Evaluate(want domain.Wantable) MatchDecision {
+	target := identityOf(want)
+	if target.Title == "" {
+		return rejected("identity_unresolved", "Target has no usable identity metadata")
+	}
+	if r.idIssue != "" {
+		return rejected("id_conflict", r.idIssue)
+	}
+	if r.blockedAlias(target.Aliases) {
+		return rejected("numbering_scope_conflict",
+			"This alias names a provider grouping whose episode numbering cannot be mapped")
+	}
+	if r.conflict {
+		return rejected("country_conflict", "Release contains conflicting country qualifiers")
+	}
+	parsed := r.evidence.Parsed
+	if !yearCompatible(kindOf(want), parsed, target.Year) {
+		actual := parsed.Year
 		if kindOf(want) == domain.KindSeries {
-			actual = e.Parsed.SeriesTitleYear
+			actual = parsed.SeriesTitleYear
 		}
 		return rejected("year_conflict", fmt.Sprintf("Release year %d differs from library year %d", actual, target.Year))
 	}
-	titleHits := collectTitleHits(view, kindOf(want), literalKey, variants, e.Parsed)
-	idItems, matchedID, idErr := resolveReleaseIDs(view, kindOf(want), e.IDs)
-	if idErr != "" {
-		return rejected("id_conflict", idErr)
-	}
 
-	selection := selectIdentity(view, titleHits, idItems, variants)
+	id := r.identity(want, target)
+	if id.idErr != "" {
+		return rejected("id_conflict", id.idErr)
+	}
+	selection := id.selection
 	if selection.code != "" {
 		decision := rejected(selection.code, selection.reason)
-		decision.Warnings = warnings
+		decision.Warnings = r.warnings
 		return decision
 	}
 	if selection.itemID == 0 {
 		decision := rejected("title_mismatch", fmt.Sprintf(
 			"Release title %q does not match %q or its known aliases",
-			e.Parsed.Title, target.Title))
-		decision.Warnings = warnings
+			parsed.Title, target.Title))
+		decision.Warnings = r.warnings
 		return decision
 	}
 	if selection.itemID != want.MediaItemID() {
 		code := "ambiguous_identity"
-		if len(idItems) == 1 {
+		if len(id.idItems) == 1 {
 			code = "id_conflict"
 		}
 		decision := rejected(code, "Release identity selects a different library item")
-		decision.Warnings = warnings
+		decision.Warnings = r.warnings
 		return decision
 	}
-	if conflict := targetIDConflict(e.IDs, target.IDs); conflict != "" {
+	if conflict := targetIDConflict(r.evidence.IDs, target.IDs); conflict != "" {
 		return rejected("id_conflict", conflict)
 	}
-	releaseCountry := countryForTarget(variants, target)
+	releaseCountry := countryForTarget(r.variants, target)
 	if conflict := countryConflict(target, releaseCountry); conflict != "" {
 		return rejected("country_conflict", conflict)
 	}
-	if code, reason := coverageDecision(e.Parsed, want); code != "" {
+	if code, reason := coverageDecision(parsed, want); code != "" {
 		decision := rejected(code, reason)
-		decision.Warnings = warnings
+		decision.Warnings = r.warnings
 		return decision
 	}
 
-	decision := MatchDecision{
+	return MatchDecision{
 		Matched: true, Method: selection.method,
-		Reason:       successReason(selection.method, selection.matchedTitle, matchedID),
-		MatchedTitle: selection.matchedTitle, MatchedID: matchedID,
-		Warnings: warnings, Country: releaseCountry,
+		Reason:       successReason(selection.method, selection.matchedTitle, id.matchedID),
+		MatchedTitle: selection.matchedTitle, MatchedID: id.matchedID,
+		Warnings: r.warnings, Country: releaseCountry,
 		ConventionIDs: selection.conventionIDs,
 		SnapshotTimes: selection.snapshotTimes,
 	}
-	return decision
 }
 
 func countryForTarget(variants []TitleVariant, identity domain.MediaIdentity) string {
@@ -577,17 +653,19 @@ func countryConflict(identity domain.MediaIdentity, releaseCountry string) strin
 	return ""
 }
 
-func blockedAlias(parsed parser.Parsed, aliases []domain.TitleAlias) bool {
-	keys := []string{NormalizeTitle(parsed.Title), NormalizeTitle(parsed.RawTitle)}
+func (r *Resolution) blockedAlias(aliases []domain.TitleAlias) bool {
 	for _, alias := range aliases {
 		if alias.Scope == "work" {
 			continue
 		}
-		key := NormalizeTitle(alias.Title)
+		key, known := r.index.lookup.scoped[alias.Title]
+		if !known {
+			key = NormalizeTitle(alias.Title)
+		}
 		if key == "" {
 			continue
 		}
-		for _, candidate := range keys {
+		for _, candidate := range r.titleKeys {
 			if candidate == key {
 				return true
 			}
