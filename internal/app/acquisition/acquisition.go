@@ -758,14 +758,15 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 	formats, _ := s.db.ListCustomFormats(ctx)
 	runtimeMin := item.Runtime
 	now := time.Now()
-	identityIndex, err := s.allIdentity(ctx, now)
+	matches, err := s.releaseMatcher(ctx, now)
 	if err != nil {
 		return nil, status, err
 	}
 	releases = deduplicateReleases(releases)
 	out := make([]Candidate, 0, len(releases))
 	for _, r := range releases {
-		p := parser.Parse(r.Title)
+		resolved := matches.resolve(r)
+		p := resolved.parsed
 		c := Candidate{Release: r, Quality: p.Quality, QualityStr: p.Quality.Display(),
 			Languages: p.Languages, HDR: claimedHDR(p.HDR), parsed: p,
 			Score: format.Score(r.Title, formats), Formats: format.Matches(r.Title, formats)}
@@ -783,7 +784,7 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 		if !r.PublishDate.IsZero() {
 			c.Age = age(now.Sub(r.PublishDate))
 		}
-		match := releaseMatch(r, p, target, identityIndex)
+		match := resolved.match(target)
 		c.Match = matchEvidence(p, target, r, match)
 		c.Token = s.issueCandidateToken(itemID, copyID, season, episode, r, c.Match)
 		if !match.Matched {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
@@ -96,14 +97,66 @@ func (s *Service) allIdentity(ctx context.Context, now time.Time) (matcher.Ident
 	return matcher.IdentityIndex{}, fmt.Errorf("library identity changed while building release match index")
 }
 
-func releaseMatch(r ports.Release, parsed parser.Parsed, want domain.Wantable, index matcher.IdentityIndex) matcher.MatchDecision {
+// releaseMatcher decides releases against one library snapshot. It lives for
+// one matching pass and reads each release's name and identity once, however
+// many wanted items, indexers or pages the pass compares it with. It is safe
+// for concurrent use.
+type releaseMatcher struct {
+	index    matcher.IdentityIndex
+	mu       sync.Mutex
+	resolved map[releaseKey]*resolvedRelease
+}
+
+// releaseKey is everything about a release that its identity depends on.
+type releaseKey struct {
+	title  string
+	ids    domain.ExternalIDs
+	issues string
+}
+
+type resolvedRelease struct {
+	parsed   parser.Parsed
+	identity *matcher.Resolution
+}
+
+// releaseMatcher starts a matching pass on the current library snapshot.
+func (s *Service) releaseMatcher(ctx context.Context, now time.Time) (*releaseMatcher, error) {
+	index, err := s.allIdentity(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	return newReleaseMatcher(index), nil
+}
+
+func newReleaseMatcher(index matcher.IdentityIndex) *releaseMatcher {
+	return &releaseMatcher{index: index, resolved: map[releaseKey]*resolvedRelease{}}
+}
+
+func (m *releaseMatcher) resolve(r ports.Release) *resolvedRelease {
+	key := releaseKey{title: r.Title, ids: r.IDs}
+	if len(r.IDIssues) > 0 {
+		key.issues = fmt.Sprintf("%q", r.IDIssues)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if known := m.resolved[key]; known != nil {
+		return known
+	}
+	parsed := parser.Parse(r.Title)
+	resolved := &resolvedRelease{parsed: parsed, identity: matcher.Resolve(
+		matcher.ReleaseEvidence{Parsed: parsed, IDs: r.IDs, IDIssues: r.IDIssues}, m.index)}
+	m.resolved[key] = resolved
+	return resolved
+}
+
+func (r *resolvedRelease) match(want domain.Wantable) matcher.MatchDecision {
 	if _, ok := want.(domain.BookWantable); ok {
-		if len(matcher.Match(parsed, []domain.Wantable{want})) > 0 {
+		if len(matcher.Match(r.parsed, []domain.Wantable{want})) > 0 {
 			return matcher.MatchDecision{Matched: true, Method: "title", Reason: "Matched book title and author"}
 		}
 		return matcher.MatchDecision{Code: "title_mismatch", Reason: "Release does not match the requested book"}
 	}
-	return matcher.Evaluate(matcher.ReleaseEvidence{Parsed: parsed, IDs: r.IDs, IDIssues: r.IDIssues}, want, index)
+	return r.identity.Evaluate(want)
 }
 
 func matchEvidence(parsed parser.Parsed, want domain.Wantable, release ports.Release, decision matcher.MatchDecision) domain.MatchEvidence {

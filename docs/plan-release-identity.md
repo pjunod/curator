@@ -708,6 +708,11 @@ type MatchDecision struct {
 func Evaluate(e ReleaseEvidence, w domain.Wantable, index IdentityIndex) MatchDecision
 ```
 
+A release's identity does not depend on which target is asking. `Resolve`
+works it out once per release and its `Evaluate` method decides each target;
+RSS and season search use that form, so a pass does not repeat the library
+lookup for every wanted item.
+
 `IdentityIndex` is an immutable domain structure built from **all video
 library items**, including unmonitored and already-complete items. It maps
 normalized titles/aliases and external IDs to distinct media-item IDs.

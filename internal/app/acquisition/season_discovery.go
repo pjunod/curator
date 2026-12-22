@@ -883,9 +883,13 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 				sc.Pages++
 				stop := false
 				if sc.EpisodeID != 0 {
-					for _, ep := range targets {
-						if ep.EpisodeID == sc.EpisodeID {
-							stop = s.hasTargetSingle(ctx, p.Releases, ep, profile)
+					// A page arrives after a remote call, so read the library
+					// afresh. Without it nothing can stop the paging early.
+					if matches, e := s.releaseMatcher(ctx, time.Now()); e == nil {
+						for _, ep := range targets {
+							if ep.EpisodeID == sc.EpisodeID {
+								stop = s.hasTargetSingle(ctx, matches, p.Releases, ep, profile)
+							}
 						}
 					}
 				}
@@ -935,9 +939,13 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 		if p.Stage != "season" {
 			break
 		}
+		matches, err := s.releaseMatcher(ctx, time.Now())
+		if err != nil {
+			return err
+		}
 		p.Stage = "episodes"
 		for _, ep := range targets {
-			if (ep.OnDisk() && !p.Deep) || s.hasTargetSingle(ctx, p.Releases, ep, profile) {
+			if (ep.OnDisk() && !p.Deep) || s.hasTargetSingle(ctx, matches, p.Releases, ep, profile) {
 				continue
 			}
 			for _, cfg := range enabled {
@@ -1074,14 +1082,11 @@ func allowanceSpent(err error) bool {
 	return errors.As(err, &d) && strings.Contains(d.Reason, "request allowance exhausted")
 }
 
-func (s *Service) hasTargetSingle(ctx context.Context, rs []ports.Release, ep domain.EpisodeWantable, profile quality.Profile) bool {
-	index, err := s.allIdentity(ctx, time.Now())
-	if err != nil {
-		return false
-	}
+func (s *Service) hasTargetSingle(ctx context.Context, matches *releaseMatcher, rs []ports.Release, ep domain.EpisodeWantable, profile quality.Profile) bool {
 	for _, r := range rs {
-		parsed := parser.Parse(r.Title)
-		if parsed.SeasonPack || len(parsed.Episodes) != 1 || !releaseMatch(r, parsed, ep, index).Matched || s.skipCandidateFor(ctx, ep.MediaItemID(), r) {
+		resolved := matches.resolve(r)
+		parsed := resolved.parsed
+		if parsed.SeasonPack || len(parsed.Episodes) != 1 || !resolved.match(ep).Matched || s.skipCandidateFor(ctx, ep.MediaItemID(), r) {
 			continue
 		}
 		if !decision.Decide(releaseOf(parsed), ep, profile).Accepted || !profile.Met(parsed.Quality, true) {
@@ -1126,7 +1131,7 @@ func seasonRecordTrigger(p seasonCheckpoint) string {
 // seen, the ones tied to this show, and the ones the plan picked.
 func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint, item domain.MediaItem, pack domain.SeasonWantable, profile quality.Profile, targets []domain.EpisodeWantable, allowPacks bool) (tally searchTally, err error) {
 	tally.Seen = len(deduplicateReleases(p.Releases))
-	index, err := s.allIdentity(ctx, time.Now())
+	matches, err := s.releaseMatcher(ctx, time.Now())
 	if err != nil {
 		return tally, err
 	}
@@ -1175,7 +1180,8 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 		if excluded {
 			continue
 		}
-		parsed := parser.Parse(r.Title)
+		resolved := matches.resolve(r)
+		parsed := resolved.parsed
 		isPack := parsed.SeasonPack
 		if s.skipCandidateFor(ctx, item.ID, r) || isPack && (!allowPacks || packIncomplete) || !isPack && len(parsed.Episodes) != 1 {
 			continue
@@ -1192,7 +1198,7 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 				continue
 			}
 		}
-		match := releaseMatch(r, parsed, w, index)
+		match := resolved.match(w)
 		if !match.Matched {
 			continue
 		}
@@ -1244,7 +1250,7 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 									same = append(same, known)
 								}
 							}
-							if s.hasTargetSingle(ctx, same, e, profile) {
+							if s.hasTargetSingle(ctx, matches, same, e, profile) {
 								found = true
 							}
 						}

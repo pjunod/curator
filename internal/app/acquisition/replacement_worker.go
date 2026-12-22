@@ -11,7 +11,6 @@ import (
 
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/decision"
-	"github.com/pjunod/monarr/internal/domain/parser"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
 )
@@ -973,15 +972,15 @@ func (s *Service) regradeReplacementPacks(ctx context.Context, op sqlite.Replace
 	if err != nil {
 		return nil, err
 	}
-	identity, err := s.allIdentity(ctx, time.Now())
+	matches, err := s.releaseMatcher(ctx, time.Now())
 	if err != nil {
 		return nil, err
 	}
 	for i := range candidates {
 		candidate := &candidates[i]
 		blacklistReason := candidate.BlacklistReason
-		parsed := parser.Parse(candidate.Release.Title)
-		matched := releaseMatch(candidate.Release, parsed, want, identity)
+		resolved := matches.resolve(candidate.Release)
+		parsed, matched := resolved.parsed, resolved.match(want)
 		candidate.Match = matchEvidence(parsed, want, candidate.Release, matched)
 		candidate.Accepted = false
 		candidate.IsUpgrade = false

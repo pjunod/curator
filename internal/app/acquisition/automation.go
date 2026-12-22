@@ -76,19 +76,19 @@ func (m runtimeMemo) of(ctx context.Context, s *Service, w domain.Wantable) int 
 // the unattended twin of the interactive grab.
 func (s *Service) autoGrab(ctx context.Context, w domain.Wantable, r ports.Release, evidence domain.MatchEvidence) (int64, error) {
 	if _, book := w.(domain.BookWantable); !book {
-		index, err := s.allIdentity(ctx, time.Now())
+		matches, err := s.releaseMatcher(ctx, time.Now())
 		if err != nil {
 			return 0, err
 		}
-		if work, ok := index.Works[w.MediaItemID()]; ok {
+		if work, ok := matches.index.Works[w.MediaItemID()]; ok {
 			w = wantableWithIdentity(w, work.Identity)
 		}
-		parsed := parser.Parse(r.Title)
-		match := releaseMatch(r, parsed, w, index)
+		resolved := matches.resolve(r)
+		match := resolved.match(w)
 		if !match.Matched {
 			return 0, fmt.Errorf("identity changed before grab: %s", match.Reason)
 		}
-		evidence = matchEvidence(parsed, w, r, match)
+		evidence = matchEvidence(resolved.parsed, w, r, match)
 	}
 	season, episode := wantableGrabTarget(w)
 	household, _ := ctx.Value(householdAdmissionKey{}).(householdAdmission)
@@ -127,7 +127,7 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 		return nil
 	}
 	wanted = s.watchedFirst(ctx, wanted)
-	identityIndex, err := s.allIdentity(ctx, time.Now())
+	matches, err := s.releaseMatcher(ctx, time.Now())
 	if err != nil {
 		return err
 	}
@@ -168,9 +168,10 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 			if s.skipCandidate(ctx, r.Title, r.Indexer) {
 				continue
 			}
-			p := parser.Parse(r.Title)
+			resolved := matches.resolve(r)
+			p := resolved.parsed
 			for _, w := range wanted {
-				match := releaseMatch(r, p, w, identityIndex)
+				match := resolved.match(w)
 				if !match.Matched {
 					continue
 				}
@@ -618,7 +619,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 
 	formats, _ := s.db.ListCustomFormats(ctx)
 	runtime := s.db.ItemRuntime(ctx, w.MediaItemID())
-	identityIndex, err := s.allIdentity(ctx, time.Now())
+	matches, err := s.releaseMatcher(ctx, time.Now())
 	if err != nil {
 		return tally, err
 	}
@@ -647,11 +648,12 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 					if s.skipCandidateFor(ctx, w.MediaItemID(), release) {
 						continue
 					}
-					parsed := parser.Parse(release.Title)
+					resolved := matches.resolve(release)
+					parsed := resolved.parsed
 					if allowed != nil && !allowed(parsed) {
 						continue
 					}
-					if !releaseMatch(release, parsed, w, identityIndex).Matched {
+					if !resolved.match(w).Matched {
 						continue
 					}
 					if !decision.Decide(releaseOf(parsed), w, profile).Accepted {
@@ -734,12 +736,13 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			refused.add("blocklisted", "blocklisted or already tried")
 			continue
 		}
-		p := parser.Parse(r.Title)
+		resolved := matches.resolve(r)
+		p := resolved.parsed
 		if allowed != nil && !allowed(p) {
 			refused.add("scope", "a pack or multi-episode release")
 			continue
 		}
-		match := releaseMatch(r, p, w, identityIndex)
+		match := resolved.match(w)
 		if !match.Matched {
 			refused.add("identity", "failed release identity")
 			continue
