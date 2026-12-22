@@ -76,5 +76,12 @@ work was running, waiting or done.
 - Space is freed by rule, visibly, and every freed episode is a normal
   offloaded row Re-acquire brings back.
 - The view is advisory: a peer that is down, old or absent changes nothing.
+- Runner is not a peer of this view. It writes to its own processing volume,
+  and Curator's import, which claims the library disk, does the rest: of the
+  183 Runner publications recorded from October 3 to December 22, 2026 (UTC),
+  176 landed on the processing volume, 7 on the NAS `working` export and none
+  on a library store. Build Runner's half (its own `system/io` report, with
+  claims of class `import`) only if a Runner category is ever pointed at a
+  library store.
 - Per-season placement across stores needs an ADR amending ADR 0020 and is
   not part of this decision.
