@@ -228,6 +228,10 @@ That panel is the advisory readiness check:
 - external IDs and a recent successful snapshot support the safest matching;
 - aliases expand bounded fallback searches and explain regional names;
 - a missing or failed snapshot means automatic matching has less evidence;
+- TMDB covers movies and series; TVmaze covers series only, so a movie lists no
+  TVmaze snapshot;
+- snapshots older than seven days refresh by themselves, longest-waiting first,
+  up to 100 titles an hour;
 - **Refresh identity** retries enrichment immediately;
 - manual aliases can be added or removed without changing the canonical title.
 

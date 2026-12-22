@@ -35,6 +35,28 @@ func identityFixture(now time.Time) ([]domain.MediaItem, domain.EpisodeWantable,
 	return []domain.MediaItem{uk, us}, ukWant, usWant
 }
 
+// The naming convention is for series. Two movies of one name stay ambiguous,
+// even with complete snapshots and a qualified alias on one of them.
+func TestNamingConventionDoesNotApplyToMovies(t *testing.T) {
+	now := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	movie := func(id int64, year int, aliases ...domain.TitleAlias) domain.MediaItem {
+		return domain.MediaItem{ID: id, Kind: domain.KindMovie, Title: "Twin", Year: year, Source: "tmdb",
+			IDs: domain.ExternalIDs{TMDB: id}, Aliases: aliases,
+			IdentitySources: []domain.IdentitySourceStatus{{Source: "tmdb", FetchedAt: now.Add(-time.Hour)}}}
+	}
+	first := movie(1, 2012)
+	second := movie(2, 2013, domain.TitleAlias{Title: "Twin (US)", Source: "tmdb", SourceID: "2", Scope: "work", Role: "alternate"})
+	index := NewIdentityIndex([]domain.MediaItem{first, second}, now)
+	release := ReleaseEvidence{Parsed: parser.Parse("Twin.2013.1080p.BluRay.x264-GRP")}
+	for _, m := range []domain.MediaItem{first, second} {
+		want := domain.MovieWantable{Item: m.ID, Title: m.Title, Year: m.Year,
+			Identity: domain.MediaIdentity{Title: m.Title, Year: m.Year, IDs: m.IDs, Aliases: m.Aliases, Sources: m.IdentitySources}}
+		if d := Evaluate(release, want, index); d.Matched || d.Code != "ambiguous_identity" {
+			t.Errorf("movie %d: %+v, want ambiguous_identity", m.ID, d)
+		}
+	}
+}
+
 func TestEvaluateRegionalScreenshotAndConvention(t *testing.T) {
 	now := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
 	items, uk, us := identityFixture(now)

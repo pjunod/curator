@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 const (
 	identityFreshFor   = 7 * 24 * time.Hour
 	identityRetryDelay = time.Hour
+	identitySweepLimit = 100
 )
 
 // IdentityChanged is the immediate in-process invalidation signal. The
@@ -36,10 +38,13 @@ func (s *Service) identityProviders(item domain.MediaItem) []namedIdentityProvid
 	if provider, ok := s.meta.(ports.IdentityMetadataProvider); ok && item.IDs.TMDB != 0 {
 		all = append(all, namedIdentityProvider{name: "tmdb", provider: provider})
 	}
-	for _, candidate := range s.series {
-		provider, ok := candidate.(ports.IdentityMetadataProvider)
-		if ok && (item.IDs.TVDB != 0 || item.IDs.IMDB != "") {
-			all = append(all, namedIdentityProvider{name: candidate.Name(), provider: provider})
+	// The chain knows series only. A movie has an IMDb ID too, and asking
+	// would record a failure that no retry can clear.
+	if item.Kind == domain.KindSeries && (item.IDs.TVDB != 0 || item.IDs.IMDB != "") {
+		for _, candidate := range s.series {
+			if provider, ok := candidate.(ports.IdentityMetadataProvider); ok {
+				all = append(all, namedIdentityProvider{name: candidate.Name(), provider: provider})
+			}
 		}
 	}
 	// Selected hydration source first. Aliases may enrich across later
@@ -51,6 +56,23 @@ func (s *Service) identityProviders(item domain.MediaItem) []namedIdentityProvid
 		}
 	}
 	return all
+}
+
+// identitySourceDue reports whether a provider should be asked again: its
+// retry time has passed, and its last snapshot failed, is missing or is old.
+func identitySourceDue(status domain.IdentitySourceStatus, now time.Time) bool {
+	if now.Before(status.RetryAfter) {
+		return false
+	}
+	return status.LastError != "" || status.FetchedAt.IsZero() || now.Sub(status.FetchedAt) >= identityFreshFor
+}
+
+func identityStatuses(item domain.MediaItem) map[string]domain.IdentitySourceStatus {
+	status := make(map[string]domain.IdentitySourceStatus, len(item.IdentitySources))
+	for _, source := range item.IdentitySources {
+		status[source.Source] = source
+	}
+	return status
 }
 
 // RefreshIdentity refreshes complete provider snapshots. Ordinary provider
@@ -71,16 +93,10 @@ func (s *Service) RefreshIdentity(ctx context.Context, itemID int64, force bool)
 		return nil
 	}
 	now := time.Now()
-	status := map[string]domain.IdentitySourceStatus{}
-	for _, source := range item.IdentitySources {
-		status[source.Source] = source
-	}
+	status := identityStatuses(item)
 	for _, entry := range s.identityProviders(item) {
 		current := status[entry.name]
-		if !current.RetryAfter.IsZero() && now.Before(current.RetryAfter) {
-			continue
-		}
-		if !force && current.LastError == "" && !current.FetchedAt.IsZero() && now.Sub(current.FetchedAt) < identityFreshFor {
+		if now.Before(current.RetryAfter) || (!force && !identitySourceDue(current, now)) {
 			continue
 		}
 		metadata, fetchErr := entry.provider.IdentityMetadata(ctx, item.Kind, item.IDs)
@@ -111,35 +127,49 @@ func (s *Service) RefreshIdentity(ctx context.Context, itemID int64, force bool)
 	return err
 }
 
-// SweepIdentity enqueues at most 100 missing/stale provider refreshes. The
-// database state is the cursor, so process restart resumes naturally.
+// SweepIdentity enqueues at most identitySweepLimit missing/stale provider
+// refreshes, longest-waiting first. The order matters: a refresh that keeps
+// failing comes due again every hour, and in title order enough of them
+// would take every place and the rest of the library would never refresh.
+// The database state is the cursor, so process restart resumes naturally.
 func (s *Service) SweepIdentity(ctx context.Context) error {
 	items, err := s.db.ListMediaItems(ctx, "")
 	if err != nil {
 		return err
 	}
 	now := time.Now()
-	inserted := 0
+	type dueItem struct {
+		id        int64
+		attempted time.Time // oldest attempt among the due sources
+	}
+	var due []dueItem
 	for _, item := range items {
-		if inserted >= 100 || ctx.Err() != nil {
-			break
-		}
-		if item.Kind == domain.KindBook || item.IsManual() || len(s.identityProviders(item)) == 0 {
+		if item.Kind == domain.KindBook || item.IsManual() {
 			continue
 		}
-		needs := len(item.IdentitySources) == 0
-		for _, source := range item.IdentitySources {
-			if source.RetryAfter.After(now) {
+		status := identityStatuses(item)
+		candidate, found := dueItem{id: item.ID}, false
+		for _, entry := range s.identityProviders(item) {
+			current := status[entry.name]
+			if !identitySourceDue(current, now) {
 				continue
 			}
-			if source.FetchedAt.IsZero() || now.Sub(source.FetchedAt) >= identityFreshFor || source.LastError != "" {
-				needs = true
+			if !found || current.AttemptedAt.Before(candidate.attempted) {
+				candidate.attempted = current.AttemptedAt
 			}
+			found = true
 		}
-		if !needs {
-			continue
+		if found {
+			due = append(due, candidate)
 		}
-		queued, err := s.enqueueIdentity(ctx, item.ID, 80)
+	}
+	sort.SliceStable(due, func(i, j int) bool { return due[i].attempted.Before(due[j].attempted) })
+	inserted := 0
+	for _, item := range due {
+		if inserted >= identitySweepLimit || ctx.Err() != nil {
+			break
+		}
+		queued, err := s.enqueueIdentity(ctx, item.id, 80)
 		if err != nil {
 			return err
 		}

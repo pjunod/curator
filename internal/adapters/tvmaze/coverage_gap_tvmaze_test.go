@@ -235,6 +235,42 @@ func TestGapAdIdentityMetadataByIMDbWithNetworkCountry(t *testing.T) {
 	}
 }
 
+// TVmaze lists some shows without their TVDB ID; the IMDb ID still finds
+// them. A record that names another TVDB ID is still a conflict.
+func TestIdentityMetadataFallsBackToIMDb(t *testing.T) {
+	for _, tc := range []struct{ name, tvdb, category string }{
+		{"no TVDB id listed", "null", ""},
+		{"another TVDB id listed", "5", ports.RemoteIdentityConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/lookup/shows" && r.URL.Query().Get("imdb") == "tt8334618":
+					_, _ = w.Write([]byte(`{"id":38576,"name":"Fiertés","externals":{"thetvdb":` + tc.tvdb + `,"imdb":"tt8334618"}}`))
+				case r.URL.Path == "/shows/38576/akas":
+					_, _ = w.Write([]byte(`[{"name":"Proud","country":null}]`))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			got, err := New(srv.URL).IdentityMetadata(context.Background(), domain.KindSeries, domain.ExternalIDs{TVDB: 328783, IMDB: "tt8334618"})
+			if tc.category != "" {
+				if remote := gapRemote(t, err); remote.Category != tc.category {
+					t.Errorf("category = %q, want %q", remote.Category, tc.category)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Aliases) != 1 || got.Aliases[0].Title != "Proud" {
+				t.Errorf("aliases = %+v", got.Aliases)
+			}
+		})
+	}
+}
+
 func TestGapAdIdentityMetadataAKAFailureIsAnError(t *testing.T) {
 	srv := gapShowServer(t, gapShow, "")
 	_, err := New(srv.URL).IdentityMetadata(context.Background(), domain.KindSeries, domain.ExternalIDs{TVDB: 1001})

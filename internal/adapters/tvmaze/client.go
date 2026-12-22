@@ -14,6 +14,7 @@ package tvmaze
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -362,7 +363,13 @@ func (c *Client) IdentityMetadata(ctx context.Context, kind domain.MediaKind, id
 		return ports.IdentityMetadata{}, &ports.RemoteError{Category: ports.RemoteUnsupportedQuery}
 	}
 	var s show
-	if err := c.get(ctx, "/lookup/shows", params, &s); err != nil {
+	err := c.get(ctx, "/lookup/shows", params, &s)
+	var remote *ports.RemoteError
+	if ids.TVDB != 0 && ids.IMDB != "" && errors.As(err, &remote) && remote.Category == ports.RemoteNotFound {
+		// TVmaze lists some shows without their TVDB ID.
+		err = c.get(ctx, "/lookup/shows", url.Values{"imdb": {ids.IMDB}}, &s)
+	}
+	if err != nil {
 		return ports.IdentityMetadata{}, err
 	}
 	actual := domain.ExternalIDs{IMDB: deref(s.Externals.IMDB)}

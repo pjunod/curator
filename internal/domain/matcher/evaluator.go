@@ -512,6 +512,12 @@ func originalConvention(view indexView, tied []titleHit) identitySelection {
 	var snapshots []time.Time
 	for i, hit := range tied {
 		work, _ := view.work(hit.itemID)
+		// Unqualified means "the original" for series only. Movies are told
+		// apart by year, and a guess here could grab the wrong film.
+		if work.Kind != domain.KindSeries {
+			return identitySelection{code: "ambiguous_identity",
+				reason: "This name identifies multiple library items; a matching ID is needed"}
+		}
 		identity := work.Identity
 		if !snapshotsComplete(identity, view.index.Now) {
 			return identitySelection{code: "ambiguous_identity",
