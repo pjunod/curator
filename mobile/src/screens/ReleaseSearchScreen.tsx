@@ -265,9 +265,12 @@ export const ReleaseRow = memo(function ReleaseRow({ candidate, grabbing, onGrab
   const theme = useTheme()
   const [expanded, setExpanded] = useState(false)
   const [first, ...rest] = candidate.rejections
+  // Marquee keeps a rejected release at full strength: fading takes its text
+  // under 4.5:1, and the Rejected badge already says it.
+  const faded = !candidate.accepted && !theme.outlinedBadges
 
   return (
-    <Panel style={candidate.accepted ? styles.row : styles.rowRejected}>
+    <Panel style={faded ? styles.rowRejected : styles.row}>
       <Pressable
         accessibilityRole={candidate.infoUrl ? 'link' : 'text'}
         disabled={!candidate.infoUrl}
