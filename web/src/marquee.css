@@ -19,6 +19,40 @@
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
+/* The same wash behind a finished recovery step's number. */
+:root[data-palette='marquee'] .recovery-step[data-done="true"] > .recovery-step-no {
+  background: transparent;
+}
+
+/* Dimming takes text under 4.5:1, so what the other palettes fade steps down
+   to the muted text colour here instead. */
+:root[data-palette='marquee'] .row-rejected,
+:root[data-palette='marquee'] .row-unmonitored td,
+:root[data-palette='marquee'] .cal-out .cal-daynum,
+:root[data-palette='marquee'] .section-count,
+:root[data-palette='marquee'] .path-suggestions li button.taken,
+:root[data-palette='marquee'] .candidate.taken,
+:root[data-palette='marquee'] .candidate-aka,
+:root[data-palette='marquee'] .binge-ep-offloaded,
+:root[data-palette='marquee'] .binge-ep-not_in_window,
+:root[data-palette='marquee'] .binge-ep-not_aired {
+  opacity: 1;
+  color: var(--text-muted);
+}
+
+/* Today can fall outside the month shown; its number sits on the accent. */
+:root[data-palette='marquee'] .cal-out.cal-today .cal-daynum {
+  color: var(--on-accent);
+}
+
+/* On the calendar the fade was the only sign of "not monitored", so a dashed
+   outline carries it: on the entries, the day list and the legend. */
+:root[data-palette='marquee'] .cal-unmonitored {
+  opacity: 1;
+  color: var(--text-muted);
+  border: 1px dashed var(--text-3);
+}
+
 /* Info is its own status colour (contract §2), not the accent. */
 :root[data-palette='marquee'] .pill-info {
   color: var(--info);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error node:fs is available to Vitest but intentionally untyped here.
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 
 // WCAG 2.2 contrast for every Marquee text-on-surface pair the app draws,
 // read from the palette blocks in styles.css so the test measures what ships
@@ -112,6 +112,48 @@ describe('Marquee contrast (WCAG 2.2)', () => {
       })
     }
   }
+
+  // The shared stylesheets fade some text with opacity and draws some status
+  // text on a wash of its own colour. Either can take a passing pair under
+  // 4.5:1, so each such rule needs a Marquee palette rule for the same
+  // selector that removes it. Disabled controls are exempt (WCAG 1.4.3).
+  it('undoes every shared rule that fades text or washes it in its own colour', () => {
+    const sheets: string[] = readdirSync(new URL('.', import.meta.url), { recursive: true }).filter((f: string) => f.endsWith('.css'))
+    expect(sheets).toEqual(expect.arrayContaining(['styles.css', 'marquee.css', 'Binge.css']))
+    const rules = sheets
+      .map((f) => readFileSync(new URL(f, import.meta.url), 'utf8'))
+      .join('\n')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .matchAll(/([^{}]+)\{([^{}]*)\}/g)
+    const all: [string, string][] = []
+    for (const [, selectors, body] of rules) {
+      for (const sel of selectors.replace(/\s+/g, ' ').split(/,(?![^(]*\))/)) all.push([sel.trim(), body.replace(/\s+/g, ' ')])
+    }
+    const cleared = (sel: string, what: RegExp) =>
+      all.some(([s, body]) => {
+        if (!s.startsWith(":root[data-palette='marquee'] ")) return false
+        const rest = s.slice(":root[data-palette='marquee'] ".length)
+        const names = rest.startsWith(':is(') ? rest.slice(4, -1).split(',').map((n) => n.trim()) : [rest]
+        return names.includes(sel) && what.test(body)
+      })
+    const noText = ['50%', '.discover-arrow'] // a keyframe, and an icon at 0.92
+    const problems: string[] = []
+    let seen = 0
+    for (const [sel, body] of all) {
+      if (sel.startsWith(':root') || /:disabled|aria-disabled/.test(sel) || noText.includes(sel)) continue
+      if (/(?:^|[ ;])opacity: ?0?\.\d/.test(body)) {
+        seen++
+        if (!cleared(sel, /opacity: 1\b/)) problems.push(`${sel} fades its text`)
+      }
+      const own = /background(?:-color)?: ?color-mix\(in srgb, ?var\(--([a-z-]+)\) [\d.]+%, ?transparent\)/.exec(body)
+      if (own && new RegExp(`(?:^|[ ;])color: ?var\\(--${own[1]}\\)`).test(body)) {
+        seen++
+        if (!cleared(sel, /background: transparent/)) problems.push(`${sel} washes --${own[1]} text in itself`)
+      }
+    }
+    expect(problems).toEqual([])
+    expect(seen).toBeGreaterThan(12)
+  })
 
   it('measures a known pair correctly', () => {
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5)
