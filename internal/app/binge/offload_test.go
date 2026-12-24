@@ -69,6 +69,24 @@ func TestOffloads(t *testing.T) {
 	paused := a
 	paused.State = MemberPaused
 	b := member("b", watched(day, through(1, 3)...))
+	// c watched E1 and E3, and skipped E2.
+	skipW := watched(day, ep(1, 1), ep(1, 3))
+	skipW[ep(1, 2)] = Watch{Skipped: ago(2 * day)}
+	c := member("c", skipW)
+	skipSnap := snapOf(ago(time.Minute), ep(1, 1), ep(1, 3))
+	skipSnap.Skipped = map[Ep]bool{ep(1, 2): true}
+	// d never watched E2 and moved past it more than skip_days ago.
+	d := member("d", watched(30*day, ep(1, 1), ep(1, 3)))
+	resuming := snapOf(ago(time.Minute), through(1, 3)...)
+	resuming.InProgress = map[Ep]bool{ep(1, 1): true}
+	// gone was part-way through E1 when they left or were removed.
+	gone := func(state MemberState, started, left time.Duration) Member {
+		m := member("z", map[Ep]Watch{ep(1, 1): {Started: ago(started)}})
+		m.State, m.LeftAt = state, ago(left)
+		return m
+	}
+	finished := gone(MemberDeclined, 2*time.Hour, time.Hour)
+	finished.Watches[ep(1, 1)] = Watch{Started: ago(2 * time.Hour), Watched: ago(time.Hour)}
 	behind := member("b", watched(day, ep(1, 1)))
 
 	tests := []struct {
@@ -107,6 +125,24 @@ func TestOffloads(t *testing.T) {
 			files: []PlanFile{pfile(1, true, ep(1, 1)), pfile(23, true, ep(1, 2), ep(1, 3))}},
 		{name: "a special on the file keeps it", members: []Member{a}, snaps: fresh, want: "2",
 			files: []PlanFile{pfile(1, true, ep(1, 1), Ep{}), pfile(2, true, ep(1, 2))}},
+		{name: "a skip the snapshot lists lets it go", members: []Member{a, c}, files: files, want: "1 2",
+			snaps: map[string]Snapshot{"a": fresh["a"], "c": skipSnap}},
+		{name: "a skip taken back keeps it", members: []Member{a, c}, files: files, want: "1", sync: "2", pending: true,
+			snaps: map[string]Snapshot{"a": fresh["a"], "c": snapOf(ago(time.Minute), ep(1, 1), ep(1, 3))}},
+		{name: "a skip by time needs the later watch in the snapshot", members: []Member{a, d}, files: files, want: "1 2",
+			snaps: map[string]Snapshot{"a": fresh["a"], "d": snapOf(ago(time.Minute), ep(1, 1), ep(1, 3))}},
+		{name: "a skip by time whose later watch was taken back keeps it", members: []Member{a, d}, files: files, want: "1", sync: "2", pending: true,
+			snaps: map[string]Snapshot{"a": fresh["a"], "d": snapOf(ago(time.Minute), ep(1, 1))}},
+		{name: "a rewatch only the snapshot knows keeps it", members: []Member{a}, files: files, want: "2", sync: "1", pending: true,
+			snaps: map[string]Snapshot{"a": resuming}},
+		{name: "someone who just left part-way through holds it", members: []Member{a, gone(MemberLeft, time.Hour, time.Minute)},
+			files: files, snaps: fresh, want: "2", pending: true},
+		{name: "until their own hold has had time to arrive", members: []Member{a, gone(MemberLeft, 3*time.Hour, 2*time.Hour)},
+			files: files, snaps: fresh, want: "1 2"},
+		{name: "someone the owner removed holds it while they are part-way through", members: []Member{a, gone(MemberDeclined, 3*day, 2*day)},
+			files: files, snaps: fresh, want: "2", pending: true},
+		{name: "but not past 21 days", members: []Member{a, gone(MemberDeclined, 22*day, 21*day)}, files: files, snaps: fresh, want: "1 2"},
+		{name: "nor once they finish", members: []Member{a, finished}, files: files, snaps: fresh, want: "1 2"},
 		{name: "a plan with no active member offloads nothing", members: []Member{paused}, files: files, snaps: fresh},
 	}
 	for _, tt := range tests {
@@ -245,6 +281,113 @@ func TestOffloadWaitsForAFreshSnapshot(t *testing.T) {
 	c.reconcile(t, plan.ID)
 	if len(acq.offloads) != 2 {
 		t.Fatalf("a fresh snapshot: E1 and E2 go: %+v", acq.offloads)
+	}
+}
+
+// §5: leaving releases what only that person still needed, but not the
+// episode they are watching at that moment.
+func TestLeavingPartWayThroughKeepsTheEpisode(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		c, db := newService(t)
+		acq := withAcquirer(c)
+		item, _ := longShow(t, db)
+		plan := c.approveWith(t, item, 10)
+		for e := 1; e <= 3; e++ {
+			planFile(t, db, item, plan.ID, e)
+		}
+		mia := Person{Issuer: issuer, UserID: "mia", Name: "mia"}
+		if _, err := db.W.ExecContext(t.Context(), `INSERT INTO binge_members(plan_id,issuer,user_id,display_name,state,joined_by,joined_at,updated_at)
+ VALUES(?,?,?,?,'active','approved',0,0)`, plan.ID, issuer, mia.UserID, mia.Name); err != nil {
+			t.Fatal(err)
+		}
+		for e := int64(1); e <= 3; e++ {
+			watch(t, c, item, "sam", e, e)
+		}
+		if _, err := db.ApplyPlurxWatchEvent(t.Context(), sqlite.PlurxWatchEvent{Kind: sqlite.WatchStarted, MediaItemID: item,
+			Issuer: issuer, UserID: mia.UserID, Season: 1, Episode: 1, At: c.at, Seq: 1}); err != nil {
+			t.Fatal(err)
+		}
+		c.snapshot(t, plan.ID, "sam", 3, 3)
+		if removed {
+			ms, err := db.BingeMembers(t.Context(), plan.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range ms {
+				if m.UserID == mia.UserID {
+					_, err = c.RemoveMember(t.Context(), plan.ID, m.ID)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := c.Leave(t.Context(), mia, plan.ID); err != nil {
+			t.Fatal(err)
+		}
+		if len(acq.offloads) != 1 || acq.offloads[0].FileIDs[0] != 2 {
+			t.Fatalf("removed=%v: only E2 goes, E1 is on mia's screen: %+v", removed, acq.offloads)
+		}
+		if s, r := episodeState(t, c, item, 1); s != "kept" || r != KeepHeld {
+			t.Fatalf("removed=%v: E1 %s %v", removed, s, r)
+		}
+	}
+}
+
+// §5: undoing a skip reaches Curator as an `unwatched`, and the episode waits
+// for that person again. A snapshot that merely does not list the skip is not
+// an undo: Cinema lists only episodes it still has.
+func TestASkipTakenBackHoldsTheEpisodeAgain(t *testing.T) {
+	c, db := newService(t)
+	acq := withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 10)
+	for e := 1; e <= 4; e++ {
+		planFile(t, db, item, plan.ID, e)
+	}
+	for _, e := range []int64{1, 3, 4} {
+		watch(t, c, item, "sam", e, e)
+	}
+	send := func(kind string, seq int64) {
+		t.Helper()
+		if _, err := db.ApplyPlurxWatchEvent(t.Context(), sqlite.PlurxWatchEvent{Kind: kind, MediaItemID: item, Issuer: issuer,
+			UserID: "sam", Season: 1, Episode: 2, At: c.at, Seq: seq}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skipped := func() bool {
+		t.Helper()
+		ws, err := db.BingeWatches(t.Context(), item, issuer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(ws, func(w sqlite.BingeWatch) bool { return w.Episode == 2 && !w.Skipped.IsZero() })
+	}
+	sync := func(seq int64) {
+		t.Helper()
+		if _, _, err := c.Sync(t.Context(), issuer, plan.ID, []domain.BingeSyncEntry{{UserID: "sam", Seq: seq,
+			Watched: [][2]int{{1, 1}, {1, 3}, {1, 4}}}}, c.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(sqlite.WatchSkipped, 5)
+	sync(5)
+	if !skipped() {
+		t.Fatal("a snapshot that does not list the skip is not an undo")
+	}
+	send(sqlite.WatchUnwatched, 6)
+	if skipped() {
+		t.Fatal("unwatched takes the skip back")
+	}
+	sync(6)
+	c.reconcile(t, plan.ID)
+	for _, o := range acq.offloads {
+		if slices.Contains(o.FileIDs, 2) {
+			t.Fatalf("E2 is wanted again: %+v", acq.offloads)
+		}
+	}
+	send(sqlite.WatchSkipped, 7)
+	if !skipped() {
+		t.Fatal("it can be skipped again")
 	}
 }
 

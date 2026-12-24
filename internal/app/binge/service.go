@@ -552,7 +552,7 @@ func (s *Service) evaluate(ctx context.Context, plan domain.BingePlan) (evaluati
 	for _, m := range ev.members {
 		ev.in.Members = append(ev.in.Members, Member{
 			UserID: m.UserID, From: Ep{Season: m.FromSeason, Episode: m.FromEpisode},
-			State: MemberState(m.State), Watches: watches[m.UserID],
+			State: MemberState(m.State), Watches: watches[m.UserID], LeftAt: m.LeftAt,
 		})
 	}
 	ev.result = Compute(ev.in)
@@ -741,6 +741,14 @@ func (s *Service) end(ctx context.Context, plan domain.BingePlan, reason, by str
 	return s.db.GetBingePlan(ctx, plan.ID)
 }
 
+func epSet(pairs [][2]int) map[Ep]bool {
+	out := make(map[Ep]bool, len(pairs))
+	for _, p := range pairs {
+		out[Ep{Season: p[0], Episode: p[1]}] = true
+	}
+	return out
+}
+
 // Snapshots reads the plan's binge_sync entries in the core's form, for
 // Plan.SnapshotAgrees (Offloads requires it).
 func (s *Service) Snapshots(ctx context.Context, planID int64) (map[string]Snapshot, error) {
@@ -750,11 +758,9 @@ func (s *Service) Snapshots(ctx context.Context, planID int64) (map[string]Snaps
 	}
 	out := make(map[string]Snapshot, len(entries))
 	for _, e := range entries {
-		snap := Snapshot{ReceivedAt: e.ReceivedAt, Watched: map[Ep]bool{}}
-		for _, w := range e.Watched {
-			snap.Watched[Ep{Season: w[0], Episode: w[1]}] = true
+		out[e.UserID] = Snapshot{
+			ReceivedAt: e.ReceivedAt, Watched: epSet(e.Watched), Skipped: epSet(e.Skipped), InProgress: epSet(e.InProgress),
 		}
-		out[e.UserID] = snap
 	}
 	return out, nil
 }

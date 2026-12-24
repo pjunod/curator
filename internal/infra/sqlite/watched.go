@@ -73,7 +73,9 @@ var ErrUnknownWatchEvent = errors.New("sqlite: unknown watch event")
 // for another.
 //
 // Each kind updates its own column, so a rewatch's started never erases a
-// watched, and watched_at is the most recent watch.
+// watched, and watched_at is the most recent watch. An unwatched also takes
+// back the person's skip: they want the episode after all. Cinema sends it
+// for a mark-unwatched and for undoing *Skip this episode* (contract §4.8).
 func (d *DB) ApplyPlurxWatchEvent(ctx context.Context, e PlurxWatchEvent) (bool, error) {
 	col := ""
 	switch e.Kind {
@@ -138,7 +140,7 @@ ON CONFLICT (issuer, user_id, media_item_id) DO UPDATE SET seq = MAX(seq, exclud
 	case WatchWatched:
 		extra = ", unwatched_at = 0"
 	case WatchUnwatched:
-		extra = ", unwatched_at = MAX(excluded.unwatched_at, plurx_watched.watched_at)"
+		extra = ", unwatched_at = MAX(excluded.unwatched_at, plurx_watched.watched_at), skipped_at = 0"
 	}
 	set := col + ` = excluded.` + col
 	if e.Kind == WatchUnwatched {
@@ -192,6 +194,30 @@ func (d *DB) ListPlurxWatched(ctx context.Context, itemID, limit int64) ([]Plurx
 		})
 	}
 	return out, nil
+}
+
+// ListPlurxUnwatched returns the episodes of an item that identified people
+// marked unwatched and have not watched since; WatchedAt holds when they did
+// so. After-watching uses it to take back a legacy watch of the same person,
+// kept by username alone, which the identified `unwatched` cannot reach.
+func (d *DB) ListPlurxUnwatched(ctx context.Context, itemID int64) ([]PlurxWatch, error) {
+	rows, err := d.R.QueryContext(ctx, `SELECT issuer, user_id, username, season, episode, unwatched_at, updated_at FROM plurx_watched
+ WHERE media_item_id = ? AND issuer != '' AND user_id != '' AND unwatched_at > 0 AND unwatched_at >= watched_at`, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PlurxWatch
+	for rows.Next() {
+		w := PlurxWatch{MediaItemID: itemID}
+		var at, updated int64
+		if err := rows.Scan(&w.Issuer, &w.UserID, &w.Username, &w.Season, &w.Episode, &at, &updated); err != nil {
+			return nil, err
+		}
+		w.WatchedAt, w.UpdatedAt = time.UnixMilli(at), time.UnixMilli(updated)
+		out = append(out, w)
+	}
+	return out, rows.Err()
 }
 
 // PlurxIdentityNames is every name each Cinema identity has carried on any

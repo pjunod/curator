@@ -892,8 +892,10 @@ as *asked*, and learns the result through `binge_status`.
   playback first passes 2 minutes or 5% of the runtime, whichever is earlier.
   A later `watched` closes that watch-through. A rewatch sends `started`
   again, and the episode is held while it is open.
-- **`unwatched`** is sent on mark-unwatched. Curator stops counting that
-  user's watch of the episode.
+- **`unwatched`** is sent on mark-unwatched, and when a member undoes *Skip
+  this episode* on an episode they have not watched. Curator stops counting
+  that user's watch of the episode, and from 0.67.4 their skip of it too
+  (amended 2026-12-24). An older Curator keeps the skip.
 - **`skipped`** is sent when a member chooses *Skip this episode*. The episode
   stops waiting for them at once. Without it, an episode behind their most
   recent watch stops waiting 7 days after their earliest watch of a later
@@ -953,7 +955,9 @@ as *asked*, and learns the result through `binge_status`.
   - From anyone else: a join request, `pending_approval` until the owner says
     yes.
 - **`binge_leave`** takes effect at once and is always allowed. Cinema also
-  sends it when a cinema user is deleted.
+  sends it when a cinema user is deleted. For an episode the person is part-way
+  through, cinema sends their `holder` ahead of the leave; Curator holds that
+  episode for 1 hour after a leave in case it has not (amended 2026-12-24).
 - **Removal** is the owner's, in Curator, and sends Cinema nothing. The
   removed person is no longer in `members` and gets no member details.
   Removing the last member of a plan Cinema asked for ends it, as if the
@@ -982,6 +986,10 @@ as *asked*, and learns the result through `binge_status`.
   own snapshot entry was received under 1 hour ago, and it and the applied
   event state both say they watched it. Entries for people who are not
   current members are not kept.
+- From 0.67.4 (amended 2026-12-24) the entry must also back an episode the
+  member no longer waits for (listed in `skipped` or `watched`, or a later
+  episode in `watched`), and an episode in any member's `in_progress` is not
+  offloaded.
 
 #### `binge_status`, a read
 

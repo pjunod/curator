@@ -136,20 +136,29 @@ func (s *Service) setBingePriority(ctx context.Context, client ports.JobPrioriti
 		// Gone from the queue: the reducer sees it finish or fail.
 		return nil
 	}
-	switch {
-	case current == want:
-		// Curator's own write whose record was lost (the PUT landed, the
-		// database write did not): adopt it.
-		_, err := s.db.SetBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, &want)
-		return err
-	case current != j.Last:
-		// Set by hand: never overwritten, and never looked at again.
+	if j.Next != nil && current == *j.Next && current != j.Last {
+		// Curator's own write whose record was lost (the change reached
+		// Runner, the database write after it did not): adopt it.
+		if _, err := s.db.SetBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, &current); err != nil {
+			return err
+		}
+		j.Last = current
+	}
+	if current != j.Last {
+		// Set by hand, even to the very value Curator wants next: never
+		// overwritten, and never looked at again.
 		if _, err := s.db.SetBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, nil); err != nil {
 			return err
 		}
 		s.log.Info("binge: a plan grab's Runner priority was changed by hand; leaving it alone",
 			"plan", j.PlanID, "download", j.DownloadID, "priority", logging.SafeInt(int64(current)))
 		return nil
+	}
+	if current == want {
+		return nil
+	}
+	if ok, err := s.db.IntendBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, want); err != nil || !ok {
+		return err
 	}
 	call, cancel := context.WithTimeout(ctx, bingePriorityCallTimeout)
 	applied, err := client.SetJobPriority(call, h, want)

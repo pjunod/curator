@@ -116,6 +116,10 @@ func (s *Service) PlanAfterWatching(ctx context.Context, rule sqlite.AfterWatchi
 	if err != nil {
 		return plan, err
 	}
+	unwatched, err := s.db.ListPlurxUnwatched(ctx, item.ID)
+	if err != nil {
+		return plan, err
+	}
 	known, err := s.db.PlurxUsernames(ctx)
 	if err != nil {
 		return plan, err
@@ -125,16 +129,17 @@ func (s *Service) PlanAfterWatching(ctx context.Context, rule sqlite.AfterWatchi
 		return plan, err
 	}
 	plan.KnownUsers = known
-	return planAfterWatching(item, rule, watches, identities, now, plan), nil
+	return planAfterWatching(item, rule, watches, unwatched, identities, now, plan), nil
 }
 
 type epKey struct{ season, episode int }
 
 // planAfterWatching is the pure core of PlanAfterWatching.
 //
-// identities is every name each Cinema identity has carried on any show
-// (sqlite.PlurxIdentityNames).
-func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, watches, identities []sqlite.PlurxWatch, now time.Time, plan AfterWatchingPlan) AfterWatchingPlan {
+// unwatched is what identified people marked unwatched since they last
+// watched it (sqlite.ListPlurxUnwatched). identities is every name each
+// Cinema identity has carried on any show (sqlite.PlurxIdentityNames).
+func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, watches, unwatched, identities []sqlite.PlurxWatch, now time.Time, plan AfterWatchingPlan) AfterWatchingPlan {
 	// People are keyed by Cinema identity (ADR 0033 phase 1). A legacy,
 	// username-only row is the identified person who now goes by that name,
 	// when exactly one identity has ever used it on any show, so upgrading
@@ -182,6 +187,14 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 		display["name:"+name] = name
 		return "name:" + name
 	}
+	type personEp struct {
+		key string
+		ep  epKey
+	}
+	undone := map[personEp]time.Time{}
+	for _, w := range unwatched {
+		undone[personEp{"id:" + w.Issuer + "/" + w.UserID, epKey{int(w.Season), int(w.Episode)}}] = w.WatchedAt
+	}
 	byEp := map[epKey]map[string]time.Time{}
 	showUsers := map[string]bool{}
 	for _, w := range watches {
@@ -195,6 +208,12 @@ func planAfterWatching(item domain.MediaItem, rule sqlite.AfterWatchingRule, wat
 			key = nameKey(w.Username)
 		}
 		k := epKey{int(w.Season), int(w.Episode)}
+		if at, ok := undone[personEp{key, k}]; ok && !w.Identified() && !w.WatchedAt.After(at) {
+			// The same person marked it unwatched later, under their
+			// identity. They still count as watching the show.
+			showUsers[key] = true
+			continue
+		}
 		if byEp[k] == nil {
 			byEp[k] = map[string]time.Time{}
 		}

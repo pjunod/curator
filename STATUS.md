@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Binge plans keep what someone is still watching · 0.67.4
+
+Five fixes to when a binge plan offloads or reorders. Leaving a plan, or being removed from it, part-way through an episode no longer lets that episode be offloaded at once. An episode someone is rewatching is kept as soon as Cinema's snapshot says so. Undoing *Skip this episode* in Cinema makes the plan wait for that person again (this needs a Cinema with the matching change), and a skip Cinema's snapshot does not confirm no longer lets an episode go. After-watching's rule now honours a *mark unwatched* for a watch recorded before 0.60.2, when Curator knew people by username only. A priority you set by hand in Runner stays yours even when it is the value Curator was about to set ([ADR 0033](docs/adr/0033-binge-plans.md) §5, §9).
+
 ## Binge plans tell Runner what to download first · 0.66.0
 
 A binge plan's downloads now carry a Runner priority: 100 for the episode a member watches next, 50 for the rest of the window, never force, so pausing Runner still pauses them. As people watch, Curator moves the plan's queued downloads to match (on each watch and once a minute) and puts them back to the show's ordinary priority when the window moves past them or the plan ends. It only changes a job while Runner still shows the priority Curator set, so a priority you change by hand in Runner stays yours. Download clients other than nzbd (native) keep the priority a download was added with ([ADR 0033](docs/adr/0033-binge-plans.md) §9).

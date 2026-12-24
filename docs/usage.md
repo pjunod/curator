@@ -1309,7 +1309,8 @@ goes only when all of these hold:
 - an hour has passed since a *mark watched* (a playback watch has no
   wait);
 - no member is rewatching it and no one outside the plan is watching it
-  (for up to 21 days after their last progress);
+  (for up to 21 days after their last progress). That includes someone who
+  left the plan, or whom you removed, part-way through it;
 - Cinema's latest snapshot for every member it waits for is under an hour
   old and agrees. Without one, Cinema shows the episode as kept, reason
   `sync`, so nothing is deleted while Cinema is unreachable;

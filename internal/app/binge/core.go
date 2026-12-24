@@ -95,6 +95,8 @@ type Member struct {
 	From    Ep
 	State   MemberState
 	Watches map[Ep]Watch
+	// LeftAt is when they left or the owner removed them; zero otherwise.
+	LeftAt time.Time
 }
 
 // Policy is the part of a plan's frozen policy the core reads.
@@ -522,7 +524,7 @@ func (p Plan) Keep(e Ep, holds []Hold) Verdict {
 		v.Reason = KeepAfter
 	case p.inProgress(e):
 		v.Reason = KeepInProgress
-	case held(e, holds, p.in.Now):
+	case held(e, holds, p.in.Now) || p.departedHolds(e):
 		v.Reason = KeepHeld
 	case p.in.Now.Before(waitUntil):
 		v.Reason = KeepWait
@@ -541,6 +543,39 @@ func (p Plan) inProgress(e Ep) bool {
 	return false
 }
 
+// LeaveGrace is how long an episode someone was part-way through when they
+// left stays held for them (§5). Curator hears nothing more about them by
+// name; Cinema's anonymous `holder` takes over from this. A current Cinema
+// sends it just ahead of the leave, an older one on its next pass (every 5
+// minutes).
+const LeaveGrace = time.Hour
+
+// departedHolds reports whether someone no longer in the plan is part-way
+// through e by the last events Curator had for them. A person who left is
+// covered for LeaveGrace, until their holder arrives. A person the owner
+// removed stays a member in Cinema, which sends no holder for them and
+// still names their events here, so those events hold and release the
+// episode, as long as any non-member's hold would last.
+func (p Plan) departedHolds(e Ep) bool {
+	for _, m := range p.in.Members {
+		w := m.Watches[e]
+		if m.LeftAt.IsZero() || !w.InProgress() {
+			continue
+		}
+		switch m.State {
+		case MemberLeft:
+			if p.in.Now.Before(m.LeftAt.Add(LeaveGrace)) {
+				return true
+			}
+		case MemberDeclined, MemberPending:
+			if p.in.Now.Before(w.Started.Add(HoldFor)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func held(e Ep, holds []Hold, now time.Time) bool {
 	for _, h := range holds {
 		if h.Ep == e && !h.Finished && now.Before(h.LastAt.Add(HoldFor)) {
@@ -554,32 +589,59 @@ func held(e Ep, holds []Hold, now time.Time) bool {
 type Snapshot struct {
 	ReceivedAt time.Time
 	Watched    map[Ep]bool
+	// Skipped is what they skipped and have not taken back or watched.
+	Skipped map[Ep]bool
+	// InProgress is what they are part-way through, a rewatch included.
+	InProgress map[Ep]bool
 }
 
 // SnapshotFresh is how old a member's snapshot entry may be for an offload
 // to rely on it (§5).
 const SnapshotFresh = time.Hour
 
-// SnapshotAgrees reports whether the snapshot backs the event state for e:
-// every active member required for it has watched it by the applied events
-// AND has a snapshot entry under an hour old that lists it watched. A
-// missing or stale entry, or any disagreement, means no (§5, §10). Offloads
-// requires it together with Keep's Offloadable.
+// SnapshotAgrees reports whether the snapshot backs the event state for e.
+// Every active member whose `from` covers it must have a snapshot entry
+// under an hour old that says the same as the applied events:
+//
+//   - it lists the episode watched, for a member who watched it;
+//   - for one the episode no longer waits for, it lists the episode skipped,
+//     or watched, or (a skip by time, §3) a watch of a later episode.
+//     Without this a skip taken back would still let the episode go.
+//
+// And no member, paused ones included, may have an entry that lists the
+// episode in progress: a rewatch's `started` can still be on its way when
+// the snapshot arrives. A missing or stale entry, or any disagreement, means
+// no (§5, §10). Offloads requires it together with Keep's Offloadable.
 func (p Plan) SnapshotAgrees(e Ep, snaps map[string]Snapshot) bool {
 	i, ok := p.index[e]
 	if !ok || p.Active == 0 {
 		return false
 	}
 	for _, c := range p.members {
-		if !c.required(i) {
+		s, ok := snaps[c.m.UserID]
+		if ok && s.InProgress[e] {
+			return false
+		}
+		if c.m.State != MemberActive || i < c.fromIdx {
 			continue
 		}
-		s, ok := snaps[c.m.UserID]
-		if !c.watched[i] || !ok || !p.in.Now.Before(s.ReceivedAt.Add(SnapshotFresh)) || !s.Watched[e] {
+		if !ok || !p.in.Now.Before(s.ReceivedAt.Add(SnapshotFresh)) {
+			return false
+		}
+		switch {
+		case s.Watched[e] && (c.watched[i] || c.skipped[i]):
+		case !c.watched[i] && c.skipped[i] && (s.Skipped[e] || !c.m.Watches[e].skippedNow() && p.watchedPast(i, s)):
+		default:
 			return false
 		}
 	}
 	return true
+}
+
+// watchedPast reports whether the snapshot lists a watch of an episode after
+// index i, which is what lets a skip by time apply (§3).
+func (p Plan) watchedPast(i int, s Snapshot) bool {
+	return slices.ContainsFunc(p.eps[i+1:], func(e Episode) bool { return s.Watched[e.Ep] })
 }
 
 // PlanFile is one file of the show on disk: whether it carries this plan's
