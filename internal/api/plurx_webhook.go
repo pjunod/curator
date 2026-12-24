@@ -128,6 +128,9 @@ func (s *Server) PlurxWebhook(w http.ResponseWriter, r *http.Request) {
 	if body.Seq != nil {
 		ev.Seq = *body.Seq
 	}
+	if body.SkipUndone != nil {
+		ev.SkipUndone = *body.SkipUndone
+	}
 	if body.Source != nil && body.Source.Valid() {
 		ev.Source = string(*body.Source)
 	}

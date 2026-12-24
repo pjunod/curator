@@ -202,7 +202,7 @@ func TestPlanAfterWatchingEpisodes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, nil, awNow, emptyPlan())
+			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, nil, nil, awNow, emptyPlan())
 			if got := targetLabels(p); !slices.Equal(got, tc.want) {
 				t.Fatalf("targets = %q, want %q", got, tc.want)
 			}
@@ -217,7 +217,7 @@ func TestPlanAfterWatchingEpisodes(t *testing.T) {
 
 func TestPlanAfterWatchingMultiEpisodeTargetCarriesBothEpisodes(t *testing.T) {
 	show := newAWShow().season(1, 4).share(900, awID(1, 1), awID(1, 2))
-	p := planAfterWatching(show.item, rule("episodes", 2, "anyone"), watchAll("alice", 1, 1, 4), nil, awNow, emptyPlan())
+	p := planAfterWatching(show.item, rule("episodes", 2, "anyone"), watchAll("alice", 1, 1, 4), nil, nil, awNow, emptyPlan())
 	if len(p.Targets) != 1 {
 		t.Fatalf("want one target: %+v", p.Targets)
 	}
@@ -241,7 +241,7 @@ func TestPlanAfterWatchingWaitDays(t *testing.T) {
 		watch("alice", 1, 2, awNow.Add(-7*24*time.Hour)), // exactly ripe
 		watch("alice", 1, 3, awNow.Add(-3*24*time.Hour)),
 	}
-	p := planAfterWatching(show.item, r, watches, nil, awNow, emptyPlan())
+	p := planAfterWatching(show.item, r, watches, nil, nil, awNow, emptyPlan())
 	if got := targetLabels(p); !slices.Equal(got, []string{"S01E01", "S01E02"}) {
 		t.Fatalf("a watch younger than the wait is not targeted: %q", got)
 	}
@@ -286,7 +286,7 @@ func TestPlanAfterWatchingWatchers(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := planAfterWatching(newAWShow().season(1, 4).item, tc.rule, tc.watches, nil, awNow, emptyPlan())
+			p := planAfterWatching(newAWShow().season(1, 4).item, tc.rule, tc.watches, nil, nil, awNow, emptyPlan())
 			if got := targetLabels(p); !slices.Equal(got, tc.want) {
 				t.Fatalf("targets = %q, want %q", got, tc.want)
 			}
@@ -343,7 +343,7 @@ func TestPlanAfterWatchingSeasons(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, nil, awNow, emptyPlan())
+			p := planAfterWatching(tc.show.item, tc.rule, tc.watches, nil, nil, awNow, emptyPlan())
 			if !slices.Equal(p.Seasons, tc.wantSeasons) || p.Range != tc.wantRange || p.Summary != tc.wantSummary {
 				t.Fatalf("seasons=%v range=%q summary=%q; want %v %q %q", p.Seasons, p.Range, p.Summary, tc.wantSeasons, tc.wantRange, tc.wantSummary)
 			}
@@ -368,7 +368,7 @@ func TestPlanAfterWatchingSeasonWaitsForItsLastWatch(t *testing.T) {
 		watch("alice", 1, 2, awNow.Add(-2*24*time.Hour)), // season 1 finished two days ago
 		watch("alice", 2, 1, awNow.Add(-10*24*time.Hour)),
 	}
-	p := planAfterWatching(show.item, r, watches, nil, awNow, emptyPlan())
+	p := planAfterWatching(show.item, r, watches, nil, nil, awNow, emptyPlan())
 	if !slices.Equal(p.Seasons, []int{2}) {
 		t.Fatalf("a season finished within the wait stays: %v", p.Seasons)
 	}
@@ -515,7 +515,7 @@ func TestPlanAfterWatchingSeasonsKeepWhatIsStillHere(t *testing.T) {
 	for n := 1; n <= 3; n++ {
 		watches = append(watches, watchAll("alice", n, 1, 2)...)
 	}
-	p := planAfterWatching(show.item, rule("seasons", 1, "anyone"), watches, nil, awNow, emptyPlan())
+	p := planAfterWatching(show.item, rule("seasons", 1, "anyone"), watches, nil, nil, awNow, emptyPlan())
 	if !slices.Equal(p.Seasons, []int{1}) {
 		t.Fatalf("seasons = %v, want [1]", p.Seasons)
 	}
@@ -649,7 +649,7 @@ func TestAfterWatchingEveryoneIsKeyedByIdentity(t *testing.T) {
 		watch("paul", 1, 1, day),
 		watch("sam", 1, 1, day),
 	}
-	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, nil, awNow, emptyPlan())
+	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, nil, nil, awNow, emptyPlan())
 	if got := strings.Join(plan.Watchers, ","); got != "paul,sam" {
 		t.Fatalf("watchers = %q, want paul,sam (no phantom legacy people)", got)
 	}
@@ -658,6 +658,40 @@ func TestAfterWatchingEveryoneIsKeyedByIdentity(t *testing.T) {
 	}
 	if len(plan.WaitingOn) != 0 {
 		t.Fatalf("waiting on %v", plan.WaitingOn)
+	}
+}
+
+// A watch from before the upgrade is stored by username alone. Marking it
+// unwatched arrives under the person's identity and takes it back all the
+// same, unless they watched it again by name later; they still count as
+// watching the show, so nothing goes in their place.
+func TestAfterWatchingUnwatchedTakesBackALegacyWatch(t *testing.T) {
+	day := awBase.Add(24 * time.Hour)
+	at := day.Add(time.Hour)
+	undone := func(ep int) []sqlite.PlurxWatch { return []sqlite.PlurxWatch{idWatch("sam", "u-sam", 1, ep, at)} }
+	both := []sqlite.PlurxWatch{
+		idWatch("paul", "u-paul", 1, 1, day), idWatch("paul", "u-paul", 1, 2, day),
+		watch("sam", 1, 1, day), watch("sam", 1, 2, day),
+	}
+	names := []sqlite.PlurxWatch{idWatch("sam", "u-sam", 0, 0, at), idWatch("paul", "u-paul", 0, 0, at)}
+	for _, tc := range []struct {
+		name      string
+		watches   []sqlite.PlurxWatch
+		unwatched []sqlite.PlurxWatch
+		want      string
+	}{
+		{"both watched E1 and E2", both, nil, "S01E01,S01E02"},
+		{"sam took E2 back", both, undone(2), "S01E01"},
+		{"sam's only watch taken back still counts sam", both[:3], undone(1), ""},
+		{"watched again by name since", append(slices.Clone(both), watch("sam", 1, 2, at.Add(time.Hour))), undone(2), "S01E01,S01E02"},
+		{"someone else's mark changes nothing", both, []sqlite.PlurxWatch{idWatch("ann", "u-ann", 1, 2, at)}, "S01E01,S01E02"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), tc.watches, tc.unwatched, names, awNow, emptyPlan())
+			if got := strings.Join(targetLabels(plan), ","); got != tc.want {
+				t.Fatalf("targets = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -679,7 +713,7 @@ func TestAfterWatchingLegacyRowsFollowARenamedIdentity(t *testing.T) {
 		watch("paul", 1, 1, day),
 		watch("", 1, 1, day),
 	}
-	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, nil, awNow, emptyPlan())
+	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, nil, nil, awNow, emptyPlan())
 	if got := strings.Join(plan.Watchers, ","); got != "paul,samuel" {
 		t.Fatalf("watchers = %q, want paul,samuel", got)
 	}
@@ -705,13 +739,13 @@ func TestAfterWatchingLegacyRowsMergeAcrossShows(t *testing.T) {
 		{Issuer: iss, UserID: "u-sam", Username: "sam", UpdatedAt: day},
 		{Issuer: iss, UserID: "u-sam", Username: "samuel", UpdatedAt: day.Add(time.Hour)},
 	}
-	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, elsewhere, awNow, emptyPlan())
+	plan := planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, nil, elsewhere, awNow, emptyPlan())
 	if got := strings.Join(plan.Watchers, ","); got != "paul,samuel" {
 		t.Fatalf("watchers = %q, want paul,samuel (the legacy row merged)", got)
 	}
 	// Two identities have carried "sam": the legacy row is not merged.
 	twice := append(slices.Clone(elsewhere), sqlite.PlurxWatch{Issuer: iss, UserID: "u-other", Username: "sam", UpdatedAt: day})
-	plan = planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, twice, awNow, emptyPlan())
+	plan = planAfterWatching(newAWShow().season(1, 4).item, rule("episodes", 0, "everyone"), watches, nil, twice, awNow, emptyPlan())
 	if got := strings.Join(plan.Watchers, ","); got != "paul,sam" {
 		t.Fatalf("watchers = %q: the ambiguous legacy sam stays its own person", got)
 	}
@@ -732,13 +766,13 @@ func TestPlanAfterWatchingSkipsBingePlanFiles(t *testing.T) {
 	// Episodes: E2 is the plan's, so it is neither targeted nor one of the
 	// N kept; E4 is the one kept.
 	p := planAfterWatching(tagged(newAWShow().season(1, 4), awID(1, 2)).item, rule("episodes", 1, "anyone"),
-		watchAll("alice", 1, 1, 4), nil, awNow, emptyPlan())
+		watchAll("alice", 1, 1, 4), nil, nil, awNow, emptyPlan())
 	if got := targetLabels(p); !slices.Equal(got, []string{"S01E01", "S01E03"}) {
 		t.Fatalf("targets = %v, want S01E01 and S01E03", got)
 	}
 	// A multi-episode file carrying the id holds both its episodes.
 	p = planAfterWatching(tagged(newAWShow().season(1, 4).share(900, awID(1, 1), awID(1, 2)), 900).item,
-		rule("episodes", 0, "anyone"), watchAll("alice", 1, 1, 4), nil, awNow, emptyPlan())
+		rule("episodes", 0, "anyone"), watchAll("alice", 1, 1, 4), nil, nil, awNow, emptyPlan())
 	if got := targetLabels(p); !slices.Equal(got, []string{"S01E03", "S01E04"}) {
 		t.Fatalf("targets = %v, want S01E03 and S01E04", got)
 	}
@@ -749,12 +783,12 @@ func TestPlanAfterWatchingSkipsBingePlanFiles(t *testing.T) {
 	for n := 1; n <= 3; n++ {
 		watches = append(watches, watchAll("alice", n, 1, 2)...)
 	}
-	p = planAfterWatching(show.item, rule("seasons", 0, "anyone"), watches, nil, awNow, emptyPlan())
+	p = planAfterWatching(show.item, rule("seasons", 0, "anyone"), watches, nil, nil, awNow, emptyPlan())
 	if !slices.Equal(p.Seasons, []int{2, 3}) {
 		t.Fatalf("seasons = %v, want [2 3]", p.Seasons)
 	}
 	// Once the plan ends its files are ordinary library files again.
-	p = planAfterWatching(newAWShow().season(1, 2).season(2, 2).season(3, 2).item, rule("seasons", 0, "anyone"), watches, nil, awNow, emptyPlan())
+	p = planAfterWatching(newAWShow().season(1, 2).season(2, 2).season(3, 2).item, rule("seasons", 0, "anyone"), watches, nil, nil, awNow, emptyPlan())
 	if !slices.Equal(p.Seasons, []int{1, 2, 3}) {
 		t.Fatalf("seasons = %v, want [1 2 3]", p.Seasons)
 	}

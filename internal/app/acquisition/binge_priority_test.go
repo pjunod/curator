@@ -88,6 +88,16 @@ func runnerPriority(t *testing.T, db *sqlite.DB, downloadID int64) sql.NullInt64
 	return v
 }
 
+func bingeGeneration(t *testing.T, db *sqlite.DB, downloadID int64) string {
+	t.Helper()
+	var g string
+	if err := db.R.QueryRowContext(context.Background(), `SELECT generation FROM binge_download_origins WHERE download_id=?`,
+		downloadID).Scan(&g); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
 // queuedPlanGrab records a plan grab for a target and puts it in Runner's
 // queue under handle at the priority it was admitted with.
 func queuedPlanGrab(t *testing.T, db *sqlite.DB, runner *priorityRunner, plan, item int64, target sqlite.BingeTarget, handle string, priority int) int64 {
@@ -340,7 +350,10 @@ func TestALostRecordOfCuratorsOwnChangeIsAdopted(t *testing.T) {
 	if _, err := db.SetBingeTargetPriority(ctx, plan, 1, 1, sqlite.BingePriorityNext); err != nil {
 		t.Fatal(err)
 	}
-	// The PUT landed; Curator's record still says 50.
+	// The PUT landed; Curator's record still says 50, with 100 on its way.
+	if ok, err := db.IntendBingeRunnerPriority(ctx, d1, bingeGeneration(t, db, d1), 50, 100); err != nil || !ok {
+		t.Fatalf("intent: %v %v", ok, err)
+	}
 	runner.pmu.Lock()
 	runner.jobs["301"] = 100
 	runner.pmu.Unlock()
@@ -352,6 +365,91 @@ func TestALostRecordOfCuratorsOwnChangeIsAdopted(t *testing.T) {
 	}
 	if _, sets := runner.counts(); sets != 0 {
 		t.Fatalf("nothing more is sent: %d", sets)
+	}
+}
+
+// §9: a person may set a job to the very priority Curator wants next. That is
+// still theirs: Curator had no change on its way, so it lets the job go and
+// the window's next move does not overwrite it.
+func TestAHandSetPriorityEqualToTheWantedOneIsNotAdopted(t *testing.T) {
+	runner := newPriorityRunner()
+	svc, db, item := setup(t, nil, &runner.fakeClient)
+	svc.newClient = func(ports.ClientConfig) ports.DownloadClient { return runner }
+	ctx := context.Background()
+	plan := bingeShow(t, db, item, 0)
+	e1 := addTarget(t, db, plan, item, 1)
+	d1 := queuedPlanGrab(t, db, runner, plan, item, e1, "302", 50)
+	runner.pmu.Lock()
+	runner.jobs["302"] = 100
+	runner.pmu.Unlock()
+	for _, p := range []int{sqlite.BingePriorityNext, sqlite.BingePriorityWindow} {
+		if _, err := db.SetBingeTargetPriority(ctx, plan, 1, 1, p); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := runner.job("302"); got != 100 {
+		t.Fatalf("a hand-set priority is never overwritten: %d", got)
+	}
+	if got := runnerPriority(t, db, d1); got.Valid {
+		t.Fatalf("the job is no longer Curator's to order: %+v", got)
+	}
+}
+
+// §9: a change Runner never received leaves its intent behind. The next pass
+// sees the old priority still in place, and sends it again.
+func TestAnIntentWhoseChangeNeverLandedIsSentAgain(t *testing.T) {
+	runner := newPriorityRunner()
+	svc, db, item := setup(t, nil, &runner.fakeClient)
+	svc.newClient = func(ports.ClientConfig) ports.DownloadClient { return runner }
+	ctx := context.Background()
+	plan := bingeShow(t, db, item, 0)
+	e1 := addTarget(t, db, plan, item, 1)
+	d1 := queuedPlanGrab(t, db, runner, plan, item, e1, "303", 50)
+	if _, err := db.IntendBingeRunnerPriority(ctx, d1, bingeGeneration(t, db, d1), 50, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetBingeTargetPriority(ctx, plan, 1, 1, sqlite.BingePriorityNext); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	if runner.job("303") != 100 || runnerPriority(t, db, d1).Int64 != 100 {
+		t.Fatalf("sent again: %d %+v", runner.job("303"), runnerPriority(t, db, d1))
+	}
+	var next sql.NullInt64
+	if err := db.R.QueryRowContext(ctx, `SELECT runner_priority_next FROM binge_download_origins WHERE download_id=?`, d1).Scan(&next); err != nil || next.Valid {
+		t.Fatalf("the intent is cleared once recorded: %+v %v", next, err)
+	}
+}
+
+// §9: a change that landed but was not recorded is put right even when the
+// window has moved back to the recorded priority meanwhile.
+func TestALostRecordIsRepairedWhenTheWindowMovesBack(t *testing.T) {
+	runner := newPriorityRunner()
+	svc, db, item := setup(t, nil, &runner.fakeClient)
+	svc.newClient = func(ports.ClientConfig) ports.DownloadClient { return runner }
+	ctx := context.Background()
+	plan := bingeShow(t, db, item, 0)
+	e1 := addTarget(t, db, plan, item, 1)
+	d1 := queuedPlanGrab(t, db, runner, plan, item, e1, "304", 50)
+	if _, err := db.IntendBingeRunnerPriority(ctx, d1, bingeGeneration(t, db, d1), 50, 100); err != nil {
+		t.Fatal(err)
+	}
+	runner.pmu.Lock()
+	runner.jobs["304"] = 100
+	runner.pmu.Unlock()
+	if _, err := db.SetBingeTargetPriority(ctx, plan, 1, 1, sqlite.BingePriorityWindow); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	if got := runner.job("304"); got != 50 {
+		t.Fatalf("back to the window's priority: %d", got)
 	}
 }
 
@@ -375,6 +473,10 @@ func TestARefusedChangeIsRetriedAndNotRecorded(t *testing.T) {
 	}
 	if got := runnerPriority(t, db, d1); got.Int64 != 50 {
 		t.Fatalf("a refused change is not recorded: %+v", got)
+	}
+	var next sql.NullInt64
+	if err := db.R.QueryRowContext(ctx, `SELECT runner_priority_next FROM binge_download_origins WHERE download_id=?`, d1).Scan(&next); err != nil || next.Valid {
+		t.Fatalf("a refused intent is forgotten, or the same value set by hand would pass for Curator's: %+v %v", next, err)
 	}
 	runner.refuse = false
 	if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {

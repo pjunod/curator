@@ -224,6 +224,29 @@ is offloaded only when **all** of these hold:
   applied event state say every required member watched the episode. If
   either is missing, or they disagree, nothing is offloaded.
 
+*Amended 2026-12-24 (0.67.4), after a review of the finished build:*
+
+- **Leaving part-way through an episode does not release it.** Leaving still
+  takes effect at once for everything else. The episode they had started and
+  not finished stays held for 1 hour, by which time Cinema's `holder` for them
+  has arrived and takes over. Someone the owner **removed** stays named in
+  Cinema, which is told nothing of a removal, so no `holder` comes: their own
+  `started` holds the episode until their `watched`, or for 21 days. If they
+  leave in Cinema too, that hold gets the same 1 hour from then on.
+- **The snapshot must back a skip too.** For an episode a member no longer
+  waits for, their snapshot must list it skipped or watched, or, for a skip by
+  time (§3), list a watch of a later episode. Otherwise it is kept.
+- **A rewatch in the snapshot holds the episode** (listed both watched and
+  `in_progress`), for paused members as well: its `started` can still be on its
+  way when the snapshot comes. A complete plan does not stay open for it.
+  `in_progress` alone does not hold: Cinema keeps it, with no age, for
+  anything someone once began.
+- **Undoing a skip is an `unwatched`** with `skip_undone` (§10), and the episode
+  waits for that person again. The days of a skip by time (§3) start over from
+  an undo or a mark-unwatched.
+- **A skip ends with its membership,** as in Cinema: one made before the person
+  last joined does not count.
+
 **How it runs.** Each offload is an ordinary episode-scope `StartOffload`,
 with the preview fingerprint, history, fences and Cinema sub-deliveries of
 ADR 0028. A multi-episode file goes only when every episode on it qualifies.
@@ -427,6 +450,11 @@ and a person's pause must win.
 - Curator records the priority it last set on each job. It changes a job only
   if Runner still reports that value, so a priority set by hand is never
   overwritten.
+  - *Amended 2026-12-24 (0.67.4):* Curator also records the priority it is
+    about to set, before it asks Runner. If the record of a change was lost,
+    that is how the next pass knows the new value for its own. Before this,
+    any value equal to the one it wanted next was taken for its own, so a
+    priority set by hand to 100 or 50 could be overwritten later.
 - A failure is logged and retried on the next pass, and it never blocks
   acquisition.
 
@@ -471,7 +499,9 @@ reorders retries and enqueues best-effort.
   display name.
 - **`started`**, once per user, episode and watch-through, when playback first
   passes 2 minutes or 5% of the runtime, whichever is earlier.
-- **`unwatched`**, on mark-unwatched.
+- **`unwatched`**, on mark-unwatched, and when a member undoes *Skip this
+  episode* (amended 2026-12-24; that one carries `skip_undone: true`, and
+  only it takes the skip back).
 - **`skipped`**, when a member chooses *Skip this episode* in Cinema.
 - **`source`** on `watched`: `playback` or `mark` (§5's two waits).
 - **`holder`**, for non-members on a show with an open plan. It carries no
