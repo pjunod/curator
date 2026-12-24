@@ -207,19 +207,19 @@ func (d *DB) SaveBingePlan(ctx context.Context, p domain.BingePlan) error {
 }
 
 const bingeMemberColumns = `id, plan_id, issuer, user_id, display_name, from_season, from_episode, state, joined_by,
- invitation, last_activity_at, clock_ms, clock_ticked_at, joined_at, paused_at, left_at`
+ invitation, last_activity_at, clock_ms, clock_ticked_at, joined_at, paused_at, left_at, gone_at`
 
 func scanBingeMember(r accountScanner) (domain.BingeMember, error) {
 	var m domain.BingeMember
-	var activity, clock, since, joined, paused, left int64
+	var activity, clock, since, joined, paused, left, gone int64
 	err := r.Scan(&m.ID, &m.PlanID, &m.Issuer, &m.UserID, &m.Name, &m.FromSeason, &m.FromEpisode, &m.State,
-		&m.JoinedBy, &m.Invitation, &activity, &clock, &since, &joined, &paused, &left)
+		&m.JoinedBy, &m.Invitation, &activity, &clock, &since, &joined, &paused, &left, &gone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, ErrNotFound
 	}
 	m.LastActivity, m.ClockTicked = msTime(activity), msTime(since)
 	m.ClockAccumulated = time.Duration(clock) * time.Millisecond
-	m.JoinedAt, m.PausedAt, m.LeftAt = msTime(joined), msTime(paused), msTime(left)
+	m.JoinedAt, m.PausedAt, m.LeftAt, m.GoneAt = msTime(joined), msTime(paused), msTime(left), msTime(gone)
 	return m, err
 }
 
@@ -254,17 +254,17 @@ func saveBingeMember(ctx context.Context, x execer, m domain.BingeMember) error 
 	}
 	_, err := x.ExecContext(ctx, `INSERT INTO binge_members
  (plan_id, issuer, user_id, display_name, from_season, from_episode, state, joined_by, invitation,
-  last_activity_at, clock_ms, clock_ticked_at, joined_at, paused_at, left_at, updated_at)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  last_activity_at, clock_ms, clock_ticked_at, joined_at, paused_at, left_at, gone_at, updated_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT (plan_id, issuer, user_id) DO UPDATE SET
   display_name = CASE WHEN excluded.display_name <> '' THEN excluded.display_name ELSE display_name END,
   from_season = excluded.from_season, from_episode = excluded.from_episode, state = excluded.state,
   joined_by = excluded.joined_by, invitation = excluded.invitation, last_activity_at = excluded.last_activity_at,
   clock_ms = excluded.clock_ms, clock_ticked_at = excluded.clock_ticked_at, joined_at = excluded.joined_at,
-  paused_at = excluded.paused_at, left_at = excluded.left_at, updated_at = excluded.updated_at`,
+  paused_at = excluded.paused_at, left_at = excluded.left_at, gone_at = excluded.gone_at, updated_at = excluded.updated_at`,
 		m.PlanID, m.Issuer, m.UserID, m.Name, max(m.FromSeason, 1), max(m.FromEpisode, 1), m.State, m.JoinedBy,
 		m.Invitation, timeMs(m.LastActivity), m.ClockAccumulated.Milliseconds(), timeMs(m.ClockTicked),
-		joined, timeMs(m.PausedAt), timeMs(m.LeftAt), now)
+		joined, timeMs(m.PausedAt), timeMs(m.LeftAt), timeMs(m.GoneAt), now)
 	return err
 }
 

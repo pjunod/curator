@@ -7658,6 +7658,11 @@ components:
           type: string
           enum: [playback, mark]
           description: On `watched`, how it happened.
+        skip_undone:
+          type: boolean
+          description: >
+            On `unwatched`: the person took back *Skip this episode*, so the
+            episode waits for them again. Without it a skip stays.
         user:
           type: string
           description: >

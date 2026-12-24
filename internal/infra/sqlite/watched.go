@@ -59,6 +59,9 @@ type PlurxWatchEvent struct {
 	At          time.Time
 	Seq         int64 // 0 = unsequenced (old Cinema)
 	Source      string
+	// SkipUndone, on an unwatched: the person took back *Skip this episode*.
+	// An ordinary mark-unwatched leaves the skip, as Cinema does.
+	SkipUndone bool
 }
 
 // ErrUnknownWatchEvent is returned for an event kind ApplyPlurxWatchEvent does
@@ -140,7 +143,10 @@ ON CONFLICT (issuer, user_id, media_item_id) DO UPDATE SET seq = MAX(seq, exclud
 	case WatchWatched:
 		extra = ", unwatched_at = 0"
 	case WatchUnwatched:
-		extra = ", unwatched_at = MAX(excluded.unwatched_at, plurx_watched.watched_at), skipped_at = 0"
+		extra = ", unwatched_at = MAX(excluded.unwatched_at, plurx_watched.watched_at)"
+		if e.SkipUndone {
+			extra += ", skipped_at = 0"
+		}
 	}
 	set := col + ` = excluded.` + col
 	if e.Kind == WatchUnwatched {

@@ -97,6 +97,9 @@ type Member struct {
 	Watches map[Ep]Watch
 	// LeftAt is when they left or the owner removed them; zero otherwise.
 	LeftAt time.Time
+	// GoneAt is when they last left in Cinema, whether or not the owner had
+	// removed them by then; zero while Cinema still has them in the plan.
+	GoneAt time.Time
 }
 
 // Policy is the part of a plan's frozen policy the core reads.
@@ -173,6 +176,7 @@ type memberCalc struct {
 	nextIdx  int // len(eps) when finished
 	watched  []bool
 	skipped  []bool // stops waiting: explicit skip, or skip_days past
+	skipDue  []bool // skip_days past: skipped by time alone, explicit or not
 	skipWait []bool // behind a watch, unwatched, skip_days not yet passed
 }
 
@@ -258,7 +262,7 @@ func Compute(in Input) Plan {
 
 func (p *Plan) calc(m Member) *memberCalc {
 	n := len(p.eps)
-	c := &memberCalc{m: m, watched: make([]bool, n), skipped: make([]bool, n), skipWait: make([]bool, n)}
+	c := &memberCalc{m: m, watched: make([]bool, n), skipped: make([]bool, n), skipDue: make([]bool, n), skipWait: make([]bool, n)}
 	c.fromIdx, _ = slices.BinarySearchFunc(p.eps, m.From, func(e Episode, t Ep) int { return e.Compare(t) })
 	for i, e := range p.eps {
 		c.watched[i] = m.Watches[e.Ep].Counts()
@@ -280,7 +284,8 @@ func (p *Plan) calc(m Member) *memberCalc {
 	// next episode and everything after it are never skipped by time. So a
 	// member who sampled E6 early and then went back to E2 and E3 still holds
 	// E4 and E5, and a member who missed E4 on the way to E15 stops holding
-	// it skip_days after they watched E5.
+	// it skip_days after they watched E5. Taking a skip or a watch back
+	// starts those days again: they mean to watch it now.
 	skipAfter := time.Duration(p.in.Policy.SkipDays) * 24 * time.Hour
 	past := make([]time.Time, n+1) // past[i]: earliest watch of an episode after i-1
 	for i := n - 1; i >= c.fromIdx; i-- {
@@ -293,16 +298,16 @@ func (p *Plan) calc(m Member) *memberCalc {
 		if c.watched[i] {
 			continue
 		}
-		switch {
-		case m.Watches[p.eps[i].Ep].skippedNow():
-			c.skipped[i] = true
-		case i >= start-1:
-			// at or after their position: never skipped by time
-		case !p.in.Now.Before(past[i+1].Add(skipAfter)):
-			c.skipped[i] = true
-		default:
-			c.skipWait[i] = true
+		w := m.Watches[p.eps[i].Ep]
+		since := past[i+1]
+		if w.Unwatched.After(since) {
+			since = w.Unwatched
 		}
+		// At or after their position an episode is never skipped by time.
+		behind := i < start-1
+		c.skipDue[i] = behind && !p.in.Now.Before(since.Add(skipAfter))
+		c.skipped[i] = w.skippedNow() || c.skipDue[i]
+		c.skipWait[i] = behind && !c.skipped[i]
 	}
 	c.nextIdx = n
 	for i := start; i < n; i++ {
@@ -555,22 +560,23 @@ const LeaveGrace = time.Hour
 // covered for LeaveGrace, until their holder arrives. A person the owner
 // removed stays a member in Cinema, which sends no holder for them and
 // still names their events here, so those events hold and release the
-// episode, as long as any non-member's hold would last.
+// episode, as long as any non-member's hold would last, or until they leave
+// there too.
 func (p Plan) departedHolds(e Ep) bool {
 	for _, m := range p.in.Members {
 		w := m.Watches[e]
-		if m.LeftAt.IsZero() || !w.InProgress() {
+		if m.State == MemberActive || m.State == MemberPaused || !w.InProgress() {
 			continue
 		}
-		switch m.State {
-		case MemberLeft:
-			if p.in.Now.Before(m.LeftAt.Add(LeaveGrace)) {
-				return true
-			}
-		case MemberDeclined, MemberPending:
-			if p.in.Now.Before(w.Started.Add(HoldFor)) {
-				return true
-			}
+		var until time.Time
+		switch {
+		case !m.GoneAt.IsZero():
+			until = m.GoneAt.Add(LeaveGrace)
+		case !m.LeftAt.IsZero():
+			until = w.Started.Add(HoldFor)
+		}
+		if p.in.Now.Before(until) {
+			return true
 		}
 	}
 	return false
@@ -608,20 +614,16 @@ const SnapshotFresh = time.Hour
 //     or watched, or (a skip by time, §3) a watch of a later episode.
 //     Without this a skip taken back would still let the episode go.
 //
-// And no member, paused ones included, may have an entry that lists the
-// episode in progress: a rewatch's `started` can still be on its way when
-// the snapshot arrives. A missing or stale entry, or any disagreement, means
-// no (§5, §10). Offloads requires it together with Keep's Offloadable.
+// And no member may be rewatching it (rewatched). A missing or stale entry,
+// or any disagreement, means no (§5, §10). Offloads requires it together with
+// Keep's Offloadable.
 func (p Plan) SnapshotAgrees(e Ep, snaps map[string]Snapshot) bool {
 	i, ok := p.index[e]
-	if !ok || p.Active == 0 {
+	if !ok || p.Active == 0 || p.rewatched(e, snaps) {
 		return false
 	}
 	for _, c := range p.members {
 		s, ok := snaps[c.m.UserID]
-		if ok && s.InProgress[e] {
-			return false
-		}
 		if c.m.State != MemberActive || i < c.fromIdx {
 			continue
 		}
@@ -630,12 +632,26 @@ func (p Plan) SnapshotAgrees(e Ep, snaps map[string]Snapshot) bool {
 		}
 		switch {
 		case s.Watched[e] && (c.watched[i] || c.skipped[i]):
-		case !c.watched[i] && c.skipped[i] && (s.Skipped[e] || !c.m.Watches[e].skippedNow() && p.watchedPast(i, s)):
+		case !c.watched[i] && c.skipped[i] && (s.Skipped[e] || c.skipDue[i] && p.watchedPast(i, s)):
 		default:
 			return false
 		}
 	}
 	return true
+}
+
+// rewatched reports whether a member's entry, paused members included, lists
+// e both watched and in progress: a rewatch whose `started` can still be on
+// its way when the snapshot arrives. In progress alone is not enough: Cinema
+// keeps that for an episode someone once began and never finished, with no
+// age, which would keep a file nobody is waiting for.
+func (p Plan) rewatched(e Ep, snaps map[string]Snapshot) bool {
+	for _, c := range p.members {
+		if s := snaps[c.m.UserID]; s.InProgress[e] && s.Watched[e] {
+			return true
+		}
+	}
+	return false
 }
 
 // watchedPast reports whether the snapshot lists a watch of an episode after
@@ -726,7 +742,12 @@ func (p Plan) Offloads(files []PlanFile, holds []Hold, snaps map[string]Snapshot
 		case v.Offloadable && p.SnapshotAgrees(e.Ep, snaps):
 			goes[e.Ep], eventual[e.Ep] = true, true
 		case v.Offloadable:
-			out.Sync[e.Ep], eventual[e.Ep] = true, true
+			// A rewatch has no end Curator can count on, so, as with
+			// KeepInProgress, a complete plan does not wait for it.
+			out.Sync[e.Ep] = true
+			if !p.rewatched(e.Ep, snaps) {
+				eventual[e.Ep] = true
+			}
 		case v.Reason == KeepWait || v.Reason == KeepSkipWait || v.Reason == KeepHeld:
 			eventual[e.Ep] = true
 		}

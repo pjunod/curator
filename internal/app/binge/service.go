@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -224,7 +225,7 @@ func normalFrom(e Ep) Ep {
 func activate(m *domain.BingeMember, now time.Time) {
 	m.State = string(MemberActive)
 	m.LastActivity, m.ClockAccumulated, m.ClockTicked = now, 0, time.Time{}
-	m.LeftAt = time.Time{}
+	m.LeftAt, m.GoneAt = time.Time{}, time.Time{}
 }
 
 // planFor reads a plan and checks it belongs to the person's Cinema (ADR
@@ -302,6 +303,9 @@ func (s *Service) Join(ctx context.Context, r JoinRequest) (domain.BingePlan, er
 	case state == MemberActive:
 		return plan, nil
 	case state == MemberPaused, state == MemberLeft && m.JoinedBy == "requester":
+		if state == MemberLeft {
+			m.JoinedAt = now // a new membership; a pause is the same one
+		}
 		activate(&m, now)
 		err = s.db.SaveBingeMember(ctx, m)
 	case removed(m) && state == MemberPending:
@@ -313,7 +317,12 @@ func (s *Service) Join(ctx context.Context, r JoinRequest) (domain.BingePlan, er
 		if left.IsZero() {
 			left = now
 		}
-		m.State, m.JoinedBy, m.JoinedAt, m.LeftAt = string(MemberPending), "request", now, left
+		// Someone who never left in Cinema is still in the same membership
+		// there, and their skips with it.
+		if !m.GoneAt.IsZero() {
+			m.JoinedAt = now
+		}
+		m.State, m.JoinedBy, m.LeftAt = string(MemberPending), "request", left
 		err = s.db.SaveBingeMember(ctx, m)
 	case plan.OpenJoin:
 		m.JoinedBy, m.JoinedAt = "approved", now
@@ -357,10 +366,15 @@ func (s *Service) Leave(ctx context.Context, p Person, planID int64) (domain.Bin
 		return plan, err
 	}
 	m, ok, err := s.member(ctx, plan.ID, p)
-	if err != nil || !ok || m.State == string(MemberLeft) || m.State == string(MemberDeclined) {
+	if err != nil || !ok || m.State == string(MemberLeft) || m.State == string(MemberDeclined) && !m.GoneAt.IsZero() {
 		return plan, err
 	}
-	m.State, m.LeftAt, m.ClockTicked = string(MemberLeft), s.now(), time.Time{}
+	now := s.now()
+	m.GoneAt = now
+	// The owner's no outlasts a leave: LeftAt and the state stay theirs.
+	if m.State != string(MemberDeclined) {
+		m.State, m.LeftAt, m.ClockTicked = string(MemberLeft), now, time.Time{}
+	}
 	if err := s.db.SaveBingeMember(ctx, m); err != nil {
 		return plan, err
 	}
@@ -552,11 +566,27 @@ func (s *Service) evaluate(ctx context.Context, plan domain.BingePlan) (evaluati
 	for _, m := range ev.members {
 		ev.in.Members = append(ev.in.Members, Member{
 			UserID: m.UserID, From: Ep{Season: m.FromSeason, Episode: m.FromEpisode},
-			State: MemberState(m.State), Watches: watches[m.UserID], LeftAt: m.LeftAt,
+			State: MemberState(m.State), Watches: sinceJoining(watches[m.UserID], m.JoinedAt), LeftAt: m.LeftAt, GoneAt: m.GoneAt,
 		})
 	}
 	ev.result = Compute(ev.in)
 	return ev, nil
+}
+
+// sinceJoining returns the watches without the skips made before the person
+// joined. A skip belongs to one membership of one plan in Cinema, which drops
+// it when they leave and never lists an older one again, so nothing could
+// ever confirm it here. Cinema's times are whole seconds.
+func sinceJoining(watches map[Ep]Watch, joined time.Time) map[Ep]Watch {
+	joined = joined.Truncate(time.Second)
+	out := maps.Clone(watches)
+	for e, w := range out {
+		if w.Skipped.Before(joined) {
+			w.Skipped = time.Time{}
+			out[e] = w
+		}
+	}
+	return out
 }
 
 func policyOf(p domain.BingePlan) Policy {

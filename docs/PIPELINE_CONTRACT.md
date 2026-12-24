@@ -894,8 +894,10 @@ as *asked*, and learns the result through `binge_status`.
   again, and the episode is held while it is open.
 - **`unwatched`** is sent on mark-unwatched, and when a member undoes *Skip
   this episode* on an episode they have not watched. Curator stops counting
-  that user's watch of the episode, and from 0.67.4 their skip of it too
-  (amended 2026-12-24). An older Curator keeps the skip.
+  that user's watch of the episode. For the undo cinema adds
+  `"skip_undone": true`, and from 0.67.4 Curator drops the skip as well
+  (amended 2026-12-24); an older Curator keeps it. Without the field a skip
+  stays, as it does in cinema.
 - **`skipped`** is sent when a member chooses *Skip this episode*. The episode
   stops waiting for them at once. Without it, an episode behind their most
   recent watch stops waiting 7 days after their earliest watch of a later
@@ -988,8 +990,9 @@ as *asked*, and learns the result through `binge_status`.
   current members are not kept.
 - From 0.67.4 (amended 2026-12-24) the entry must also back an episode the
   member no longer waits for (listed in `skipped` or `watched`, or a later
-  episode in `watched`), and an episode in any member's `in_progress` is not
-  offloaded.
+  episode in `watched`), and an episode any member's entry lists in both
+  `watched` and `in_progress` (a rewatch) is not offloaded. `in_progress`
+  alone says little: it has no age.
 
 #### `binge_status`, a read
 

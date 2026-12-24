@@ -231,14 +231,21 @@ is offloaded only when **all** of these hold:
   not finished stays held for 1 hour, by which time Cinema's `holder` for them
   has arrived and takes over. Someone the owner **removed** stays named in
   Cinema, which is told nothing of a removal, so no `holder` comes: their own
-  `started` holds the episode until their `watched`, or for 21 days.
+  `started` holds the episode until their `watched`, or for 21 days. If they
+  leave in Cinema too, that hold gets the same 1 hour from then on.
 - **The snapshot must back a skip too.** For an episode a member no longer
   waits for, their snapshot must list it skipped or watched, or, for a skip by
   time (§3), list a watch of a later episode. Otherwise it is kept.
-- **The snapshot's `in_progress` holds the episode,** for paused members as
-  well: a rewatch's `started` can still be on its way when the snapshot comes.
-- **Undoing a skip is an `unwatched`** (§10), and the episode waits for that
-  person again.
+- **A rewatch in the snapshot holds the episode** (listed both watched and
+  `in_progress`), for paused members as well: its `started` can still be on its
+  way when the snapshot comes. A complete plan does not stay open for it.
+  `in_progress` alone does not hold: Cinema keeps it, with no age, for
+  anything someone once began.
+- **Undoing a skip is an `unwatched`** with `skip_undone` (§10), and the episode
+  waits for that person again. The days of a skip by time (§3) start over from
+  an undo or a mark-unwatched.
+- **A skip ends with its membership,** as in Cinema: one made before the person
+  last joined does not count.
 
 **How it runs.** Each offload is an ordinary episode-scope `StartOffload`,
 with the preview fingerprint, history, fences and Cinema sub-deliveries of
@@ -493,7 +500,8 @@ reorders retries and enqueues best-effort.
 - **`started`**, once per user, episode and watch-through, when playback first
   passes 2 minutes or 5% of the runtime, whichever is earlier.
 - **`unwatched`**, on mark-unwatched, and when a member undoes *Skip this
-  episode* (amended 2026-12-24). It takes back both the watch and the skip.
+  episode* (amended 2026-12-24; that one carries `skip_undone: true`, and
+  only it takes the skip back).
 - **`skipped`**, when a member chooses *Skip this episode* in Cinema.
 - **`source`** on `watched`: `playback` or `mark` (§5's two waits).
 - **`holder`**, for non-members on a show with an open plan. It carries no

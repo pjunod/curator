@@ -4492,6 +4492,9 @@ type PlurxWatchedEvent struct {
 	// Seq Strictly increasing per (user_id, show). A watch event not newer than the last applied to that person and episode is dropped with `applied: false`.
 	Seq *int64 `json:"seq,omitempty"`
 
+	// SkipUndone On `unwatched`: the person took back *Skip this episode*, so the episode waits for them again. Without it a skip stays.
+	SkipUndone *bool `json:"skip_undone,omitempty"`
+
 	// Source On `watched`, how it happened.
 	Source *PlurxWatchedEventSource `json:"source,omitempty"`
 

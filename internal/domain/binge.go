@@ -74,6 +74,8 @@ type BingeMember struct {
 	JoinedAt         time.Time     `json:"joinedAt"`
 	PausedAt         time.Time     `json:"pausedAt"`
 	LeftAt           time.Time     `json:"leftAt"`
+	// GoneAt is when they last left in Cinema; a removal is not told to it.
+	GoneAt time.Time `json:"-"`
 }
 
 // BingeHold is a non-member's playback of one plan episode, by an opaque

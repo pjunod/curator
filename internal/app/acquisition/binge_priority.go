@@ -85,7 +85,7 @@ func (s *Service) ReconcileBingePriorities(ctx context.Context, planID int64) er
 		} else {
 			want = sqlite.BingePriority(want)
 		}
-		if want == j.Last {
+		if want == j.Last && j.Next == nil {
 			continue
 		}
 		if failed[j.ClientID] != nil {
@@ -142,7 +142,7 @@ func (s *Service) setBingePriority(ctx context.Context, client ports.JobPrioriti
 		if _, err := s.db.SetBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, &current); err != nil {
 			return err
 		}
-		j.Last = current
+		j.Last, j.Next = current, nil
 	}
 	if current != j.Last {
 		// Set by hand, even to the very value Curator wants next: never
@@ -155,7 +155,12 @@ func (s *Service) setBingePriority(ctx context.Context, client ports.JobPrioriti
 		return nil
 	}
 	if current == want {
-		return nil
+		if j.Next == nil {
+			return nil
+		}
+		// The change in flight never landed and is no longer wanted.
+		_, err := s.db.SetBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, &want)
+		return err
 	}
 	if ok, err := s.db.IntendBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, want); err != nil || !ok {
 		return err
@@ -169,8 +174,16 @@ func (s *Service) setBingePriority(ctx context.Context, client ports.JobPrioriti
 	if !applied {
 		// 404: the job is gone, or Runner refused the change and rolled it
 		// back. Only a second read tells which; neither records want.
-		if _, found, err := s.readJobPriority(ctx, client, h); err != nil || !found {
+		now, found, err := s.readJobPriority(ctx, client, h)
+		if err != nil || !found {
 			return err
+		}
+		if now == j.Last {
+			// Refused for certain: forget the intent, or a priority a person
+			// later sets to the same value would pass for Curator's own.
+			if _, err := s.db.SetBingeRunnerPriority(ctx, j.DownloadID, j.Generation, j.Last, &now); err != nil {
+				return err
+			}
 		}
 		return errBingePriorityRefused
 	}

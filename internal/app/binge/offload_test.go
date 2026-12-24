@@ -83,11 +83,29 @@ func TestOffloads(t *testing.T) {
 	gone := func(state MemberState, started, left time.Duration) Member {
 		m := member("z", map[Ep]Watch{ep(1, 1): {Started: ago(started)}})
 		m.State, m.LeftAt = state, ago(left)
+		if state == MemberLeft {
+			m.GoneAt = m.LeftAt
+		}
 		return m
 	}
 	finished := gone(MemberDeclined, 2*time.Hour, time.Hour)
 	finished.Watches[ep(1, 1)] = Watch{Started: ago(2 * time.Hour), Watched: ago(time.Hour)}
+	removedThenLeft := gone(MemberDeclined, 3*day, 2*day)
+	removedThenLeft.GoneAt = ago(2 * time.Hour)
+	askedBack := gone(MemberPending, time.Hour, time.Minute)
+	askedBack.LeftAt, askedBack.GoneAt = time.Time{}, askedBack.LeftAt
 	behind := member("b", watched(day, ep(1, 1)))
+	// l joined at E3, having once begun E1.
+	late := member("l", watched(day, ep(1, 3)))
+	late.From = ep(1, 3)
+	begun := snapOf(ago(time.Minute), ep(1, 3))
+	begun.InProgress = map[Ep]bool{ep(1, 1): true}
+	lostW := watched(30*day, ep(1, 1), ep(1, 3))
+	lostW[ep(1, 2)] = Watch{Skipped: ago(40 * day)}
+	lost := member("d", lostW)
+	undoneW := watched(30*day, ep(1, 1), ep(1, 3))
+	undoneW[ep(1, 2)] = Watch{Unwatched: ago(time.Hour)}
+	undone := member("d", undoneW)
 
 	tests := []struct {
 		name    string
@@ -133,13 +151,22 @@ func TestOffloads(t *testing.T) {
 			snaps: map[string]Snapshot{"a": fresh["a"], "d": snapOf(ago(time.Minute), ep(1, 1), ep(1, 3))}},
 		{name: "a skip by time whose later watch was taken back keeps it", members: []Member{a, d}, files: files, want: "1", sync: "2", pending: true,
 			snaps: map[string]Snapshot{"a": fresh["a"], "d": snapOf(ago(time.Minute), ep(1, 1))}},
-		{name: "a rewatch only the snapshot knows keeps it", members: []Member{a}, files: files, want: "2", sync: "1", pending: true,
+		{name: "a rewatch only the snapshot knows keeps it", members: []Member{a}, files: files, want: "2", sync: "1",
 			snaps: map[string]Snapshot{"a": resuming}},
+		{name: "one begun long ago and never finished, before their from, does not", members: []Member{a, late}, files: files, want: "1 2",
+			snaps: map[string]Snapshot{"a": fresh["a"], "l": begun}},
+		{name: "a skip no snapshot lists goes once it is due by time anyway", members: []Member{a, lost}, files: files, want: "1 2",
+			snaps: map[string]Snapshot{"a": fresh["a"], "d": snapOf(ago(time.Minute), ep(1, 1), ep(1, 3))}},
+		{name: "a skip taken back after skip_days waits again", members: []Member{a, undone}, files: files, pending: true,
+			snaps: map[string]Snapshot{"a": fresh["a"], "d": snapOf(ago(time.Minute), ep(1, 1), ep(1, 3))}},
 		{name: "someone who just left part-way through holds it", members: []Member{a, gone(MemberLeft, time.Hour, time.Minute)},
 			files: files, snaps: fresh, want: "2", pending: true},
 		{name: "until their own hold has had time to arrive", members: []Member{a, gone(MemberLeft, 3*time.Hour, 2*time.Hour)},
 			files: files, snaps: fresh, want: "1 2"},
 		{name: "someone the owner removed holds it while they are part-way through", members: []Member{a, gone(MemberDeclined, 3*day, 2*day)},
+			files: files, snaps: fresh, want: "2", pending: true},
+		{name: "until they leave in Cinema too", members: []Member{a, removedThenLeft}, files: files, snaps: fresh, want: "1 2"},
+		{name: "asking to come back at once does not release it", members: []Member{a, askedBack},
 			files: files, snaps: fresh, want: "2", pending: true},
 		{name: "but not past 21 days", members: []Member{a, gone(MemberDeclined, 22*day, 21*day)}, files: files, snaps: fresh, want: "1 2"},
 		{name: "nor once they finish", members: []Member{a, finished}, files: files, snaps: fresh, want: "1 2"},
@@ -347,10 +374,11 @@ func TestASkipTakenBackHoldsTheEpisodeAgain(t *testing.T) {
 	for _, e := range []int64{1, 3, 4} {
 		watch(t, c, item, "sam", e, e)
 	}
+	undo := false
 	send := func(kind string, seq int64) {
 		t.Helper()
 		if _, err := db.ApplyPlurxWatchEvent(t.Context(), sqlite.PlurxWatchEvent{Kind: kind, MediaItemID: item, Issuer: issuer,
-			UserID: "sam", Season: 1, Episode: 2, At: c.at, Seq: seq}); err != nil {
+			UserID: "sam", Season: 1, Episode: 2, At: c.at, Seq: seq, SkipUndone: undo}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -375,19 +403,104 @@ func TestASkipTakenBackHoldsTheEpisodeAgain(t *testing.T) {
 		t.Fatal("a snapshot that does not list the skip is not an undo")
 	}
 	send(sqlite.WatchUnwatched, 6)
-	if skipped() {
-		t.Fatal("unwatched takes the skip back")
+	if !skipped() {
+		t.Fatal("an ordinary mark-unwatched leaves the skip, as Cinema does")
 	}
-	sync(6)
+	undo = true
+	send(sqlite.WatchUnwatched, 7)
+	if skipped() {
+		t.Fatal("undoing the skip takes it back")
+	}
+	sync(7)
 	c.reconcile(t, plan.ID)
 	for _, o := range acq.offloads {
 		if slices.Contains(o.FileIDs, 2) {
 			t.Fatalf("E2 is wanted again: %+v", acq.offloads)
 		}
 	}
-	send(sqlite.WatchSkipped, 7)
+	send(sqlite.WatchSkipped, 8)
 	if !skipped() {
 		t.Fatal("it can be skipped again")
+	}
+}
+
+// §3, §10: a skip belongs to one membership, as in Cinema. After leaving and
+// rejoining, Cinema never lists the old one, so it must not count here
+// either; nor does the plan end up waiting for a confirmation for ever. The
+// owner's removal is not told to Cinema, where the membership goes on.
+func TestASkipEndsWithItsMembership(t *testing.T) {
+	c, db := newService(t)
+	withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 10)
+	sam := Person{Issuer: issuer, UserID: "sam", Name: "sam"}
+	// Someone else, so the plan outlives sam's leave.
+	if err := db.SaveBingeMember(t.Context(), domain.BingeMember{PlanID: plan.ID, Issuer: issuer, UserID: "mia", Name: "mia",
+		State: string(MemberActive), JoinedBy: "approved", JoinedAt: c.at}); err != nil {
+		t.Fatal(err)
+	}
+	c.at = c.at.Add(time.Minute)
+	if _, err := db.ApplyPlurxWatchEvent(t.Context(), sqlite.PlurxWatchEvent{Kind: sqlite.WatchSkipped, MediaItemID: item, Issuer: issuer,
+		UserID: "sam", Season: 1, Episode: 2, At: c.at, Seq: 1}); err != nil {
+		t.Fatal(err)
+	}
+	skips := func() bool {
+		t.Helper()
+		p, err := db.GetBingePlan(t.Context(), plan.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev, err := c.evaluate(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !ev.in.Members[0].Watches[ep(1, 2)].Skipped.IsZero()
+	}
+	if !skips() {
+		t.Fatal("a skip made in this membership counts")
+	}
+	c.at = c.at.Add(time.Minute)
+	if _, err := c.Leave(t.Context(), sam, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	c.at = c.at.Add(time.Minute)
+	if _, err := c.Join(t.Context(), JoinRequest{Person: sam, PlanID: plan.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if skips() {
+		t.Fatal("a skip from before they left does not")
+	}
+}
+
+// §2, §5: someone the owner removed can still leave in Cinema. The owner's no
+// stands; Curator only learns that nobody will name their events any more.
+func TestLeavingAfterARemovalKeepsTheOwnersNo(t *testing.T) {
+	c, db := newService(t)
+	withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 10)
+	mia := Person{Issuer: issuer, UserID: "mia", Name: "mia"}
+	if err := db.SaveBingeMember(t.Context(), domain.BingeMember{PlanID: plan.ID, Issuer: issuer, UserID: "mia", Name: "mia",
+		State: string(MemberActive), JoinedBy: "approved", JoinedAt: c.at}); err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := c.member(t.Context(), plan.ID, mia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RemoveMember(t.Context(), plan.ID, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	removedAt := c.at
+	c.at = c.at.Add(time.Hour)
+	if _, err := c.Leave(t.Context(), mia, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m, _, err = c.member(t.Context(), plan.ID, mia); err != nil {
+		t.Fatal(err)
+	}
+	if m.State != string(MemberDeclined) || !m.LeftAt.Equal(removedAt) || !m.GoneAt.Equal(c.at) || !removed(m) {
+		t.Fatalf("%+v", m)
 	}
 }
 

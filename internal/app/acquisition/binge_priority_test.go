@@ -426,6 +426,33 @@ func TestAnIntentWhoseChangeNeverLandedIsSentAgain(t *testing.T) {
 	}
 }
 
+// §9: a change that landed but was not recorded is put right even when the
+// window has moved back to the recorded priority meanwhile.
+func TestALostRecordIsRepairedWhenTheWindowMovesBack(t *testing.T) {
+	runner := newPriorityRunner()
+	svc, db, item := setup(t, nil, &runner.fakeClient)
+	svc.newClient = func(ports.ClientConfig) ports.DownloadClient { return runner }
+	ctx := context.Background()
+	plan := bingeShow(t, db, item, 0)
+	e1 := addTarget(t, db, plan, item, 1)
+	d1 := queuedPlanGrab(t, db, runner, plan, item, e1, "304", 50)
+	if _, err := db.IntendBingeRunnerPriority(ctx, d1, bingeGeneration(t, db, d1), 50, 100); err != nil {
+		t.Fatal(err)
+	}
+	runner.pmu.Lock()
+	runner.jobs["304"] = 100
+	runner.pmu.Unlock()
+	if _, err := db.SetBingeTargetPriority(ctx, plan, 1, 1, sqlite.BingePriorityWindow); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	if got := runner.job("304"); got != 50 {
+		t.Fatalf("back to the window's priority: %d", got)
+	}
+}
+
 // Review (MUST 2b): Runner answers 404 when it refuses a change as well as
 // when the job is gone. A refusal keeps the recorded priority and is retried;
 // a gone job is left to the reducer. Neither records the wanted priority.
@@ -446,6 +473,10 @@ func TestARefusedChangeIsRetriedAndNotRecorded(t *testing.T) {
 	}
 	if got := runnerPriority(t, db, d1); got.Int64 != 50 {
 		t.Fatalf("a refused change is not recorded: %+v", got)
+	}
+	var next sql.NullInt64
+	if err := db.R.QueryRowContext(ctx, `SELECT runner_priority_next FROM binge_download_origins WHERE download_id=?`, d1).Scan(&next); err != nil || next.Valid {
+		t.Fatalf("a refused intent is forgotten, or the same value set by hand would pass for Curator's: %+v %v", next, err)
 	}
 	runner.refuse = false
 	if err := svc.ReconcileBingePriorities(ctx, plan); err != nil {
