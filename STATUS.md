@@ -2,7 +2,7 @@
 
 ## Binge plans keep what someone is still watching · 0.67.4
 
-Five fixes to when a binge plan offloads or reorders. Leaving a plan, or being removed from it, part-way through an episode no longer lets that episode be offloaded at once. An episode someone is rewatching is kept as soon as Cinema's snapshot says so. Undoing *Skip this episode* in Cinema makes the plan wait for that person again (this needs a Cinema with the matching change), and a skip Cinema's snapshot does not confirm no longer lets an episode go. After-watching's rule now honours a *mark unwatched* for a watch recorded before 0.60.2, when Curator knew people by username only. A priority you set by hand in Runner stays yours even when it is the value Curator was about to set ([ADR 0033](docs/adr/0033-binge-plans.md) §5, §9).
+Five fixes to when a binge plan offloads or reorders. Leaving a plan, or being removed from it, part-way through an episode no longer lets that episode be offloaded at once. An episode someone is rewatching is kept as soon as Cinema's snapshot says so. Undoing *Skip this episode* in Cinema makes the plan wait for that person again (this needs a Cinema with the matching change), and a skip Cinema's snapshot does not confirm no longer lets an episode go. After-watching's rule now honours a *mark unwatched* for a watch recorded before 0.60.2, when Curator knew people by username only. A skip made before someone last joined a plan no longer counts. A priority you set by hand in Runner stays yours even when it is the value Curator was about to set ([ADR 0033](docs/adr/0033-binge-plans.md) §5, §9).
 
 ## Binge plans tell Runner what to download first · 0.66.0
 
