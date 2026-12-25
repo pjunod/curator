@@ -379,7 +379,10 @@ func TestOwnerDecisionsOnPlans(t *testing.T) {
 		t.Fatalf("decline: %d %+v", code, v.BingePlan)
 	}
 	_, out = postWatched(t, srv, planEvent("binge_status", samID, "sam", map[string]any{"kind": "show", "tmdb": 4242}))
-	if out["state"] != "none" {
+	if out["state"] != binge.StateDeclined || out["open"] != false || out["declined_reason"] != "Disk is full" {
+		t.Fatalf("the person who asked is told why: %v", out)
+	}
+	if _, out = postWatched(t, srv, planEvent("binge_status", paulID, "paul", map[string]any{"kind": "show", "tmdb": 4242, "admin": true})); out["state"] != "none" {
 		t.Fatalf("a declined plan is not open: %v", out)
 	}
 	if code, _ := ownerCall(t, func(w http.ResponseWriter, r *http.Request) { srv.EndBingePlan(w, r, id) }, nil); code != http.StatusConflict {

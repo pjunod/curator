@@ -163,6 +163,23 @@ func (d *DB) OpenBingePlans(ctx context.Context) ([]domain.BingePlan, error) {
 	return d.queryBingePlans(ctx, `WHERE `+openBingePlan+` ORDER BY p.id`)
 }
 
+// LatestAnsweredBingePlanForShow returns the newest plan for a show, open or
+// over, matched as OpenBingePlanForShow matches. A plan the owner started
+// themself whose approval failed is saved as declined with no requester; it
+// is left out.
+func (d *DB) LatestAnsweredBingePlanForShow(ctx context.Context, itemID, tmdbID int64) (domain.BingePlan, error) {
+	plans, err := d.queryBingePlans(ctx, `WHERE ((?1 > 0 AND p.media_item_id = ?1) OR (?2 > 0 AND p.tmdb_id = ?2))
+ AND NOT (p.state = 'declined' AND p.requester_user_id = '')
+ ORDER BY p.id DESC LIMIT 1`, itemID, tmdbID)
+	if err != nil {
+		return domain.BingePlan{}, err
+	}
+	if len(plans) == 0 {
+		return domain.BingePlan{}, ErrNotFound
+	}
+	return plans[0], nil
+}
+
 // BingePlansForPerson returns the open plans a Cinema person requested or
 // belongs to (pending, active or paused).
 func (d *DB) BingePlansForPerson(ctx context.Context, issuer, userID string) ([]domain.BingePlan, error) {

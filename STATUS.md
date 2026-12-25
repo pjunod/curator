@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Cinema can show why you declined a binge · 0.67.5
+
+Declining a binge plan already asked you for a reason and said Cinema shows it, but Curator never sent it. Cinema now gets it for the person who asked, for 7 days or until the show has a newer plan (this needs a Cinema with the matching change). They cannot ask for the show again during that time; you can still turn binge on for it yourself. Nobody else sees the reason or that the request was declined.
+
 ## Binge plans keep what someone is still watching · 0.67.4
 
 Five fixes to when a binge plan offloads or reorders. Leaving a plan, or being removed from it, part-way through an episode no longer lets that episode be offloaded at once. An episode someone is rewatching is kept as soon as Cinema's snapshot says so. Undoing *Skip this episode* in Cinema makes the plan wait for that person again (this needs a Cinema with the matching change), and a skip Cinema's snapshot does not confirm no longer lets an episode go. After-watching's rule now honours a *mark unwatched* for a watch recorded before 0.60.2, when Curator knew people by username only. A skip made before someone last joined a plan no longer counts. A priority you set by hand in Runner stays yours even when it is the value Curator was about to set ([ADR 0033](docs/adr/0033-binge-plans.md) §5, §9).

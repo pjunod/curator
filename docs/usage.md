@@ -1367,9 +1367,11 @@ series folder), the quality profile, the pause days and the budget with
 the estimate it came from (about one episode's size × Lookahead + Keep
 after + 2). If approving would bring back episodes you offloaded that fall
 in a member's window, it says which before you commit. Change any of the
-settings, then **Approve**; or **Decline…** with a reason Cinema shows. If
-the plan was decided elsewhere meanwhile, the review says so and stops
-offering a decision. A join that is not an accepted invitation can be
+settings, then **Approve**; or **Decline…** with a reason, which Cinema
+shows the person who asked for 7 days. They cannot ask for that show again
+meanwhile, but you can turn binge on for it yourself. If the plan was
+decided elsewhere meanwhile, the review says so and stops offering a
+decision. A join that is not an accepted invitation can be
 approved or declined there, or later from **Review joins…**.
 
 **Binge is a show's toggle.** Turn it on from a show's **Binge plan**

@@ -3,6 +3,7 @@ package binge
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
@@ -19,10 +20,16 @@ func Defaults() map[string]any {
 }
 
 // ShowStatus answers binge_status for one show: the plan's full form, or
-// state "none" with the defaults when it has no open plan.
+// state "none" with the defaults when it has no open plan. Someone whose
+// request the owner just declined gets that answer instead.
 func (s *Service) ShowStatus(ctx context.Context, itemID, tmdbID int64, asker Person) (map[string]any, error) {
 	plan, err := s.db.OpenBingePlanForShow(ctx, itemID, tmdbID)
-	if errors.Is(err, sqlite.ErrNotFound) {
+	// The plan may close between finding it and reading it.
+	if errors.Is(err, sqlite.ErrNotFound) || err == nil && !Open(plan.State) {
+		declined, err := s.declinedFor(ctx, itemID, tmdbID, asker)
+		if err != nil || declined != nil {
+			return declined, err
+		}
 		return map[string]any{"matched": true, "state": "none", "defaults": Defaults()}, nil
 	}
 	if err != nil {
@@ -32,6 +39,38 @@ func (s *Service) ShowStatus(ctx context.Context, itemID, tmdbID int64, asker Pe
 		return nil, ErrForbidden
 	}
 	return s.status(ctx, plan, asker, true)
+}
+
+// declinedShownFor is how long the person who asked for a plan is told the
+// owner declined it, and why. The show then reads as having no plan.
+const declinedShownFor = 7 * 24 * time.Hour
+
+// declinedFor is the answer to the person whose request for the show the
+// owner declined in the last week, nil for everyone else: the reason is
+// written to them. Only the show's newest plan counts, so a later plan that
+// has ended does not bring an older refusal back; one of the owner's own that
+// never got going is no answer to anyone, and is passed over.
+func (s *Service) declinedFor(ctx context.Context, itemID, tmdbID int64, asker Person) (map[string]any, error) {
+	if asker.UserID == "" {
+		return nil, nil
+	}
+	plan, err := s.db.LatestAnsweredBingePlanForShow(ctx, itemID, tmdbID)
+	if errors.Is(err, sqlite.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if plan.State != StateDeclined || plan.Issuer != asker.Issuer || plan.RequesterUserID != asker.UserID ||
+		s.now().Sub(plan.EndedAt) >= declinedShownFor {
+		return nil, nil
+	}
+	return map[string]any{
+		"matched": true, "plan_id": plan.ID, "tmdb": plan.TmdbID, "state": plan.State, "open": false,
+		"waiting":      nil,
+		"requested_by": map[string]string{"user_id": plan.RequesterUserID, "user": plan.RequesterName},
+		"approver":     plan.ApprovedBy, "declined_reason": plan.DeclinedReason, "defaults": Defaults(),
+	}, nil
 }
 
 // PersonStatus answers binge_status without show ids: the asker's open
@@ -139,9 +178,6 @@ func (s *Service) status(ctx context.Context, plan domain.BingePlan, asker Perso
 		if plan.Waiting == WaitingGroup && priv {
 			out["waiting_for"] = plan.WaitingFor
 		}
-	}
-	if plan.State == StateDeclined {
-		out["declined_reason"] = plan.DeclinedReason
 	}
 	if priv {
 		members := []map[string]any{}

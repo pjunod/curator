@@ -1073,6 +1073,12 @@ plan for that show:
 
 - Without a plan, it answers `{"matched": true, "state": "none", "defaults":
   {"lookahead":3,"keep_after":1,"pause_days":21}}` for the start dialog.
+- To the person whose own request the owner declined in the last 7 days, while
+  the show has no newer plan, it answers `{"matched": true, "plan_id": 41,
+  "state": "declined", "declined_reason": "…", …}` with `requested_by`,
+  `approver` and `defaults`, but no `members` or `episodes`. Everyone else,
+  an anonymous read included, gets `none`: the reason is written to that
+  person. (Added in curator 0.67.5.)
 - Without `tmdb`, it answers `{"matched": true, "state": "ok", "plans": [...],
   "open_plans": [...], "plan_shows": [...]}`:
   - `plans` holds the asker's open plans in the short form (no `episodes`).
