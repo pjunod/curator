@@ -612,3 +612,78 @@ func TestRemovingTheLastMemberEndsARequestedPlan(t *testing.T) {
 		t.Fatalf("remove the only member: %+v %v", got.BingePlan, err)
 	}
 }
+
+// Contract §4.8: the person whose request the owner declined is told so, with
+// the reason, for a week; nobody else is, and a newer plan replaces it.
+func TestTheRequesterIsToldWhyTheirPlanWasDeclined(t *testing.T) {
+	c, db := newService(t)
+	item := show(t, db, false)
+	sam := Person{Issuer: issuer, UserID: "sam", Name: "sam"}
+	start := func() domain.BingePlan {
+		t.Helper()
+		plan, err := c.Start(t.Context(), StartRequest{Person: sam, ItemID: item, TmdbID: 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	read := func(who Person) map[string]any {
+		t.Helper()
+		st, err := c.ShowStatus(t.Context(), item, 7, who)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	plan := start()
+	if _, err := c.Decline(t.Context(), plan.ID, "No room until January"); err != nil {
+		t.Fatal(err)
+	}
+	st := read(sam)
+	if st["state"] != "declined" || st["declined_reason"] != "No room until January" || st["plan_id"] != plan.ID {
+		t.Fatalf("the requester is told why: %v", st)
+	}
+	for name, who := range map[string]Person{
+		"someone else":      {Issuer: issuer, UserID: "mia"},
+		"an admin":          {Issuer: issuer, UserID: "paul", Admin: true},
+		"an anonymous read": {Issuer: issuer},
+		"another server":    {Issuer: "other", UserID: "sam"},
+	} {
+		if st := read(who); st["state"] != "none" || st["declined_reason"] != nil {
+			t.Fatalf("%s sees no plan: %v", name, st)
+		}
+	}
+	// The owner's own attempt whose approval failed is saved the same way.
+	if own, _, err := db.CreateBingePlan(t.Context(), domain.BingePlan{MediaItemID: item, TmdbID: 7, Title: "Show",
+		State: StatePending, Issuer: issuer, OpenJoin: true, Lookahead: 3, KeepAfter: 1, PauseDays: 21}, domain.BingeMember{}, nil); err != nil {
+		t.Fatal(err)
+	} else {
+		own.State, own.EndedAt = StateDeclined, c.at
+		if err := db.SaveBingePlan(t.Context(), own); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := read(sam); st["state"] != "declined" || st["plan_id"] != plan.ID {
+		t.Fatalf("the owner's own failed attempt does not hide the answer: %v", st)
+	}
+	declined := c.at
+	c.at = declined.Add(7*24*time.Hour - time.Second)
+	if st := read(sam); st["state"] != "declined" {
+		t.Fatalf("still told within the week: %v", st)
+	}
+	c.at = declined.Add(7 * 24 * time.Hour)
+	if st := read(sam); st["state"] != "none" {
+		t.Fatalf("a week later the show has no plan: %v", st)
+	}
+	c.at = declined.Add(time.Hour)
+	again := start()
+	if st := read(sam); st["state"] != StatePending || st["plan_id"] != again.ID {
+		t.Fatalf("a new request replaces the refusal: %v", st)
+	}
+	if _, err := c.End(t.Context(), again.ID); err != nil {
+		t.Fatal(err)
+	}
+	if st := read(sam); st["state"] != "none" {
+		t.Fatalf("the older refusal does not come back: %v", st)
+	}
+}

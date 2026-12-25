@@ -338,7 +338,7 @@ and that rule applies again.
 | `dormant` | Members remain, none active; nothing admitted, nothing offloaded. |
 | `complete` | The show has ended and every active member has watched the last episode; offloads finish, nothing more is admitted. |
 | `ended` | Ended by the owner, the requester or a Cinema admin; no member left; or 90 days dormant. |
-| `declined` | The owner said no, with a reason Cinema shows. |
+| `declined` | The owner said no, with a reason Cinema shows the person who asked, for 7 days. |
 
 - **Ending** cancels plan grabs not yet imported and stops offloads not yet
   started. An offload already running finishes, as ADR 0028 §6 requires.
