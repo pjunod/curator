@@ -44,7 +44,7 @@ RUN mkdir -p /data-skel/backups && chown -R 1000:1000 /data-skel
 
 # ---- Cinema's Jellyfin FFmpeg 8 and its complete runtime dependencies ----
 # Match Cinema/plurx: the signed Jellyfin Bookworm repository and package major.
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS media-tools
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS media-tools
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
  && install -d /etc/apt/keyrings \
