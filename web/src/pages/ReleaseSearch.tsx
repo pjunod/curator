@@ -7,6 +7,7 @@ import { releaseLanguagesLabel } from '../language'
 import { ActionDialog, ActionNotice, focusActionTrigger } from '../ActionDialog'
 import { HDRCell, ProbeEvidencePanel, probeSummary } from '../HDRBadges'
 import { PageSizePicker, Pager, clampPage, sliceForPage } from '../Pager'
+import { newRequestId } from '../requestId'
 
 // ReleaseSearch is the interactive search panel.
 //
@@ -53,7 +54,7 @@ export function ReleaseSearch(props: {
   const requestIdFor = (key: string) => {
     let id = requestIds.current.get(key)
     if (!id) {
-      id = globalThis.crypto?.randomUUID?.() ?? `manual-${Date.now()}-${Math.random().toString(16).slice(2)}`
+      id = newRequestId()
       requestIds.current.set(key, id)
     }
     return id

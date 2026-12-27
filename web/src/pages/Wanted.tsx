@@ -15,6 +15,7 @@ import {
 } from '../api'
 import { PAGE_SIZES, PageSizePicker, Pager, clampPage, sliceForPage } from '../Pager'
 import { selectWantedGroups, type WantedFilter, type WantedGroup, type WantedSort } from '../wanted'
+import { newRequestId } from '../requestId'
 
 const RUNS_QUERY_KEY = ['wanted-searches'] as const
 const RESULTS_PAGE_SIZE = 100
@@ -150,7 +151,7 @@ export function WantedPage() {
     const saved = wantedSubmissions.get(key)
     if (saved?.pending) return
     setRunNotice('')
-    const requestId = saved?.requestId ?? (globalThis.crypto?.randomUUID?.() ?? `wanted-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    const requestId = saved?.requestId ?? newRequestId()
     wantedSubmissions.set(key, { requestId, pending: true })
     submit.mutate({ scope, key, requestId, delay: targetDelayMs })
   }
