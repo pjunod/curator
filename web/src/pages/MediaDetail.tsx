@@ -65,6 +65,7 @@ import { iso } from '../calendar'
 import { ReleaseSearch } from './ReleaseSearch'
 import { Pager, PageSizePicker, clampPage, sliceForPage } from '../Pager'
 import { mapReplacementObservationsByFileID } from '../replacementObservations'
+import { newRequestId } from '../requestId'
 
 const lifecycleRequestIds = new Map<string, string>()
 const lifecycleRevisions = new Map<string, number>()
@@ -102,7 +103,7 @@ function stableLifecycleRequestId(kind: string, body: unknown, revision = 0): st
   let existing: string | null = null
   try { existing = localStorage.getItem(key) } catch { /* private browsing or storage policy */ }
   if (existing) return existing
-  const requestId = crypto.randomUUID()
+  const requestId = newRequestId()
   lifecycleRequestIds.set(key, requestId)
   try { localStorage.setItem(key, requestId) } catch { /* keep retries stable for this page lifetime */ }
   return requestId

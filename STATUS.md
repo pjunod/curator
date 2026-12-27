@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Replace quality works over plain HTTP · 0.67.6
+
+**Mark bad & replace**, **Replace quality** and the other reviewed file actions failed with "crypto.randomUUID is not a function" when Curator was opened at a LAN address over plain HTTP, because browsers offer that function only on HTTPS or localhost. Request ids now come from one helper that works on both.
+
 ## Cinema can show why you declined a binge · 0.67.5
 
 Declining a binge plan already asked you for a reason and said Cinema shows it, but Curator never sent it. Cinema now gets it for the person who asked, for 7 days or until the show has a newer plan (this needs a Cinema with the matching change). They cannot ask for the show again during that time; you can still turn binge on for it yourself. Nobody else sees the reason or that the request was declined.
