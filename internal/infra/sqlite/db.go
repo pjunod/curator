@@ -105,6 +105,8 @@ var requiredColumns = []struct{ table, column string }{
 	{"household_request_decisions", "account_id"}, {"cinema_connection", "client_secret"}, {"cinema_links", "generation"}, {"cinema_handoffs", "grant_secret"}, {"household_sessions", "integration_grant"}, {"household_request_targets", "approval_generation"}, {"household_download_origins", "generation"}, {"household_accounts", "credential_generation"}, {"household_sessions", "link_generation"}, {"household_invites", "consumed_by"}, {"household_security", "established"}, {"library_presence_roots", "generation"}, {"library_presence_observations", "root_generation"}, {"library_presence_observations", "presence_fingerprint"}, {"library_presence_bootstrap_files", "file_generation"}, {"library_presence_observations", "present_file_ids"}, {"library_presence_roots", "identity"},
 	{"import_attempt_stages", "state"}, {"import_attempt_controls", "attempt_epoch"}, {"import_attempt_files", "outcome"}, {"import_publication_authorizations", "resolution"},
 	{"acquisition_plans", "decision"},
+	{"release_measurements", "tier"},
+	{"release_outcomes", "standing"},
 	{"downloads", "plan_id"}, {"downloads", "submission_phase"}, {"downloads", "reserved_episodes"},
 	{"downloads", "observation"}, {"downloads", "cleanup_pending"},
 	{"downloads", "activity_dismissed"},

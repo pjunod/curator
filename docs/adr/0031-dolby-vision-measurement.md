@@ -314,6 +314,53 @@ every DV remux as "already at the target resolution":
 - **The item page and the grid share one weakest-link fold**
   (`sqlite.WeakestLink`), so they cannot disagree about the HDR axis.
 
+### 11. Corrections: a named HDR upgrade is measured, and a measurement lasts
+
+Found when one season was downloaded about 25 times in a day. Its files
+measured SDR, each release was named `HDR`, and §9 counts a stated HDR10 as
+sure evidence. Season plans and RSS therefore never probed it, the import
+measured SDR and placed nothing, and nothing remembered that:
+
+- **An upgrade that rests on unmeasured HDR is marked** (`HDRUnproven`): one
+  that would not be an upgrade if the release measured SDR. That is a stated
+  HDR10 over an SDR file of the same quality, and a better source over an HDR
+  file (`entersSDR`). Every automatic path probes it, however sure the name.
+  If a client can probe but did not answer, the release waits: the item
+  already has a file, so waiting costs nothing. If the release was asked and
+  cannot be read, or cannot be probed at all (a torrent, no probing client),
+  its name still stands and the import settles it.
+- **A measurement is stored** in `release_measurements` for the title, not
+  only cached. A probe speaks for one indexer post. An import speaks for the
+  release name on every indexer, comes first, and is kept per episode, because
+  one pack can mix HDR and SDR. An import also stores its measured resolution,
+  since a 2160p name on a 1080p file loops the same way. When a payload holds
+  several files, the largest speaks for the release. A row an older prober
+  wrote is not read (§8).
+- **The outcome of an import is stored too**, in `release_outcomes`. A
+  measurement cannot correct everything a name gets wrong: its source, its
+  languages, or a file that refutes itself. Once a release was placed, or was
+  refused on what it is, it has nothing more to give *while the file held and
+  the profile's rules stay as they are*, and it is refused as no upgrade. The
+  row holds a digest of that state, so losing or replacing the file, or
+  changing the profile, lets the release be judged afresh. A refusal that is
+  not about the release (an unverified file in the way, a newer attempt, a full
+  disk, a transfer cut short) records nothing. A file that refutes itself, or was
+  refused unread, speaks for its own indexer post, not for the release name: another post of the same
+  release may be whole.
+- **Every automatic decision reads a release through that store**, the
+  dispatch of an admitted season plan included. Dispatch used to judge the
+  name alone, so a release only a measurement had accepted was admitted and
+  then refused.
+- **A season search probes past the profile's limit** by at most one release
+  per episode that the best few do not cover; otherwise a season of
+  single-episode releases would leave the later episodes waiting.
+- **A probe that did not answer, or a head nobody could read, goes to the back of the queue** for a day, and
+  a post whose answer is still cached takes no slot. Otherwise a few dead posts
+  at the top would keep every slot, and the releases below them would wait for
+  a measurement that never comes.
+- **An automatic replacement waits like any other grab.** A person's own choice
+  in the search list does not.
+
 ## Consequences
 
 - One more binary format we own (the DV config record and enough RPU to

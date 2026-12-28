@@ -897,7 +897,7 @@ func (s *Service) searchAndAdmitReplacement(ctx context.Context, op sqlite.Repla
 	}
 	try := func(candidates []Candidate) (bool, error) {
 		for _, candidate := range candidates {
-			if !candidate.Accepted || (op.Intent == "replace_quality" && !candidate.IsUpgrade) || sameSourceRelease(op, candidate) || sameFailedReplacement(failed, candidate) {
+			if !candidate.Accepted || (candidate.unproven && candidate.unasked) || (op.Intent == "replace_quality" && !candidate.IsUpgrade) || sameSourceRelease(op, candidate) || sameFailedReplacement(failed, candidate) {
 				continue
 			}
 			evidence := candidate.Match
@@ -976,6 +976,10 @@ func (s *Service) regradeReplacementPacks(ctx context.Context, op sqlite.Replace
 	if err != nil {
 		return nil, err
 	}
+	memory, err := s.releaseMemory(ctx, op.MediaItemID)
+	if err != nil {
+		return nil, err
+	}
 	for i := range candidates {
 		candidate := &candidates[i]
 		blacklistReason := candidate.BlacklistReason
@@ -985,17 +989,24 @@ func (s *Service) regradeReplacementPacks(ctx context.Context, op sqlite.Replace
 		candidate.Accepted = false
 		candidate.IsUpgrade = false
 		candidate.Rejections = nil
+		candidate.parsed, candidate.measurable, candidate.unproven = parsed, false, false
 		if !matched.Matched {
 			candidate.Rejections = []decision.Rejection{{Code: matched.Code, Reason: matched.Reason}}
 		} else {
-			verdict := decision.Decide(releaseOf(parsed), want, profile)
+			verdict := memory.decide(memory.judge(candidate.Release, parsed, want), candidate.Release, want, profile)
 			candidate.Accepted, candidate.IsUpgrade, candidate.Rejections = verdict.Accepted, verdict.IsUpgrade, verdict.Rejections
+			candidate.measurable, candidate.unproven = verdict.Measurable && blacklistReason == "", verdict.HDRUnproven
 		}
 		if blacklistReason != "" {
 			candidate.Accepted = false
 			candidate.Rejections = append(candidate.Rejections, decision.Rejection{Code: "blacklisted", Reason: blacklistReason})
 		}
 		candidate.Token = s.issueCandidateToken(op.MediaItemID, op.CopyID, season, episode, candidate.Release, candidate.Match)
+	}
+	// The season search measured the packs worth it for the whole season;
+	// these are the ones worth it for this episode.
+	if top, bytes, ok := profile.Probes(); ok {
+		s.preflightCandidates(ctx, candidates, item, want, profile, memory, top, bytes)
 	}
 	return candidates, nil
 }

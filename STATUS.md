@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## A mislabelled HDR release is not downloaded over and over · 0.67.7
+
+A release named HDR over a file measured SDR looked like an upgrade every time Curator saw it. Season searches and RSS took its name at its word, the import found SDR and kept the file you had, and the next search grabbed the same release again: about 25 rounds of 55 GB in a day for one show. An upgrade that depends on the HDR in a release's name is now measured before it is grabbed, on every path, whenever Runner can probe it; if the probe does not answer, the release waits for the next search. What a release measured, before the grab or at import, is kept for that title and overrides the name from then on, and an import's measured resolution does the same for a release that overstates it. A release that was imported and gained nothing for any other reason, such as a WEB file named BluRay, is not taken again until the file you hold or the profile changes. A season release that only a measurement accepted is also no longer refused when it is sent to the download client ([ADR 0031](docs/adr/0031-dolby-vision-measurement.md) §11).
+
 ## Replace quality works over plain HTTP · 0.67.6
 
 **Mark bad & replace**, **Replace quality** and the other reviewed file actions failed with "crypto.randomUUID is not a function" when Curator was opened at a LAN address over plain HTTP, because browsers offer that function only on HTTPS or localhost. Request ids now come from one helper that works on both.

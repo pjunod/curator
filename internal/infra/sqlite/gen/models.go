@@ -1086,6 +1086,29 @@ type ReleaseBlacklistIdentity struct {
 	AddedAt     int64
 }
 
+type ReleaseMeasurement struct {
+	MediaItemID int64
+	ReleaseKey  string
+	PostKey     string
+	Season      int64
+	Episode     int64
+	Tier        string
+	Resolution  int64
+	Prober      int64
+	MeasuredAt  int64
+}
+
+type ReleaseOutcome struct {
+	MediaItemID int64
+	CopyID      int64
+	ReleaseKey  string
+	PostKey     string
+	Season      int64
+	Episode     int64
+	Standing    string
+	RecordedAt  int64
+}
+
 type RematchOperation struct {
 	OperationID  string
 	RequestID    string

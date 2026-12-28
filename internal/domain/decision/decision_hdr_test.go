@@ -121,3 +121,33 @@ func TestHDRProbeDoesNotWaitForTheQualityTarget(t *testing.T) {
 		t.Fatalf("got %+v, want a Measurable refusal", d)
 	}
 }
+
+// An upgrade that would vanish if the release turned out SDR is marked, so a
+// grab path measures it first; one that stands whatever it measures is not.
+func TestUpgradeRestingOnUnmeasuredHDRIsMarked(t *testing.T) {
+	web := quality.Quality{Source: quality.SourceWEBDL, Resolution: 2160}
+	low := quality.Quality{Source: quality.SourceWEBDL, Resolution: 1080}
+	bluray := quality.Quality{Source: quality.SourceBluray, Resolution: 2160}
+	profile := quality.Profile{Name: "Best", UpgradesAllowed: true, Target: bluray,
+		HDROrder: []hdr.Tier{hdr.TierDVP8, hdr.TierHDR10}}
+	named := hdr.Claimed(hdr.Claim{Formats: []string{hdr.FormatHDR10}})
+	for _, tc := range []struct {
+		name     string
+		release  decision.Release
+		have     quality.Quality
+		held     hdr.Tier
+		unproven bool
+	}{
+		{"named HDR10 over the same quality in SDR", decision.Release{Quality: web, HDR: named}, web, hdr.TierSDR, true},
+		{"measured HDR10 over SDR", decision.Release{Quality: web, HDR: hdr.Measure(hdr.TierHDR10)}, web, hdr.TierSDR, false},
+		{"better source, silent name, over HDR10", decision.Release{Quality: bluray}, web, hdr.TierHDR10, true},
+		{"better resolution over SDR", decision.Release{Quality: web, HDR: named}, low, hdr.TierSDR, false},
+	} {
+		have := tc.have
+		w := domain.MovieWantable{Item: 1, Profile: 1, Mon: true, Files: true, Have: &have, Verified: true, HDR: tc.held}
+		d := decision.Decide(tc.release, w, profile)
+		if !d.Accepted || d.HDRUnproven != tc.unproven {
+			t.Errorf("%s: %+v, want accepted with unproven=%v", tc.name, d, tc.unproven)
+		}
+	}
+}

@@ -609,6 +609,11 @@ type Candidate struct {
 	// could overturn (decision.Decision.Measurable): pre-flight probes it
 	// beside the accepted releases.
 	measurable bool
+	// unproven is an upgrade only if its named HDR is true
+	// (decision.Decision.HDRUnproven), and unasked a release a probe could
+	// measure and has not. A person may take one that is both; an automatic
+	// grab waits for the measurement.
+	unproven, unasked bool
 }
 
 type candidateRecord struct {
@@ -757,6 +762,10 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 
 	formats, _ := s.db.ListCustomFormats(ctx)
 	runtimeMin := item.Runtime
+	memory, err := s.releaseMemory(ctx, itemID)
+	if err != nil {
+		return nil, status, err
+	}
 	now := time.Now()
 	matches, err := s.releaseMatcher(ctx, now)
 	if err != nil {
@@ -793,11 +802,15 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 				Reason: match.Reason,
 			}}
 		} else {
-			d := decision.Decide(releaseOf(p), target, profile)
+			rel := memory.judge(r, p, target)
+			if rel.HDR.Measured {
+				c.MeasuredHDR = &CandidateHDR{Tier: rel.HDR.Tier, Label: rel.HDR.Tier.Label(), Measured: true}
+			}
+			d := memory.decide(rel, r, target, profile)
 			c.Accepted = d.Accepted
 			c.IsUpgrade = d.IsUpgrade
 			c.Rejections = d.Rejections
-			c.measurable = d.Measurable
+			c.measurable, c.unproven = d.Measurable, d.HDRUnproven
 		}
 		// A size that cannot hold the claim is worth saying out loud even on a
 		// release the profile would take. Attached as a warning, not a
@@ -811,7 +824,7 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 
 	sortCandidates(out, profile)
 	if top, bytes, ok := profile.Probes(); ok {
-		s.preflightCandidates(ctx, out, item, target, profile, top, bytes)
+		s.preflightCandidates(ctx, out, item, target, profile, memory, top, bytes)
 		sortCandidates(out, profile)
 	}
 	return out, status, nil

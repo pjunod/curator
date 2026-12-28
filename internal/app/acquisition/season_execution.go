@@ -11,7 +11,6 @@ import (
 
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/acquisitionplan"
-	"github.com/pjunod/monarr/internal/domain/decision"
 	"github.com/pjunod/monarr/internal/domain/parser"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
@@ -84,6 +83,10 @@ func (s *Service) dispatchPlan(ctx context.Context, id int64) error {
 		if payload.Category != cfg.Category || (payload.ClientFingerprint != "" && payload.ClientFingerprint != clientFingerprint(cfg)) {
 			return s.settleSeasonPlan(ctx, p, rows, "needs_replan")
 		}
+		memory, err := s.releaseMemory(ctx, dl.MediaItemID)
+		if err != nil {
+			return err
+		}
 		for _, want := range dl.WantableIDs {
 			w, e := s.wantableFromID(ctx, want)
 			if e != nil {
@@ -93,7 +96,8 @@ func (s *Service) dispatchPlan(ctx context.Context, id int64) error {
 			if e != nil {
 				return e
 			}
-			if !decision.Decide(releaseOf(parser.Parse(dl.ReleaseTitle)), w, profile).Accepted {
+			// Judged as it was admitted: on what it measured, when it was.
+			if !memory.decide(memory.judge(downloadRelease(dl, payload.URL), parser.Parse(dl.ReleaseTitle), w), downloadRelease(dl, payload.URL), w, profile).Accepted {
 				return s.settleSeasonPlan(ctx, p, rows, "needs_replan")
 			}
 		}

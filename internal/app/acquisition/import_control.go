@@ -291,6 +291,7 @@ func (s *Service) startImportCancellationWorker(ctx context.Context) {
 type importPolicyRefusal struct {
 	err     error
 	library bool
+	noGain  bool
 }
 
 func (e importPolicyRefusal) Error() string { return e.err.Error() }
@@ -300,6 +301,17 @@ func importPolicyRefusalf(format string, args ...any) error {
 }
 func importLibraryRefusalf(format string, args ...any) error {
 	return importPolicyRefusal{err: fmt.Errorf(format, args...), library: true}
+}
+
+// importNoGainf refuses a file on what it is: against the file held now and
+// under the profile, it is no use, and the same release would be no more use
+// next time (ADR 0031 §11).
+func importNoGainf(format string, args ...any) error {
+	return importPolicyRefusal{err: fmt.Errorf(format, args...), noGain: true}
+}
+func isNoGain(err error) bool {
+	var refusal importPolicyRefusal
+	return errors.As(err, &refusal) && refusal.noGain
 }
 func isImportPolicyRefusal(err error) bool {
 	var refusal importPolicyRefusal
