@@ -29,6 +29,9 @@ type releaseMemory struct {
 	facts    map[releaseMemoryKey]releaseFacts
 	outcomes map[releaseOutcomeKey]string // the standing it had nothing to add to
 	short    map[releaseMemoryKey]int     // downloads in which a post arrived cut short
+	// aim is the one episode a search is for when it takes a whole season to
+	// get it (a binge plan's pack): a pack short of that episode is no use.
+	aim domain.Wantable
 }
 
 // shortPostLimit is how many downloads of one post may arrive cut short before
@@ -125,7 +128,7 @@ func (m releaseMemory) decide(rel decision.Release, r ports.Release, w domain.Wa
 	if !d.Accepted && !d.Measurable {
 		return d
 	}
-	if m.cutShort(r, w) {
+	if m.cutShort(r, w) || m.aim != nil && m.cutShort(r, m.aim) {
 		return decision.Decision{Rejections: []decision.Rejection{{Code: CodeCutShort,
 			Reason: "this post has arrived cut short every time it was downloaded; another post of the release may be whole"}}}
 	}
@@ -315,14 +318,27 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 	// The largest file is the picture; an extra beside it speaks for nothing.
 	files = slices.Clone(files)
 	arrived := map[slot]bool{} // whether each episode's file came whole
+	unnamed := false
 	for _, f := range files {
-		for _, at := range slots(f) {
+		at := slots(f)
+		unnamed = unnamed || f.short && len(at) == 0
+		for _, at := range at {
 			arrived[at] = arrived[at] || !f.short
+		}
+	}
+	if unnamed {
+		// A short file that does not say which episode it is counts for every
+		// one the download was for and did not deliver.
+		for _, want := range grabbedFor(dl.WantableIDs, item) {
+			at := slot{want.season, want.episodes[0]}
+			if _, seen := arrived[at]; !seen {
+				arrived[at] = false
+			}
 		}
 	}
 	for at, whole := range arrived {
 		s.rememberArrival(ctx, sqlite.ShortDelivery{MediaItemID: item.ID, ReleaseKey: release,
-			PostKey: shortPost(downloadRelease(dl, "")), Season: at.season, Episode: at.episode}, dl.ID, whole)
+			PostKey: shortPost(downloadRelease(dl, "")), Season: at.season, Episode: at.episode}, dl.GenerationKey, whole)
 	}
 	files = slices.DeleteFunc(files, func(f delivery) bool { return f.short })
 	slices.SortStableFunc(files, func(a, b delivery) int { return cmp.Compare(b.size, a.size) })
@@ -379,14 +395,38 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 	}
 }
 
+// grabbedFor lists the episodes a download was grabbed for, one each: those it
+// names, and every episode of a season it names.
+func grabbedFor(wantables []string, item domain.MediaItem) []delivery {
+	var out []delivery
+	for _, id := range wantables {
+		var itemID, season, episode, copyID int64
+		if parseEpisodeWantable(id, &itemID, &season, &episode, &copyID) && itemID == item.ID {
+			out = append(out, delivery{season: int(season), episodes: []int{int(episode)}})
+			continue
+		}
+		if !parseSeasonWantable(id, &itemID, &season, &copyID) || itemID != item.ID {
+			continue
+		}
+		for _, s := range item.Seasons {
+			for _, e := range s.Episodes {
+				if s.Number == int(season) {
+					out = append(out, delivery{season: s.Number, episodes: []int{e.EpisodeNumber}})
+				}
+			}
+		}
+	}
+	return out
+}
+
 // rememberArrival counts a cut-short delivery against its post, or clears the
 // count once the post has delivered the whole file.
-func (s *Service) rememberArrival(ctx context.Context, d sqlite.ShortDelivery, downloadID int64, whole bool) {
+func (s *Service) rememberArrival(ctx context.Context, d sqlite.ShortDelivery, downloadKey string, whole bool) {
 	var err error
 	if whole {
 		err = s.db.ForgetShortDeliveries(ctx, d)
 	} else {
-		err = s.db.RecordShortDelivery(ctx, d, downloadID)
+		err = s.db.RecordShortDelivery(ctx, d, downloadKey)
 	}
 	if err != nil {
 		s.log.Warn("could not remember whether a post arrived whole", "release", d.ReleaseKey, "item", d.MediaItemID, "err", err)

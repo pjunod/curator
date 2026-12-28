@@ -628,6 +628,10 @@ func TestAPostThatKeepsArrivingShortIsLeftAlone(t *testing.T) {
 		client.statuses = nil
 	}
 	day()
+	// Clearing the failed row gives its id to the next download.
+	if _, err := db.W.ExecContext(ctx, `DELETE FROM downloads`); err != nil {
+		t.Fatal(err)
+	}
 	day()
 	if len(client.added) != 2 {
 		t.Fatalf("grabbed %v; one short delivery must be tried again", client.added)
@@ -656,8 +660,9 @@ func TestShortDeliveriesAreCountedPerPostAndEpisode(t *testing.T) {
 		t.Fatal(err)
 	}
 	const title = "Loop.Show.S02.2160p.WEB.h265-GRP"
-	deliver := func(download int64, guid string, files ...delivery) {
-		svc.rememberDelivery(ctx, item, 0, sqlite.Download{ID: download, ReleaseTitle: title, Indexer: "idx", SourceGUID: guid}, bestProfile(), files)
+	wants := []string{fmt.Sprintf("season:%d:2", id)}
+	deliver := func(download, guid string, files ...delivery) {
+		svc.rememberDelivery(ctx, item, 0, sqlite.Download{GenerationKey: download, ReleaseTitle: title, Indexer: "idx", SourceGUID: guid, WantableIDs: wants}, bestProfile(), files)
 	}
 	short := func(indexer, guid string, episodes ...int) bool {
 		t.Helper()
@@ -676,26 +681,40 @@ func TestShortDeliveriesAreCountedPerPostAndEpisode(t *testing.T) {
 		return m.cutShort(r, pack)
 	}
 	cut := delivery{season: 2, episodes: []int{1}, short: true}
-	deliver(1, "a", cut)
-	deliver(1, "a", cut) // the same payload, imported again
+	deliver("1", "a", cut)
+	deliver("1", "a", cut) // the same payload, imported again
 	if short("idx", "a", 1) {
 		t.Fatal("one download counted twice")
 	}
-	deliver(2, "a", cut, delivery{season: 2, episodes: []int{2}})
+	deliver("2", "a", cut, delivery{season: 2, episodes: []int{2}})
 	if !short("idx", "a", 1) {
 		t.Fatal("two short downloads leave the post open")
 	}
 	if short("idx", "a", 2) || short("idx", "a", 1, 2) || short("idx", "b", 1) || short("other", "a", 1) {
 		t.Fatal("another episode, the pack that still serves one, or another post was refused")
 	}
-	deliver(3, "a", delivery{season: 2, episodes: []int{1}, placed: true})
+	deliver("3", "a", delivery{season: 2, episodes: []int{1}, placed: true})
 	if short("idx", "a", 1) {
 		t.Fatal("the post delivered the whole file and is still refused")
 	}
 	// Posts without a GUID stand together on one indexer only.
-	deliver(4, "", cut)
-	deliver(5, "", cut)
+	deliver("4", "", cut)
+	deliver("5", "", cut)
 	if !short("idx", "", 1) || short("other", "", 1) || short("idx", "b", 1) {
 		t.Fatal("a post without a GUID must stand for its indexer's posts alone")
+	}
+	// A short file that names no episode counts for all the download was for
+	// and did not deliver whole.
+	nameless, whole := delivery{short: true}, delivery{season: 2, episodes: []int{2}}
+	deliver("6", "n", nameless, whole)
+	deliver("7", "n", nameless, whole)
+	if !short("idx", "n", 1) || !short("idx", "n", 8) || short("idx", "n", 2) {
+		t.Fatal("a season's nameless short file must count for every episode but the whole one")
+	}
+	wants = []string{fmt.Sprintf("episode:%d:2:3", id)}
+	deliver("8", "o", nameless)
+	deliver("9", "o", nameless)
+	if !short("idx", "o", 3) || short("idx", "o", 4) {
+		t.Fatal("an episode's nameless short file must count for that episode alone")
 	}
 }

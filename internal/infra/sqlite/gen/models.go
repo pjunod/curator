@@ -1115,7 +1115,7 @@ type ReleaseShortDelivery struct {
 	PostKey     string
 	Season      int64
 	Episode     int64
-	DownloadID  int64
+	DownloadKey string
 	RecordedAt  int64
 }
 

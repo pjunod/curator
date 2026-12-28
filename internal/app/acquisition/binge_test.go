@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/domain/mediainfo"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
 )
@@ -430,5 +431,42 @@ func TestEndingKeepsAGrabTheShowStillWants(t *testing.T) {
 	}
 	if len(client.removed) != 0 {
 		t.Fatalf("nothing removed at the client: %v", client.removed)
+	}
+}
+
+// A plan's pack is for one episode: a pack that keeps bringing that episode
+// cut short is left alone, though the rest of its season is not short.
+func TestABingePackShortOfItsEpisodeIsLeftAlone(t *testing.T) {
+	pack := ports.Release{Title: "Test.Show.S01.1080p.WEB-DL.x264-PACK", DownloadURL: "magnet:pack", GUID: "p", Protocol: "torrent", Indexer: "idx", Seeders: 10, Size: 4 << 30}
+	client := &fakeClient{}
+	svc, db, itemID := setup(t, []ports.Release{pack}, client)
+	ctx := context.Background()
+	plan := bingeShow(t, db, itemID, 0)
+	target := addTarget(t, db, plan, itemID, 1)
+	for _, download := range []string{"1", "2"} {
+		if err := db.RecordShortDelivery(ctx, sqlite.ShortDelivery{MediaItemID: itemID, ReleaseKey: normalizeRelease(pack.Title),
+			PostKey: shortPost(pack), Season: 1, Episode: 1}, download); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := svc.AcquireBingeTarget(ctx, BingeTarget{ID: target.ID, PlanID: plan, MediaItemID: itemID, Season: 1, Episode: 1,
+		MaxBytes: -1, AllowPack: true, PackBudget: 8 << 30})
+	if err != nil || out.DownloadID != 0 || len(client.added) != 0 {
+		t.Fatalf("grabbed a pack known short of its episode: %+v %v %v", out, client.added, err)
+	}
+}
+
+func TestImportOnlyCutShort(t *testing.T) {
+	cut := "x.mkv: " + mediainfo.TruncatedReasonPrefix + ": the container says 6.6 GB"
+	for why, want := range map[string]bool{
+		importFailedPrefix + nothingImportable + cut:                                  true,
+		importFailedPrefix + nothingImportable + cut + "; y.mkv: unknown episode":     false,
+		importFailedPrefix + nothingImportable + "y.mkv: unknown episode":             false,
+		importFailedPrefix + libraryBlocksDestination + nothingImportable + "x: held": false,
+		cut: false,
+	} {
+		if got := ImportOnlyCutShort(why); got != want {
+			t.Errorf("%q = %v, want %v", why, got, want)
+		}
 	}
 }

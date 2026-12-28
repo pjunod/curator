@@ -19,6 +19,9 @@ import (
 
 type bingeAdmissionKey struct{}
 
+// packAimKey carries the episode a season pack search is for.
+type packAimKey struct{}
+
 // bingeAdmission is the origin a plan grab carries into GrabRequest, with
 // the Runner priority its target wants (ADR 0033 §9).
 type bingeAdmission struct {
@@ -141,7 +144,7 @@ func (s *Service) AcquireBingeTarget(ctx context.Context, t BingeTarget) (BingeO
 	pack.Mon = true
 	season := t.Season
 	onlyPack := func(p parser.Parsed) bool { return p.SeasonPack && p.Season == season }
-	packTally, err := s.searchAndGrabRecorded(ctx, pack, enabled, onlyPack, t.PackBudget, proceed)
+	packTally, err := s.searchAndGrabRecorded(context.WithValue(ctx, packAimKey{}, domain.Wantable(w)), pack, enabled, onlyPack, t.PackBudget, proceed)
 	out.DownloadID, out.Grabbed = packTally.DownloadID, packTally.Grabbed
 	out.PackOverBudget = packTally.Grabbed == "" && packTally.OverBudget > 0
 	if packTally.TopRejection != "" {

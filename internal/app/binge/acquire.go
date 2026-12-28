@@ -263,7 +263,7 @@ func (s *Service) refresh(t sqlite.BingeTarget, f facts, itemID int64, now time.
 // without its episode, when the release itself was at fault: the runner
 // blamed it (as the reducer judges), or its import found nothing
 // importable and the library did not block the destination. An indexer
-// outage, a client failure or a person removing the download is retried
+// outage, a client failure, a file cut short or a person removing the download is retried
 // without blocklisting anything. By indexer identity when it has one, else
 // by title.
 func (s *Service) blocklistFailedGrab(ctx context.Context, f facts, downloadID int64, why string) error {
@@ -273,6 +273,9 @@ func (s *Service) blocklistFailedGrab(ctx context.Context, f facts, downloadID i
 		}
 		if !d.BlamesRelease && (!acquisition.ImportFoundNothing(d.Error) || acquisition.ImportLibraryBlocked(d.Error)) {
 			return nil
+		}
+		if !d.BlamesRelease && acquisition.ImportOnlyCutShort(d.Error) {
+			return nil // tried again; a post that is short twice is refused
 		}
 		reason := "binge plan grab failed: " + why
 		if d.SourceGUID != "" && d.SourceIndexerID != 0 {

@@ -108,12 +108,12 @@ type ShortDelivery struct {
 }
 
 // RecordShortDelivery stores that a download delivered a post cut short. The
-// same download again is the same delivery.
-func (d *DB) RecordShortDelivery(ctx context.Context, s ShortDelivery, downloadID int64) error {
+// same download (its generation key) again is the same delivery.
+func (d *DB) RecordShortDelivery(ctx context.Context, s ShortDelivery, downloadKey string) error {
 	_, err := d.W.ExecContext(ctx, `INSERT INTO release_short_deliveries
-		(media_item_id,release_key,post_key,season,episode,download_id,recorded_at) VALUES(?,?,?,?,?,?,?)
+		(media_item_id,release_key,post_key,season,episode,download_key,recorded_at) VALUES(?,?,?,?,?,?,?)
 		ON CONFLICT DO NOTHING`,
-		s.MediaItemID, s.ReleaseKey, s.PostKey, s.Season, s.Episode, downloadID, time.Now().UnixMilli())
+		s.MediaItemID, s.ReleaseKey, s.PostKey, s.Season, s.Episode, downloadKey, time.Now().UnixMilli())
 	return err
 }
 
