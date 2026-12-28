@@ -96,3 +96,51 @@ func (d *DB) ReleaseOutcomes(ctx context.Context, mediaItemID int64) ([]ReleaseO
 	}
 	return out, rows.Err()
 }
+
+// ShortDelivery is one episode (or the movie) that one indexer post of a
+// release delivered cut short.
+type ShortDelivery struct {
+	MediaItemID     int64
+	ReleaseKey      string
+	PostKey         string // the indexer and the post's GUID
+	Season, Episode int    // WholeRelease for a movie
+	Downloads       int    // how many downloads delivered it so; read only
+}
+
+// RecordShortDelivery stores that a download delivered a post cut short. The
+// same download again is the same delivery.
+func (d *DB) RecordShortDelivery(ctx context.Context, s ShortDelivery, downloadID int64) error {
+	_, err := d.W.ExecContext(ctx, `INSERT INTO release_short_deliveries
+		(media_item_id,release_key,post_key,season,episode,download_id,recorded_at) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT DO NOTHING`,
+		s.MediaItemID, s.ReleaseKey, s.PostKey, s.Season, s.Episode, downloadID, time.Now().UnixMilli())
+	return err
+}
+
+// ForgetShortDeliveries drops what was held against a post that has now
+// delivered the whole file.
+func (d *DB) ForgetShortDeliveries(ctx context.Context, s ShortDelivery) error {
+	_, err := d.W.ExecContext(ctx, `DELETE FROM release_short_deliveries
+		WHERE media_item_id=? AND release_key=? AND post_key=? AND season=? AND episode=?`,
+		s.MediaItemID, s.ReleaseKey, s.PostKey, s.Season, s.Episode)
+	return err
+}
+
+// ShortDeliveries counts the cut-short deliveries of a title's posts.
+func (d *DB) ShortDeliveries(ctx context.Context, mediaItemID int64) ([]ShortDelivery, error) {
+	rows, err := d.R.QueryContext(ctx, `SELECT release_key,post_key,season,episode,COUNT(*)
+		FROM release_short_deliveries WHERE media_item_id=? GROUP BY release_key,post_key,season,episode`, mediaItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ShortDelivery
+	for rows.Next() {
+		s := ShortDelivery{MediaItemID: mediaItemID}
+		if err := rows.Scan(&s.ReleaseKey, &s.PostKey, &s.Season, &s.Episode, &s.Downloads); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}

@@ -668,22 +668,26 @@ func (s *Service) importDownloadFiles(ctx context.Context, dl sqlite.Download, s
 		// Deliberately NOT a blocklist. The release is fine — 500 MB of a
 		// 60 GB remux is a transfer that stopped, and punishing the release
 		// for it would burn a good one and send monarr after a worse copy.
+		// The post is counted instead: one that arrives short again was never
+		// whole, and automation then leaves that post alone (releaseMemory).
 		measured := measureVideo(src)
+		got := delivery{info: measured, size: sizeOf(src)}
+		if item.Kind == domain.KindSeries {
+			got.season, got.episodes = nameEpisodes(p, filepath.Base(src))
+		}
 		if why, cut := truncatedPayload(measured); cut {
 			outcome.Reason = why
 			s.log.Warn("import: refusing a file that is cut short",
 				"release", dl.ReleaseTitle, "file", outcome.Name, "why", why)
 			_ = s.db.AddHistory(ctx, HistoryShortDelivery, item.ID, dl.ReleaseTitle,
 				map[string]any{"file": outcome.Name, "reason": why})
+			got.short = true
+			deliveries = append(deliveries, got)
 			if e := s.recordSkippedImportFile(ctx, src); e != nil {
 				return result, e
 			}
 			result.Files = append(result.Files, outcome)
 			continue
-		}
-		got := delivery{info: measured, size: sizeOf(src)}
-		if item.Kind == domain.KindSeries {
-			got.season, got.episodes = nameEpisodes(p, filepath.Base(src))
 		}
 		var err error
 		var put placement

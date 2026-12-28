@@ -591,3 +591,111 @@ func TestAnUnreadableFileSpendsOnlyItsPost(t *testing.T) {
 		}
 	}
 }
+
+// The Devil's Hour report: one post advertised 2.2 GB of a 6.6 GB file, so it
+// arrived cut short however often it was fetched, and the re-grab cap only
+// paced it at three a day. One short delivery is tried again; a second leaves
+// the post alone, and another post of the same release is still taken.
+func TestAPostThatKeepsArrivingShortIsLeftAlone(t *testing.T) {
+	ctx := context.Background()
+	const title = "Title.2021.1080p.BluRay.x264-GRP"
+	post := func(guid string) ports.Release {
+		return ports.Release{Title: title, DownloadURL: "magnet:" + guid, GUID: guid, Indexer: "idx", IndexerID: 1, Protocol: "torrent", Seeders: 9, Size: 12 << 30}
+	}
+	client := &probingClient{}
+	svc, db, id := preflightSetup(t, []ports.Release{post("a")}, client, bestProfile())
+	if _, err := db.AddDownloadClient(ctx, ports.ClientConfig{Type: "qbittorrent", Name: "qb", URL: "http://qb", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	payload := t.TempDir()
+	if err := os.WriteFile(filepath.Join(payload, title+".mkv"), corpusFile(t, sdrHead), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	day := func() {
+		t.Helper()
+		// Yesterday's failures are outside the re-grab window.
+		if _, err := db.W.ExecContext(ctx, `UPDATE downloads SET added_at=added_at-?`, (2 * reGrabWindow).Milliseconds()); err != nil {
+			t.Fatal(err)
+		}
+		svc.InvalidateWanted()
+		if _, err := svc.AutoSearchItem(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		client.statuses = []ports.DownloadStatus{{Handle: "h1", Name: title, State: ports.StateCompleted, Progress: 1, SavePath: payload}}
+		if err := svc.RefreshQueue(ctx); err != nil {
+			t.Fatal(err)
+		}
+		client.statuses = nil
+	}
+	day()
+	day()
+	if len(client.added) != 2 {
+		t.Fatalf("grabbed %v; one short delivery must be tried again", client.added)
+	}
+	day()
+	day()
+	if len(client.added) != 2 {
+		t.Fatalf("grabbed %v; the post keeps arriving short", client.added)
+	}
+	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer {
+		return fakeIndexer{releases: []ports.Release{post("a"), post("b")}}
+	}
+	day()
+	if len(client.added) != 3 || client.added[2] != "magnet:b" {
+		t.Fatalf("grabbed %v, want the other post tried", client.added)
+	}
+}
+
+// A short delivery is counted once per download and per episode, against its
+// own post, and forgotten when the post delivers the file whole.
+func TestShortDeliveriesAreCountedPerPostAndEpisode(t *testing.T) {
+	svc, db, id := loopSeason(t, &probingClient{}, sdrHead)
+	ctx := context.Background()
+	item, err := db.GetMediaItemFull(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const title = "Loop.Show.S02.2160p.WEB.h265-GRP"
+	deliver := func(download int64, guid string, files ...delivery) {
+		svc.rememberDelivery(ctx, item, 0, sqlite.Download{ID: download, ReleaseTitle: title, Indexer: "idx", SourceGUID: guid}, bestProfile(), files)
+	}
+	short := func(indexer, guid string, episodes ...int) bool {
+		t.Helper()
+		m, err := svc.releaseMemory(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pack := domain.SeasonWantable{Item: id, Season: 2}
+		for _, n := range episodes {
+			pack.Episodes = append(pack.Episodes, domain.EpisodeWantable{Item: id, Season: 2, Episode: n})
+		}
+		r := ports.Release{Title: title, Indexer: indexer, GUID: guid}
+		if len(episodes) == 1 {
+			return m.cutShort(r, pack.Episodes[0])
+		}
+		return m.cutShort(r, pack)
+	}
+	cut := delivery{season: 2, episodes: []int{1}, short: true}
+	deliver(1, "a", cut)
+	deliver(1, "a", cut) // the same payload, imported again
+	if short("idx", "a", 1) {
+		t.Fatal("one download counted twice")
+	}
+	deliver(2, "a", cut, delivery{season: 2, episodes: []int{2}})
+	if !short("idx", "a", 1) {
+		t.Fatal("two short downloads leave the post open")
+	}
+	if short("idx", "a", 2) || short("idx", "a", 1, 2) || short("idx", "b", 1) || short("other", "a", 1) {
+		t.Fatal("another episode, the pack that still serves one, or another post was refused")
+	}
+	deliver(3, "a", delivery{season: 2, episodes: []int{1}, placed: true})
+	if short("idx", "a", 1) {
+		t.Fatal("the post delivered the whole file and is still refused")
+	}
+	// Posts without a GUID stand together on one indexer only.
+	deliver(4, "", cut)
+	deliver(5, "", cut)
+	if !short("idx", "", 1) || short("other", "", 1) || short("idx", "b", 1) {
+		t.Fatal("a post without a GUID must stand for its indexer's posts alone")
+	}
+}
