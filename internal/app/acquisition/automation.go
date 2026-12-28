@@ -650,6 +650,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 	if err != nil {
 		return tally, err
 	}
+	memory.aim, _ = ctx.Value(packAimKey{}).(domain.Wantable)
 
 	var (
 		mu       sync.Mutex

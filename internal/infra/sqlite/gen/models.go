@@ -1109,6 +1109,16 @@ type ReleaseOutcome struct {
 	RecordedAt  int64
 }
 
+type ReleaseShortDelivery struct {
+	MediaItemID int64
+	ReleaseKey  string
+	PostKey     string
+	Season      int64
+	Episode     int64
+	DownloadKey string
+	RecordedAt  int64
+}
+
 type RematchOperation struct {
 	OperationID  string
 	RequestID    string

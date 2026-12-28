@@ -16,6 +16,7 @@ import (
 
 	"github.com/pjunod/monarr/internal/app/pipeline"
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/domain/mediainfo"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
 )
@@ -1688,6 +1689,15 @@ func (s *Service) settleResolvedPublication(ctx context.Context, dl sqlite.Downl
 // stops grabbing on it).
 func ImportLibraryBlocked(downloadError string) bool {
 	return strings.Contains(downloadError, libraryBlocksDestination)
+}
+
+// ImportOnlyCutShort reports whether a download's error says its import failed
+// because the one file it brought was cut short. That can be a transfer that
+// stopped, so it is no reason to blocklist the release: releaseMemory counts
+// it, and refuses the post when it happens again.
+func ImportOnlyCutShort(downloadError string) bool {
+	refusals, ok := strings.CutPrefix(downloadError, importFailedPrefix+nothingImportable)
+	return ok && !strings.Contains(refusals, "; ") && strings.Contains(refusals, ": "+mediainfo.TruncatedReasonPrefix)
 }
 
 // ImportFoundNothing reports whether a download's error says its publication

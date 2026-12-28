@@ -347,6 +347,16 @@ measured SDR and placed nothing, and nothing remembered that:
   disk, a transfer cut short) records nothing. A file that refutes itself, or was
   refused unread, speaks for its own indexer post, not for the release name: another post of the same
   release may be whole.
+- **A post that keeps arriving cut short is left alone.** Such a file says
+  nothing about the release, so it is still neither blocklisted nor given an
+  outcome. But nothing remembered it at all, and the re-grab cap is a rolling
+  window that only paces a loop: one post that advertised a third of its file
+  was fetched three times a day for twelve days. Each download in which a post
+  arrives short is now a row in `release_short_deliveries`, per episode. One is
+  tried again; at two, automatic decisions refuse that post (`cut_short`).
+  This does not depend on the file held or the profile, because a post does
+  not grow. A delivery of the whole file clears it. Without a GUID an
+  indexer's posts of one name cannot be told apart, and stand together.
 - **Every automatic decision reads a release through that store**, the
   dispatch of an admitted season plan included. Dispatch used to judge the
   name alone, so a release only a measurement had accepted was admitted and

@@ -172,6 +172,9 @@ func TestResumedPlanOffloadAsksThePlan(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The reason is written before the worker lets the operation and the title
+	// go, and a resume pass skips an operation still being driven.
+	f.svc.importWG.Wait()
 	f.svc.SetBingeOffloadGate(&fakeGate{due: false})
 	f.svc.driveOffloads(ctx) // the restart's resume pass
 	if st := f.waitState(t, op.ID, "cancelled"); st.State != "cancelled" {

@@ -28,7 +28,19 @@ import (
 type releaseMemory struct {
 	facts    map[releaseMemoryKey]releaseFacts
 	outcomes map[releaseOutcomeKey]string // the standing it had nothing to add to
+	short    map[releaseMemoryKey]int     // downloads in which a post arrived cut short
+	// aim is the one episode a search is for when it takes a whole season to
+	// get it (a binge plan's pack): a pack short of that episode is no use.
+	aim domain.Wantable
 }
+
+// shortPostLimit is how many downloads of one post may arrive cut short before
+// automation leaves it alone. One can be a transfer that stopped; the same post
+// again is a post that was never whole.
+const shortPostLimit = 2
+
+// CodeCutShort refuses an indexer post that keeps arriving cut short.
+const CodeCutShort = "cut_short"
 
 type releaseOutcomeKey struct {
 	copyID          int64
@@ -89,7 +101,15 @@ func (s *Service) releaseMemory(ctx context.Context, itemID int64) (releaseMemor
 	if err != nil {
 		return releaseMemory{}, err
 	}
-	m := releaseMemory{facts: make(map[releaseMemoryKey]releaseFacts, len(rows)), outcomes: make(map[releaseOutcomeKey]string, len(outcomes))}
+	short, err := s.db.ShortDeliveries(ctx, itemID)
+	if err != nil {
+		return releaseMemory{}, err
+	}
+	m := releaseMemory{facts: make(map[releaseMemoryKey]releaseFacts, len(rows)), outcomes: make(map[releaseOutcomeKey]string, len(outcomes)),
+		short: make(map[releaseMemoryKey]int, len(short))}
+	for _, d := range short {
+		m.short[releaseMemoryKey{d.ReleaseKey, d.PostKey, d.Season, d.Episode}] = d.Downloads
+	}
 	for _, r := range rows {
 		m.facts[releaseMemoryKey{r.ReleaseKey, r.PostKey, r.Season, r.Episode}] = releaseFacts{r.Tier, r.Resolution}
 	}
@@ -101,10 +121,18 @@ func (s *Service) releaseMemory(ctx context.Context, itemID int64) (releaseMemor
 
 // decide is the decision engine's verdict on a release seen through the
 // memory: a release already imported for exactly this state of the library
-// and the profile has nothing more to give, whatever its name says.
+// and the profile has nothing more to give, whatever its name says, and a post
+// that keeps arriving cut short has nothing to give at all.
 func (m releaseMemory) decide(rel decision.Release, r ports.Release, w domain.Wantable, profile quality.Profile) decision.Decision {
 	d := decision.Decide(rel, w, profile)
-	if (d.Accepted || d.Measurable) && m.spent(r, w, profile) {
+	if !d.Accepted && !d.Measurable {
+		return d
+	}
+	if m.cutShort(r, w) || m.aim != nil && m.cutShort(r, m.aim) {
+		return decision.Decision{Rejections: []decision.Rejection{{Code: CodeCutShort,
+			Reason: "this post has arrived cut short every time it was downloaded; another post of the release may be whole"}}}
+	}
+	if m.spent(r, w, profile) {
 		return decision.Decision{Rejections: []decision.Rejection{{Code: decision.CodeNotAnUpgrade,
 			Reason: "this release was already imported here and gained nothing, and neither the library nor the profile has changed since"}}}
 	}
@@ -120,7 +148,7 @@ func (m releaseMemory) spent(r ports.Release, w domain.Wantable, profile quality
 	case domain.SeasonWantable:
 		// A pack is spent only when it is for every episode it would serve.
 		for _, e := range t.Episodes {
-			if !m.spent(r, e, profile) {
+			if !m.spent(r, e, profile) && !m.cutShort(r, e) {
 				return false
 			}
 		}
@@ -137,6 +165,33 @@ func (m releaseMemory) spent(r ports.Release, w domain.Wantable, profile quality
 	now := standing(w, profile)
 	return named && byName == now || posted && byPost == now
 }
+
+// cutShort reports whether a post has delivered a wantable cut short too often
+// to be fetched again. A pack is refused so only when that holds for every
+// episode it would serve.
+func (m releaseMemory) cutShort(r ports.Release, w domain.Wantable) bool {
+	key := releaseMemoryKey{release: normalizeRelease(r.Title), post: shortPost(r), season: sqlite.WholeRelease, episode: sqlite.WholeRelease}
+	switch t := w.(type) {
+	case domain.MovieWantable:
+	case domain.EpisodeWantable:
+		key.season, key.episode = t.Season, t.Episode
+	case domain.SeasonWantable:
+		for _, e := range t.Episodes {
+			if !m.cutShort(r, e) {
+				return false
+			}
+		}
+		return len(t.Episodes) > 0
+	default:
+		return false
+	}
+	return m.short[key] >= shortPostLimit
+}
+
+// shortPost names the indexer post a cut-short delivery speaks for. Without a
+// GUID the indexer's posts of one release name cannot be told apart once
+// downloaded, and they stand together; another indexer's stay open.
+func shortPost(r ports.Release) string { return r.Indexer + "\x00" + r.GUID }
 
 // outcomePost names the indexer post an outcome speaks for. The size is left
 // out: a download's follows what its client reports. Without a GUID the post
@@ -231,6 +286,7 @@ type delivery struct {
 	size     int64
 	placed   bool // the library took it
 	noGain   bool // refused on what it is (importNoGainf)
+	short    bool // refused because bytes it declares never arrived
 }
 
 // rememberDelivery keeps what an indexer release delivered, once its import
@@ -238,7 +294,8 @@ type delivery struct {
 // the library as it now stands. Both hold whether or not the library took the
 // file: one refused as no improvement is exactly the one that must not be
 // fetched again. A file with no indexer behind it names a folder, not a
-// release, and teaches nothing.
+// release, and teaches nothing. A file cut short says nothing about the release
+// either; it is counted against its post alone.
 func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, copyID int64, dl sqlite.Download, profile quality.Profile, files []delivery) {
 	if dl.Indexer == "" || dl.ReleaseTitle == "" || (item.Kind != domain.KindMovie && item.Kind != domain.KindSeries) {
 		return
@@ -260,6 +317,30 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 	release := normalizeRelease(dl.ReleaseTitle)
 	// The largest file is the picture; an extra beside it speaks for nothing.
 	files = slices.Clone(files)
+	arrived := map[slot]bool{} // whether each episode's file came whole
+	unnamed := false
+	for _, f := range files {
+		at := slots(f)
+		unnamed = unnamed || f.short && len(at) == 0
+		for _, at := range at {
+			arrived[at] = arrived[at] || !f.short
+		}
+	}
+	if unnamed {
+		// A short file that does not say which episode it is counts for every
+		// one the download was for and did not deliver.
+		for _, want := range grabbedFor(dl.WantableIDs, item) {
+			at := slot{want.season, want.episodes[0]}
+			if _, seen := arrived[at]; !seen {
+				arrived[at] = false
+			}
+		}
+	}
+	for at, whole := range arrived {
+		s.rememberArrival(ctx, sqlite.ShortDelivery{MediaItemID: item.ID, ReleaseKey: release,
+			PostKey: shortPost(downloadRelease(dl, "")), Season: at.season, Episode: at.episode}, dl.GenerationKey, whole)
+	}
+	files = slices.DeleteFunc(files, func(f delivery) bool { return f.short })
 	slices.SortStableFunc(files, func(a, b delivery) int { return cmp.Compare(b.size, a.size) })
 	type outcome struct {
 		slot
@@ -311,6 +392,44 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 		if err != nil {
 			s.log.Warn("could not remember what a release gained", "release", dl.ReleaseTitle, "item", item.ID, "err", err)
 		}
+	}
+}
+
+// grabbedFor lists the episodes a download was grabbed for, one each: those it
+// names, and every episode of a season it names.
+func grabbedFor(wantables []string, item domain.MediaItem) []delivery {
+	var out []delivery
+	for _, id := range wantables {
+		var itemID, season, episode, copyID int64
+		if parseEpisodeWantable(id, &itemID, &season, &episode, &copyID) && itemID == item.ID {
+			out = append(out, delivery{season: int(season), episodes: []int{int(episode)}})
+			continue
+		}
+		if !parseSeasonWantable(id, &itemID, &season, &copyID) || itemID != item.ID {
+			continue
+		}
+		for _, s := range item.Seasons {
+			for _, e := range s.Episodes {
+				if s.Number == int(season) {
+					out = append(out, delivery{season: s.Number, episodes: []int{e.EpisodeNumber}})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// rememberArrival counts a cut-short delivery against its post, or clears the
+// count once the post has delivered the whole file.
+func (s *Service) rememberArrival(ctx context.Context, d sqlite.ShortDelivery, downloadKey string, whole bool) {
+	var err error
+	if whole {
+		err = s.db.ForgetShortDeliveries(ctx, d)
+	} else {
+		err = s.db.RecordShortDelivery(ctx, d, downloadKey)
+	}
+	if err != nil {
+		s.log.Warn("could not remember whether a post arrived whole", "release", d.ReleaseKey, "item", d.MediaItemID, "err", err)
 	}
 }
 

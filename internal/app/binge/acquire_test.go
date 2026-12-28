@@ -9,6 +9,7 @@ import (
 
 	"github.com/pjunod/monarr/internal/app/acquisition"
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/domain/mediainfo"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
@@ -758,5 +759,27 @@ func TestReconcileLeavesAClaimedTargetToTheWorker(t *testing.T) {
 	claimed.Attempts, claimed.EpisodeSearched = 1, true
 	if ok, err := db.UpdateBingeTarget(t.Context(), claimed); err != nil || !ok {
 		t.Fatalf("the worker's write still applies: %v %v", ok, err)
+	}
+}
+
+// A file cut short can be a transfer that stopped: the plan's grab is tried
+// again, and nothing is blocklisted.
+func TestACutShortImportBlocklistsNothing(t *testing.T) {
+	c, db := newService(t)
+	withAcquirer(c)
+	item, _ := longShow(t, db)
+	plan := c.approveWith(t, item, 10)
+	ts := targetsOf(t, db, plan.ID)
+	dl := grab(t, db, plan, ts[Ep{Season: 1, Episode: 1}], 1, 1<<30)
+	if _, err := db.W.ExecContext(t.Context(), `UPDATE downloads SET state='failed', error=? WHERE id=?`,
+		"publication import_failed: nothing importable: e1.mkv: "+mediainfo.TruncatedReasonPrefix+": 1 GB never arrived", dl.ID); err != nil {
+		t.Fatal(err)
+	}
+	c.reconcile(t, plan.ID)
+	if listed, err := db.IsBlocklisted(t.Context(), dl.ReleaseTitle, dl.Indexer); err != nil || listed {
+		t.Fatalf("blocklisted: %v %v", listed, err)
+	}
+	if got := targetsOf(t, db, plan.ID)[Ep{Season: 1, Episode: 1}]; got.State != sqlite.BingeTargetRetrying {
+		t.Fatalf("the target is tried again: %+v", got)
 	}
 }

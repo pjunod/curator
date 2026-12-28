@@ -1569,6 +1569,12 @@ goes for a release whose name is wrong in another way, such as its source: it
 is offered again only once the file you hold or the profile changes. You can
 still pick it yourself in the search list.
 
+A file that arrives cut short is never placed, and its release is not blamed:
+the transfer may just have stopped, so Curator downloads it again. When the
+same post arrives cut short a second time, the post itself is incomplete and
+automatic searches leave it alone; other posts of the same release stay open.
+Interactive search says so beside the post, and you can still pick it.
+
 ## Quality copies (the same thing at two qualities)
 
 The item page's **Quality copies** panel keeps a movie or series at more
