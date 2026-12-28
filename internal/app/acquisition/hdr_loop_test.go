@@ -562,3 +562,32 @@ func TestARuntIsNotFetchedAgainButAnotherPostIs(t *testing.T) {
 		t.Fatalf("grabbed %v, want the other post tried", client.added)
 	}
 }
+
+// A file nobody could read says nothing about the release, only about its post.
+func TestAnUnreadableFileSpendsOnlyItsPost(t *testing.T) {
+	svc, db, id := preflightSetup(t, nil, &probingClient{}, bestProfile())
+	ctx := context.Background()
+	item, err := db.GetMediaItemFull(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := db.GetProfile(ctx, item.QualityProfileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const title = "Title.2021.2160p.WEB-DL-GRP"
+	svc.rememberDelivery(ctx, item, 0, sqlite.Download{ReleaseTitle: title, Indexer: "idx", SourceGUID: "a"}, profile, []delivery{{noGain: true}})
+	m, err := svc.releaseMemory(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := svc.targetCopy(ctx, item, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for guid, want := range map[string]bool{"a": true, "b": false} {
+		if got := m.spent(ports.Release{Title: title, Indexer: "idx", GUID: guid}, w, profile); got != want {
+			t.Errorf("post %s spent = %v, want %v", guid, got, want)
+		}
+	}
+}

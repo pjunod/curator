@@ -268,15 +268,17 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 	seen, judged := map[slot]bool{}, map[outcome]bool{}
 	post := outcomePost(downloadRelease(dl, ""))
 	for _, f := range files {
-		// A file that refutes itself or the title's runtime does not say what
-		// the release's picture is, only that this post delivers no use: the
-		// same release from another post may be whole.
+		// A file that refutes itself or the title's runtime, or that was
+		// refused unread, does not say what the release's picture is, only
+		// that this post delivers no use: the same release from another post
+		// may be whole.
 		_, implausible := mediainfo.Check(f.info, item.Runtime)
+		postOnly := implausible || (f.noGain && !f.info.Measured())
 		for _, at := range slots(f) {
 			// A file of two episodes refused for one is refused for both: it
 			// cannot be split, so a pack must not be fetched again for the other.
 			switch {
-			case implausible && (f.placed || f.noGain):
+			case postOnly && (f.placed || f.noGain):
 				judged[outcome{at, post}] = true
 			case f.placed || f.noGain:
 				judged[outcome{at, ""}] = true

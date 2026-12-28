@@ -344,8 +344,8 @@ measured SDR and placed nothing, and nothing remembered that:
   row holds a digest of that state, so losing or replacing the file, or
   changing the profile, lets the release be judged afresh. A refusal that is
   not about the release (an unverified file in the way, a newer attempt, a full
-  disk, a transfer cut short) records nothing. A file that refutes itself speaks
-  for its own indexer post, not for the release name: another post of the same
+  disk, a transfer cut short) records nothing. A file that refutes itself, or was
+  refused unread, speaks for its own indexer post, not for the release name: another post of the same
   release may be whole.
 - **Every automatic decision reads a release through that store**, the
   dispatch of an admitted season plan included. Dispatch used to judge the
