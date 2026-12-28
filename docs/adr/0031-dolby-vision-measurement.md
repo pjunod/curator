@@ -333,8 +333,19 @@ measured SDR and placed nothing, and nothing remembered that:
   only cached. A probe speaks for one indexer post. An import speaks for the
   release name on every indexer, comes first, and is kept per episode, because
   one pack can mix HDR and SDR. An import also stores its measured resolution,
-  since a 2160p name on a 1080p file loops the same way. A row an older prober
+  since a 2160p name on a 1080p file loops the same way. When a payload holds
+  several files, the largest speaks for the release. A row an older prober
   wrote is not read (§8).
+- **The outcome of an import is stored too**, in `release_outcomes`. A
+  measurement cannot correct everything a name gets wrong: its source, its
+  languages, or a file that refutes itself. Once a release was placed, or was
+  refused on what it is, it has nothing more to give *while the file held and
+  the profile's rules stay as they are*, and it is refused as no upgrade. The
+  row holds a digest of that state, so losing or replacing the file, or
+  changing the profile, lets the release be judged afresh. A refusal that is
+  not about the release (an unverified file in the way, a newer attempt, a full
+  disk, a transfer cut short) records nothing. A placed file that refutes
+  itself records nothing either: one more try is fair.
 - **Every automatic decision reads a release through that store**, the
   dispatch of an admitted season plan included. Dispatch used to judge the
   name alone, so a release only a measurement had accepted was admitted and
@@ -342,6 +353,12 @@ measured SDR and placed nothing, and nothing remembered that:
 - **A season search probes past the profile's limit** by at most one release
   per episode that the best few do not cover; otherwise a season of
   single-episode releases would leave the later episodes waiting.
+- **A probe that did not answer goes to the back of the queue** for a day, and
+  a post whose answer is still cached takes no slot. Otherwise a few dead posts
+  at the top would keep every slot, and the releases below them would wait for
+  a measurement that never comes.
+- **An automatic replacement waits like any other grab.** A person's own choice
+  in the search list does not.
 
 ## Consequences
 

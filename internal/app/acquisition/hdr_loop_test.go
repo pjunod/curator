@@ -87,7 +87,7 @@ func loopSeason(t *testing.T, client *probingClient, head string) (*Service, *sq
 		url := fmt.Sprintf("nzb://%d", n)
 		client.heads[url] = head
 		releases = append(releases, ports.Release{Title: fmt.Sprintf("Loop.Show.S02E%02d.GERMAN.DL.HDR.2160p.WEB.h265-GRP", n),
-			DownloadURL: url, GUID: url, Indexer: "idx", IndexerID: 1, Protocol: "usenet", Size: 7 << 30})
+			DownloadURL: url, GUID: url, Indexer: "idx", IndexerID: 1, Protocol: "usenet", Size: 2 << 30})
 		season.Episodes = append(season.Episodes, domain.Episode{SeasonNumber: 2, EpisodeNumber: n, Title: "E", Monitored: true, AirDate: "2020-01-01"})
 	}
 	svc, db, _ := preflightSetup(t, releases, client, bestProfile())
@@ -157,7 +157,7 @@ func TestSeasonSearchTakesAnUpgradeThatMeasuresHDR(t *testing.T) {
 func TestSeasonDispatchJudgesWhatWasMeasured(t *testing.T) {
 	client := &probingClient{heads: map[string]string{}}
 	svc, db, id := loopSeason(t, client, "mp4-64p-hevc-dv-p81.mp4")
-	rels := []ports.Release{{Title: "Loop.Show.S02E01.DV.HDR.2160p.WEB.h265-DVG", DownloadURL: "nzb://1", GUID: "dv", Indexer: "idx", IndexerID: 1, Protocol: "usenet", Size: 7 << 30}}
+	rels := []ports.Release{{Title: "Loop.Show.S02E01.DV.HDR.2160p.WEB.h265-DVG", DownloadURL: "nzb://1", GUID: "dv", Indexer: "idx", IndexerID: 1, Protocol: "usenet", Size: 2 << 30}}
 	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer { return fakeIndexer{releases: rels} }
 	searchSeason(t, svc, db, id)
 	if len(client.added) != 1 {
@@ -214,9 +214,14 @@ func TestSingleGrabsMeasureANamedHDRUpgrade(t *testing.T) {
 // taken once. What it delivered is then known: the import measures no better
 // than the file here, and neither search nor RSS takes that name again.
 func TestAnImportThatGainsNothingIsNotGrabbedAgain(t *testing.T) {
-	for _, tc := range []struct{ name, title string }{
-		{"claims HDR, delivers SDR", "Title.2021.HDR.1080p.WEB.h265-GRP"},
-		{"claims 2160p, delivers 1080p", "Title.2021.2160p.WEB.h265-GRP"},
+	for _, tc := range []struct {
+		name, title, file string
+		runtime           int // minutes; a file far short of it refutes itself
+	}{
+		{"claims HDR, delivers SDR", "Title.2021.HDR.1080p.WEB.h265-GRP", "", 0},
+		{"claims 2160p, delivers 1080p", "Title.2021.2160p.WEB.h265-GRP", "", 0},
+		{"claims BluRay, delivers WEB", "Title.2021.1080p.BluRay.x264-GRP", "Title.2021.1080p.WEB.x264-GRP", 0},
+		{"delivers a runt", "Title.2021.1080p.BluRay.x264-GRP", "", 120},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -227,6 +232,12 @@ func TestAnImportThatGainsNothingIsNotGrabbedAgain(t *testing.T) {
 				t.Fatal(err)
 			}
 			onDiskWeb(t, db, id, 1080, nil)
+			if _, err := db.W.ExecContext(ctx, `UPDATE media_items SET runtime=?`, tc.runtime); err != nil {
+				t.Fatal(err)
+			}
+			if tc.file == "" {
+				tc.file = tc.title
+			}
 			if _, err := svc.AutoSearchItem(ctx, id); err != nil {
 				t.Fatal(err)
 			}
@@ -237,7 +248,7 @@ func TestAnImportThatGainsNothingIsNotGrabbedAgain(t *testing.T) {
 			if err := os.MkdirAll(payload, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(payload, tc.title+".mkv"), corpusFile(t, wholeCorpus1080), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(payload, tc.file+".mkv"), corpusFile(t, wholeCorpus1080), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			client.statuses = []ports.DownloadStatus{{Handle: "h1", Name: tc.title, State: ports.StateCompleted, Progress: 1, SavePath: payload}}
@@ -264,6 +275,17 @@ func TestAnImportThatGainsNothingIsNotGrabbedAgain(t *testing.T) {
 			if err != nil || len(cands) != 1 || cands[0].Accepted {
 				t.Fatalf("interactive search = %+v, %v; want it shown as no upgrade", cands, err)
 			}
+			if tc.name != "claims BluRay, delivers WEB" {
+				return
+			}
+			// The verdict holds for the file it was made against. With that
+			// file gone the release is worth having again.
+			if _, err := db.W.ExecContext(ctx, `DELETE FROM media_files`); err != nil {
+				t.Fatal(err)
+			}
+			if cands, err = svc.Search(ctx, id, 0, 0); err != nil || len(cands) != 1 || !cands[0].Accepted {
+				t.Fatalf("with nothing on disk: %+v, %v; want the release accepted", cands, err)
+			}
 		})
 	}
 }
@@ -283,7 +305,7 @@ func TestReleaseMemoryKeepsEpisodesApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.rememberImport(ctx, item, dl, parser.Parsed{Season: 1, Episodes: []int{1}}, sdr)
+	svc.rememberDelivery(ctx, item, 0, dl, bestProfile(), []delivery{{season: 1, episodes: []int{1}, info: sdr, placed: true}})
 	m, err := svc.releaseMemory(ctx, id)
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +331,7 @@ func TestReleaseMemoryKeepsEpisodesApart(t *testing.T) {
 	if got := m.judge(pack, p, season).HDR.Tier; got != hdr.TierSDR {
 		t.Errorf("season judged %s, want its imported episode", got)
 	}
-	m[releaseMemoryKey{normalizeRelease(pack.Title), "", 1, 2}] = releaseFacts{tier: hdr.TierHDR10, resolution: 2160}
+	m.facts[releaseMemoryKey{normalizeRelease(pack.Title), "", 1, 2}] = releaseFacts{tier: hdr.TierHDR10, resolution: 2160}
 	if _, known := m.imported(pack.Title, season); known {
 		t.Error("a mixed season was given one tier")
 	}
@@ -317,7 +339,7 @@ func TestReleaseMemoryKeepsEpisodesApart(t *testing.T) {
 	if _, err := db.W.ExecContext(ctx, `UPDATE release_measurements SET prober=prober-1`); err != nil {
 		t.Fatal(err)
 	}
-	if m, err := svc.releaseMemory(ctx, id); err != nil || len(m) != 0 {
+	if m, err := svc.releaseMemory(ctx, id); err != nil || len(m.facts) != 0 {
 		t.Errorf("stale measurements read: %v, %v", m, err)
 	}
 }
@@ -352,6 +374,138 @@ func TestARunnerDeliveryIsRemembered(t *testing.T) {
 		got, ok := m.imported(epOne, domain.EpisodeWantable{Item: dl.MediaItemID, Season: 1, Episode: 1})
 		if !ok || got != (releaseFacts{tier: hdr.TierSDR, resolution: 1080}) {
 			t.Fatalf("delivery %s remembered %+v (%v), want SDR at 1080p", gen, got, ok)
+		}
+	}
+}
+
+// The verdict on a release belongs to the file held, the copy and the rules it
+// was made under, and a pack is spent only when every episode is.
+func TestAReleaseIsSpentOnlyForTheStateItWasTriedIn(t *testing.T) {
+	const title = "Loop.Show.S02.1080p.BluRay.x264-GRP"
+	profile := bestProfile()
+	have := quality.Quality{Source: quality.SourceWEBDL, Resolution: 1080}
+	ep := func(n int) domain.EpisodeWantable {
+		return domain.EpisodeWantable{Item: 1, Season: 2, Episode: n, Mon: true, Have: &have, Verified: true, HDR: hdr.TierSDR}
+	}
+	m := releaseMemory{outcomes: map[releaseOutcomeKey]string{
+		{0, normalizeRelease(title), 2, 1}: standing(ep(1), profile)}}
+	if !m.spent(title, ep(1), profile) {
+		t.Fatal("the tried episode is not spent")
+	}
+	renamed := profile
+	renamed.Name, renamed.ID = "Other", 9
+	if !m.spent(title, ep(1), renamed) {
+		t.Error("renaming the profile reopened the release")
+	}
+	stricter := profile
+	stricter.Languages = []string{"eng"}
+	better, copied := ep(1), ep(1)
+	better.HDR, copied.Copy = hdr.TierHDR10, 4
+	season := domain.SeasonWantable{Item: 1, Season: 2, Episodes: []domain.EpisodeWantable{ep(1), ep(2)}}
+	for name, spent := range map[string]bool{
+		"other rules":   m.spent(title, ep(1), stricter),
+		"another file":  m.spent(title, better, profile),
+		"another copy":  m.spent(title, copied, profile),
+		"other episode": m.spent(title, ep(2), profile),
+		"half a season": m.spent(title, season, profile),
+	} {
+		if spent {
+			t.Errorf("%s: still spent", name)
+		}
+	}
+	m.outcomes[releaseOutcomeKey{0, normalizeRelease(title), 2, 2}] = standing(ep(2), profile)
+	if !m.spent(title, season, profile) {
+		t.Error("a pack tried for every episode is not spent")
+	}
+}
+
+// Extras beside the picture do not speak for the release.
+func TestTheLargestFileSpeaksForTheRelease(t *testing.T) {
+	svc, db, id := preflightSetup(t, nil, &probingClient{}, bestProfile())
+	ctx := context.Background()
+	item, err := db.GetMediaItemFull(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	video := func(w, h int, formats ...string) mediainfo.Info {
+		return mediainfo.Info{Container: mediainfo.ContainerMKV, Video: &mediainfo.VideoInfo{Codec: "hevc", Width: w, Height: h, BitDepth: 10, HDR: formats}}
+	}
+	svc.rememberDelivery(ctx, item, 0, sqlite.Download{ReleaseTitle: "Title.2021.2160p-GRP", Indexer: "idx"}, bestProfile(), []delivery{
+		{info: video(1920, 1080), size: 1, noGain: true}, {info: video(3840, 2160), size: 9, placed: true}, {info: video(1280, 720), size: 2, noGain: true}})
+	m, err := svc.releaseMemory(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := m.imported("Title.2021.2160p-GRP", domain.MovieWantable{Item: id}); !ok || got.resolution != 2160 {
+		t.Fatalf("remembered %+v (%v), want the 2160p picture", got, ok)
+	}
+}
+
+// A post whose probe never answers is asked after the others, so it cannot
+// hold the only slot from a release that would answer; and an answer already
+// here takes no slot.
+func TestProbeSlotsGoToReleasesThatMayAnswer(t *testing.T) {
+	var c probeCache
+	now := time.Now()
+	rs := []ports.Release{{Title: "dead"}, {Title: "encrypted"}, {Title: "fresh"}}
+	c.put(rs[0], &ProbeEvidence{Status: ProbeFailed}, now)
+	c.put(rs[1], &ProbeEvidence{Status: ProbeUnavailable, Reason: ports.ProbeEncrypted}, now)
+	order, answered, n := c.order(rs, 1, now)
+	if fmt.Sprint(order) != "[1 2 0]" || answered != 1 || n != 2 {
+		t.Fatalf("order %v, answered %d, picks %d", order, answered, n)
+	}
+	if order, _, _ = c.order(rs, 1, now.Add(2*probeCacheTTL)); fmt.Sprint(order) != "[0 1 2]" {
+		t.Fatalf("a day later the order is %v", order)
+	}
+}
+
+// One slot, a better-ranked post that never answers, and a real HDR10 one: the
+// second search measures and takes the second.
+func TestAPostThatNeverAnswersDoesNotStarveTheRest(t *testing.T) {
+	ctx := context.Background()
+	profile := bestProfile()
+	profile.Preflight.Top = 1
+	rel := func(group, source string) ports.Release {
+		return ports.Release{Title: "Title.2021.HDR.2160p." + source + ".h265-" + group, DownloadURL: "nzb://" + group, GUID: group, Indexer: "idx", IndexerID: 1, Protocol: "usenet", Size: 12 << 30}
+	}
+	client := &probingClient{heads: map[string]string{"nzb://DEAD": "missing.mkv", "nzb://GOOD": hdr10Head}}
+	svc, db, id := preflightSetup(t, []ports.Release{rel("DEAD", "WEB-DL"), rel("GOOD", "WEBRip")}, client, profile)
+	onDiskWeb(t, db, id, 2160, nil)
+	for range 2 {
+		if _, err := svc.AutoSearchItem(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(client.added) != 1 || len(client.probed) != 2 {
+		t.Fatalf("grabbed %v after probing %v", client.added, client.probed)
+	}
+}
+
+// An automatic replacement waits for the measurement like any other grab.
+func TestAReplacementWaitsForItsMeasurement(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		head  string
+		grabs int
+	}{{"missing.mkv", 0}, {hdr10Head, 1}} {
+		release := ports.Release{Title: "Title.2021.HDR.2160p.WEB.h265-GRP", DownloadURL: "nzb://a", GUID: "a", Indexer: "idx", IndexerID: 1, Protocol: "usenet", Size: 12 << 30}
+		client := &probingClient{heads: map[string]string{"nzb://a": tc.head}}
+		svc, db, id := preflightSetup(t, []ports.Release{release}, client, bestProfile())
+		onDiskWeb(t, db, id, 2160, nil)
+		item, err := db.GetMediaItemFull(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, _, err := db.CreateReplacementOperation(ctx, sqlite.ReplacementOperation{ID: "op", RequestID: "op", Fingerprint: "op", Scope: "download",
+			Intent: "replace_quality", MediaItemID: id, State: "searching"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.searchAndAdmitReplacement(ctx, op, item, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if len(client.added) != tc.grabs {
+			t.Errorf("%s: grabbed %v, want %d", tc.head, client.added, tc.grabs)
 		}
 	}
 }

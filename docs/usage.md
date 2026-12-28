@@ -1564,7 +1564,10 @@ still proceeds — the file is what it is — and a `quality_mismatch` event
 is recorded against the release with the measured truth beside the claim.
 Curator also remembers what that release delivered: the measured HDR and
 resolution replace its name in every later search of the title, on every
-indexer, so a release that gained nothing is not downloaded again.
+indexer, so a release that gained nothing is not downloaded again. The same
+goes for a release whose name is wrong in another way, such as its source: it
+is offered again only once the file you hold or the profile changes. You can
+still pick it yourself in the search list.
 
 ## Quality copies (the same thing at two qualities)
 

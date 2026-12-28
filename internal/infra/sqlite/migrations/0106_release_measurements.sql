@@ -28,5 +28,23 @@ CREATE TABLE release_measurements (
     PRIMARY KEY (media_item_id, release_key, post_key, season, episode)
 ) WITHOUT ROWID;
 
+-- What an import showed a release has to give: with the library in this
+-- state, nothing more. A measurement cannot say that for everything a name
+-- can get wrong (its source, its languages, a file that refutes itself), and
+-- each of those looped the same way. standing is a digest of the file held
+-- and of the profile's rules, so replacing or losing the file, or changing the
+-- profile, lets the release be judged afresh.
+CREATE TABLE release_outcomes (
+    media_item_id INTEGER NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+    copy_id       INTEGER NOT NULL DEFAULT 0,
+    release_key   TEXT    NOT NULL,
+    season        INTEGER NOT NULL DEFAULT -1,
+    episode       INTEGER NOT NULL DEFAULT -1,
+    standing      TEXT    NOT NULL,
+    recorded_at   INTEGER NOT NULL,
+    PRIMARY KEY (media_item_id, copy_id, release_key, season, episode)
+) WITHOUT ROWID;
+
 -- +goose Down
+DROP TABLE release_outcomes;
 DROP TABLE release_measurements;

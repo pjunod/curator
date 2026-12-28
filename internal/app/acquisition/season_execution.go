@@ -11,7 +11,6 @@ import (
 
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/acquisitionplan"
-	"github.com/pjunod/monarr/internal/domain/decision"
 	"github.com/pjunod/monarr/internal/domain/parser"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
@@ -98,7 +97,7 @@ func (s *Service) dispatchPlan(ctx context.Context, id int64) error {
 				return e
 			}
 			// Judged as it was admitted: on what it measured, when it was.
-			if !decision.Decide(memory.judge(downloadRelease(dl), parser.Parse(dl.ReleaseTitle), w), w, profile).Accepted {
+			if !memory.decide(memory.judge(downloadRelease(dl, payload.URL), parser.Parse(dl.ReleaseTitle), w), dl.ReleaseTitle, w, profile).Accepted {
 				return s.settleSeasonPlan(ctx, p, rows, "needs_replan")
 			}
 		}

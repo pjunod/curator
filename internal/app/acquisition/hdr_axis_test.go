@@ -215,7 +215,7 @@ func TestSeasonPlanKeepsUnsureEpisodesOnlyOnAMeasurement(t *testing.T) {
 		}})
 	}
 	// The pack has no head to read: the probe client answers nothing for it.
-	out := svc.preflightPlan(context.Background(), profile, cands, rels, parsed, wants, unsure, nil, nil, byEp, itemID)
+	out := svc.preflightPlan(context.Background(), profile, cands, rels, parsed, wants, unsure, nil, releaseMemory{}, byEp, itemID)
 	got := map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey{}
 	for _, c := range out {
 		got[c.Key] = c.Eligible

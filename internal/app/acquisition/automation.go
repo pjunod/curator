@@ -138,6 +138,7 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 
 	grabbed := map[string]bool{} // wantable id → grabbed this run
 	runtimes := runtimeMemo{}
+	memories := map[int64]releaseMemory{} // this sync's first look at each title
 	for _, cfg := range enabled {
 		due, interval, err := s.db.RSSDue(ctx, cfg.ID, time.Now())
 		if err != nil || !due {
@@ -193,11 +194,15 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 				}
 				// The name is worth a look; what the release is known to
 				// measure decides, or a sync would take it again every time.
-				memory, err := s.releaseMemory(ctx, w.MediaItemID())
-				if err != nil {
-					return err
+				memory, seen := memories[w.MediaItemID()]
+				if !seen {
+					if memory, err = s.releaseMemory(ctx, w.MediaItemID()); err != nil {
+						s.log.Warn("rss: could not read what this title's releases measured", "wantable", w.ID(), "err", err)
+						continue
+					}
+					memories[w.MediaItemID()] = memory
 				}
-				if named = decision.Decide(memory.judge(r, p, w), w, profile); !named.Accepted && !named.Measurable {
+				if named = memory.decide(memory.judge(r, p, w), r.Title, w, profile); !named.Accepted && !named.Measurable {
 					continue
 				}
 				if why, bad := sizeImplausible(p.Quality, r, runtimes.of(ctx, s, w)); bad {
@@ -250,8 +255,14 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 					unlock()
 					continue
 				}
+				// Read again: a download may have finished since the first look.
+				if memory, err = s.releaseMemory(ctx, w.MediaItemID()); err != nil {
+					unlock()
+					s.log.Warn("rss: could not read what this title's releases measured", "wantable", w.ID(), "err", err)
+					continue
+				}
 				known := memory.judge(r, p, fresh)
-				named = decision.Decide(known, fresh, freshProfile)
+				named = memory.decide(known, r.Title, fresh, freshProfile)
 				if !named.Accepted && !named.Measurable {
 					unlock()
 					continue
@@ -672,13 +683,14 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 					if !resolved.match(w).Matched {
 						continue
 					}
-					if !decision.Decide(memory.judge(release, parsed, w), w, profile).Accepted {
+					rel := memory.judge(release, parsed, w)
+					if !memory.decide(rel, release.Title, w, profile).Accepted {
 						continue
 					}
 					if _, bad := sizeImplausible(parsed.Quality, release, runtime); bad {
 						continue
 					}
-					if _, episode := w.(domain.EpisodeWantable); episode && !profile.Met(parsed.Quality, true) {
+					if _, episode := w.(domain.EpisodeWantable); episode && !profile.Met(rel.Quality, true) {
 						continue
 					}
 					eligible = true
@@ -768,7 +780,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 		}
 		tally.Matched++
 		rel := memory.judge(r, p, w)
-		d := decision.Decide(rel, w, profile)
+		d := memory.decide(rel, r.Title, w, profile)
 		if !d.Accepted && !d.Measurable {
 			if len(d.Rejections) > 0 {
 				refused.add(d.Rejections[0].Code, d.Rejections[0].Reason)
@@ -785,7 +797,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			tally.OverBudget++
 			continue
 		}
-		c := &scored{r: r, p: p, q: p.Quality, hdr: rel.HDR, score: format.Score(r.Title, formats), evidence: matchEvidence(p, w, r, match), unproven: d.HDRUnproven}
+		c := &scored{r: r, p: p, q: rel.Quality, hdr: rel.HDR, score: format.Score(r.Title, formats), evidence: matchEvidence(p, w, r, match), unproven: d.HDRUnproven}
 		if !d.Accepted && len(d.Rejections) > 0 {
 			c.refusal = &d.Rejections[0]
 		}
@@ -799,17 +811,20 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			// Releases accepted on their name take the probe slots first: a
 			// release only Measurable must not push one that would be grabbed
 			// out of measurement (and past the profile's skip rule).
-			var picked []*scored
+			var could []*scored
+			var rels []ports.Release
 			for _, unsure := range []bool{false, true} {
 				for _, c := range accepted {
-					if len(picked) < top && c.r.Protocol == ports.ProtocolUsenet && !c.hdr.Measured && (c.refusal != nil) == unsure {
-						picked = append(picked, c)
+					if c.r.Protocol == ports.ProtocolUsenet && !c.hdr.Measured && (c.refusal != nil) == unsure {
+						could, rels = append(could, c), append(rels, c.r)
 					}
 				}
 			}
-			rels := make([]ports.Release, len(picked))
-			for i, c := range picked {
-				rels[i] = c.r
+			order, _, n := s.probes.order(rels, top, time.Now())
+			picked := make([]*scored, n)
+			rels = make([]ports.Release, n)
+			for i, at := range order[:n] {
+				picked[i], rels[i] = could[at], could[at].r
 			}
 			evidence := s.probeReleases(ctx, prober, w.MediaItemID(), rels, bytes)
 			drop := map[*scored]bool{}
@@ -823,7 +838,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 				s.recordDiscMaster(ctx, w.MediaItemID(), ev)
 				switch {
 				case ev.measured():
-					if d := decision.Decide(memory.judgeProbed(c.r, c.p, w, ev), w, profile); !d.Accepted {
+					if d := memory.decide(memory.judgeProbed(c.r, c.p, w, ev), c.r.Title, w, profile); !d.Accepted {
 						s.log.Info("auto search: declined on the measured HDR", "release", c.r.Title, "tier", string(ev.Tier))
 						if len(d.Rejections) > 0 {
 							refused.add(d.Rejections[0].Code, d.Rejections[0].Reason)

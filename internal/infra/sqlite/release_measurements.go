@@ -45,7 +45,7 @@ func (d *DB) ReleaseMeasurements(ctx context.Context, mediaItemID int64) ([]Rele
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ReleaseMeasurement
 	for rows.Next() {
 		m := ReleaseMeasurement{MediaItemID: mediaItemID}
@@ -53,6 +53,45 @@ func (d *DB) ReleaseMeasurements(ctx context.Context, mediaItemID int64) ([]Rele
 			return nil, err
 		}
 		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ReleaseOutcome says a release was imported for a movie or an episode and
+// has nothing more to give while Standing (the file held and the profile's
+// rules) is what it was then.
+type ReleaseOutcome struct {
+	MediaItemID, CopyID int64
+	ReleaseKey          string
+	Season, Episode     int // WholeRelease for a movie
+	Standing            string
+}
+
+// RecordReleaseOutcome stores an outcome, replacing the release's last one.
+func (d *DB) RecordReleaseOutcome(ctx context.Context, o ReleaseOutcome) error {
+	_, err := d.W.ExecContext(ctx, `INSERT INTO release_outcomes
+		(media_item_id,copy_id,release_key,season,episode,standing,recorded_at) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT(media_item_id,copy_id,release_key,season,episode)
+		DO UPDATE SET standing=excluded.standing,recorded_at=excluded.recorded_at`,
+		o.MediaItemID, o.CopyID, o.ReleaseKey, o.Season, o.Episode, o.Standing, time.Now().UnixMilli())
+	return err
+}
+
+// ReleaseOutcomes lists the outcomes of a title's releases.
+func (d *DB) ReleaseOutcomes(ctx context.Context, mediaItemID int64) ([]ReleaseOutcome, error) {
+	rows, err := d.R.QueryContext(ctx, `SELECT copy_id,release_key,season,episode,standing
+		FROM release_outcomes WHERE media_item_id=?`, mediaItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ReleaseOutcome
+	for rows.Next() {
+		o := ReleaseOutcome{MediaItemID: mediaItemID}
+		if err := rows.Scan(&o.CopyID, &o.ReleaseKey, &o.Season, &o.Episode, &o.Standing); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
 	}
 	return out, rows.Err()
 }

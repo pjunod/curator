@@ -52,6 +52,10 @@ const (
 type probeCache struct {
 	mu      sync.Mutex
 	entries map[string]probeCacheEntry
+	// failed is when a release's probe last went unanswered. That says nothing
+	// about the release, so it is asked again, after the ones not asked yet:
+	// a post that always times out must not hold a slot from the rest.
+	failed map[string]time.Time
 }
 
 type probeCacheEntry struct {
@@ -78,11 +82,19 @@ func (c *probeCache) get(r ports.Release, now time.Time) *ProbeEvidence {
 }
 
 func (c *probeCache) put(r ports.Release, ev *ProbeEvidence, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !ev.answered() {
+		if c.failed == nil || len(c.failed) >= probeCacheMax {
+			c.failed = map[string]time.Time{}
+		}
+		c.failed[probeKey(r)] = now
+		return
+	}
+	delete(c.failed, probeKey(r))
 	if !ev.measured() && !ev.aboutRelease() {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.entries == nil {
 		c.entries = map[string]probeCacheEntry{}
 	}
@@ -94,6 +106,31 @@ func (c *probeCache) put(r ports.Release, ev *ProbeEvidence, now time.Time) {
 		}
 	}
 	c.entries[probeKey(r)] = probeCacheEntry{ev: ev, at: now}
+}
+
+// order arranges ranked releases for probing and says how many of them to
+// probe: those whose answer is already here, which cost no slot, then the best
+// top of the rest, with the ones that recently did not answer last. It returns
+// indexes into rs, and how many of them were already answered.
+func (c *probeCache) order(rs []ports.Release, top int, now time.Time) (order []int, answered, picks int) {
+	var fresh, failed []int
+	for i, r := range rs {
+		if c.get(r, now) != nil {
+			order = append(order, i)
+			continue
+		}
+		c.mu.Lock()
+		at, ok := c.failed[probeKey(r)]
+		c.mu.Unlock()
+		if ok && now.Sub(at) <= probeCacheTTL {
+			failed = append(failed, i)
+		} else {
+			fresh = append(fresh, i)
+		}
+	}
+	answered = len(order)
+	order = slices.Concat(order, fresh, failed)
+	return order, answered, min(answered+top, len(order))
 }
 
 // ProbeEvidence is what a pre-flight probe found, for the decision and for
@@ -330,16 +367,23 @@ func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item
 	if !ok {
 		return
 	}
-	var picked []int
+	var could []int
+	var releases []ports.Release
 	for i := range out {
-		if len(picked) >= top {
-			break
+		if out[i].Release.Protocol != ports.ProtocolUsenet {
+			continue
 		}
-		if (out[i].Accepted || out[i].measurable) && out[i].Release.Protocol == ports.ProtocolUsenet {
-			picked = append(picked, i)
+		out[i].unasked = true
+		if out[i].Accepted || out[i].measurable {
+			could, releases = append(could, i), append(releases, out[i].Release)
 		}
 	}
-	releases := make([]ports.Release, len(picked))
+	order, _, n := s.probes.order(releases, top, time.Now())
+	picked := make([]int, n)
+	for k, at := range order[:n] {
+		picked[k] = could[at]
+	}
+	releases = make([]ports.Release, n)
 	for k, i := range picked {
 		releases[k] = out[i].Release
 	}
@@ -350,7 +394,7 @@ func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item
 			continue
 		}
 		c := &out[i]
-		c.Probe = ev
+		c.Probe, c.unasked = ev, !ev.answered()
 		// Only a release that is this title can say what its disc is.
 		if c.Match.Matched {
 			s.recordDiscMaster(ctx, item.ID, ev)
@@ -364,8 +408,8 @@ func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item
 				m := measuredHDR(ev)
 				c.MeasuredHDR = &m
 			}
-			d := decision.Decide(rel, target, profile)
-			c.Accepted, c.IsUpgrade, c.Rejections, c.measurable = d.Accepted, d.IsUpgrade, d.Rejections, false
+			d := memory.decide(rel, c.Release.Title, target, profile)
+			c.Accepted, c.IsUpgrade, c.Rejections, c.measurable, c.unproven = d.Accepted, d.IsUpgrade, d.Rejections, false, d.HDRUnproven
 			continue
 		}
 		if c.Accepted && ev.refusesUnder(profile) {
@@ -511,7 +555,16 @@ func (s *Service) preflightPlan(ctx context.Context, profile quality.Profile, ca
 			for _, i := range picked {
 				waits[cands[i].Key] = true
 			}
-			picked = probePicks(cands, picked, unproven, top)
+			could := make([]ports.Release, len(picked))
+			for k, i := range picked {
+				could[k] = releases[cands[i].Key]
+			}
+			order, answered, n := s.probes.order(could, top, time.Now())
+			ranked := make([]int, len(order))
+			for k, at := range order {
+				ranked[k] = picked[at]
+			}
+			picked = probePicks(cands, ranked, unproven, answered, n)
 			rels := make([]ports.Release, len(picked))
 			for k, i := range picked {
 				rels[k] = releases[cands[i].Key]
@@ -528,7 +581,7 @@ func (s *Service) preflightPlan(ctx context.Context, profile quality.Profile, ca
 				case ev.measured():
 					s.recordDiscMaster(ctx, itemID, ev)
 					r, p := releases[c.Key], parsed[c.Key]
-					if !judged && !decision.Decide(memory.judgeProbed(r, p, wants[c.Key], ev), wants[c.Key], profile).Accepted {
+					if !judged && !memory.decide(memory.judgeProbed(r, p, wants[c.Key], ev), r.Title, wants[c.Key], profile).Accepted {
 						drop[i] = true
 						continue
 					}
@@ -536,7 +589,7 @@ func (s *Service) preflightPlan(ctx context.Context, profile quality.Profile, ca
 						// Judge each episode on what the release measured.
 						kept := c.Eligible[:0]
 						for _, k := range c.Eligible {
-							if ep, ok := byEp[k]; ok && decision.Decide(memory.judgeProbed(r, p, ep, ev), ep, profile).Accepted {
+							if ep, ok := byEp[k]; ok && memory.decide(memory.judgeProbed(r, p, ep, ev), r.Title, ep, profile).Accepted {
 								kept = append(kept, k)
 							}
 						}
@@ -585,15 +638,16 @@ func (s *Service) preflightPlan(ctx context.Context, profile quality.Profile, ca
 	return kept
 }
 
-// probePicks chooses which of the ranked candidates to probe: the best top,
-// and for each episode none of those covers, the best release whose upgrade
-// rests on its named HDR. A season of single-episode releases would otherwise
+// probePicks chooses which of the ranked candidates (probeCache.order) to
+// probe: the first n, and for each episode none of those covers, the best
+// release whose upgrade rests on its named HDR. The first answered ones cover
+// nothing: asking again about them measures no episode. A season of single-episode releases would otherwise
 // leave every episode past the first few waiting for a later search.
 func probePicks(cands []acquisitionplan.Candidate, ranked []int,
-	unproven map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey, top int) []int {
-	picks := slices.Clone(ranked[:min(top, len(ranked))])
+	unproven map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey, answered, n int) []int {
+	picks := slices.Clone(ranked[:n])
 	covered := map[acquisitionplan.EpisodeKey]bool{}
-	for _, i := range picks {
+	for _, i := range picks[answered:] {
 		for _, e := range cands[i].Eligible {
 			covered[e] = true
 		}

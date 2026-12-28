@@ -609,6 +609,11 @@ type Candidate struct {
 	// could overturn (decision.Decision.Measurable): pre-flight probes it
 	// beside the accepted releases.
 	measurable bool
+	// unproven is an upgrade only if its named HDR is true
+	// (decision.Decision.HDRUnproven), and unasked a release a probe could
+	// measure and has not. A person may take one that is both; an automatic
+	// grab waits for the measurement.
+	unproven, unasked bool
 }
 
 type candidateRecord struct {
@@ -801,11 +806,11 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 			if rel.HDR.Measured {
 				c.MeasuredHDR = &CandidateHDR{Tier: rel.HDR.Tier, Label: rel.HDR.Tier.Label(), Measured: true}
 			}
-			d := decision.Decide(rel, target, profile)
+			d := memory.decide(rel, r.Title, target, profile)
 			c.Accepted = d.Accepted
 			c.IsUpgrade = d.IsUpgrade
 			c.Rejections = d.Rejections
-			c.measurable = d.Measurable
+			c.measurable, c.unproven = d.Measurable, d.HDRUnproven
 		}
 		// A size that cannot hold the claim is worth saying out loud even on a
 		// release the profile would take. Attached as a warning, not a

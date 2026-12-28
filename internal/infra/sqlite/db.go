@@ -106,6 +106,7 @@ var requiredColumns = []struct{ table, column string }{
 	{"import_attempt_stages", "state"}, {"import_attempt_controls", "attempt_epoch"}, {"import_attempt_files", "outcome"}, {"import_publication_authorizations", "resolution"},
 	{"acquisition_plans", "decision"},
 	{"release_measurements", "tier"},
+	{"release_outcomes", "standing"},
 	{"downloads", "plan_id"}, {"downloads", "submission_phase"}, {"downloads", "reserved_episodes"},
 	{"downloads", "observation"}, {"downloads", "cleanup_pending"},
 	{"downloads", "activity_dismissed"},

@@ -40,7 +40,7 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 	// Destructive replacements must satisfy policy before publication.
 	if replace && (p.Provenance == mediainfo.ProvenanceImplausible || (!scope.Manual && (!profile.Acceptable(p.Quality) || !profile.LanguageAcceptable(langs)))) {
 		s.recordLanguageMismatch(ctx, item.ID, p.Target, scope.Release, scope.Indexer, profile, p.Info)
-		return importPolicyRefusalf("measured payload does not satisfy current floor, resolution or language policy")
+		return importNoGainf("measured payload does not satisfy current floor, resolution or language policy")
 	}
 	files, err := s.db.ListFilesForItem(ctx, item.ID)
 	if err != nil {
@@ -133,7 +133,7 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 			allowed = profile.Upgrade(p.Quality, langs, measuredHDR, r.Quality, r.SourceVerified(), r.AudioOf(), r.HDROf()) || (quality.Better(p.Quality, r.Quality) && profile.LanguageAcceptable(langs))
 		}
 		if !allowed {
-			return importPolicyRefusalf("measured %s cannot replace existing %s under current policy", p.Quality.Display(), r.Quality.Display())
+			return importNoGainf("measured %s cannot replace existing %s under current policy", p.Quality.Display(), r.Quality.Display())
 		}
 		// A claim permitting cleanup must be validated against these same facts.
 		if !replace {
@@ -163,7 +163,7 @@ func authorizeDisbelievedTarget(ctx context.Context, item domain.MediaItem, p sq
 	if p.Provenance == mediainfo.ProvenanceImplausible || !p.Info.Measured() {
 		// Never act on ignorance (ADR 0013 section 5): only a payload whose
 		// bytes were measured and believed may destroy anything.
-		return importPolicyRefusalf("measured payload is itself implausible or could not be measured; it cannot replace the disbelieved file at %s", p.Target)
+		return importNoGainf("measured payload is itself implausible or could not be measured; it cannot replace the disbelieved file at %s", p.Target)
 	}
 	digest, _, generation, err := fileDigestSnapshot(ctx, p.Target)
 	reviewed := generation != "" && (generation == p.TargetFileGeneration || (p.TargetAfterBackupGen != "" && generation == p.TargetAfterBackupGen))

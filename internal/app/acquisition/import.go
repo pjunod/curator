@@ -586,6 +586,12 @@ func (s *Service) importDownloadFiles(ctx context.Context, dl sqlite.Download, s
 	grabbedSeason, grabbedEpisodes := grabbedEpisodeTargets(dl.WantableIDs, item.ID)
 	result := ImportResult{Files: make([]FileOutcome, 0, len(videos))}
 	var mismatch error // the first file that did not match its manifest
+	var deliveries []delivery
+	if !handMade {
+		// However the import ends: what is learned here is what stops the
+		// next search from taking the same release again.
+		defer func() { s.rememberDelivery(ctx, item, scope.CopyID, dl, profile, deliveries) }()
+	}
 	for fileIndex, src := range videos {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -675,8 +681,9 @@ func (s *Service) importDownloadFiles(ctx context.Context, dl sqlite.Download, s
 			result.Files = append(result.Files, outcome)
 			continue
 		}
-		if !handMade {
-			s.rememberImport(ctx, item, dl, p, measured)
+		got := delivery{info: measured, size: sizeOf(src)}
+		if item.Kind == domain.KindSeries {
+			got.season, got.episodes = nameEpisodes(p, filepath.Base(src))
 		}
 		var err error
 		var put placement
@@ -689,6 +696,8 @@ func (s *Service) importDownloadFiles(ctx context.Context, dl sqlite.Download, s
 		default:
 			put, err = s.importEpisodeFile(ctx, item, scope, profile, epStates, src, p, q, importHDR(measured, dl.ReleaseTitle), dl.ReleaseTitle, manual)
 		}
+		got.placed, got.noGain = err == nil, isNoGain(err)
+		deliveries = append(deliveries, got)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, ErrImportControl) {
 				return result, err
@@ -1166,7 +1175,7 @@ func (s *Service) importMovieFile(ctx context.Context, item domain.MediaItem, sc
 		langs := importLanguages(releaseTitle, src)
 		upgrade = profile.Upgrade(q, langs, srcHDR, *state.Best, state.SourceVerified, state.Audio, state.HDR)
 		if (!profile.UpgradesAllowed || !upgrade) && !manual {
-			return placement{}, importPolicyRefusalf("%s does not improve on the %s already here (profile %q)",
+			return placement{}, importNoGainf("%s does not improve on the %s already here (profile %q)",
 				q.Display(), state.Best.Display(), profile.Name)
 		}
 		// A manual import proceeds either way, but only REPLACES when the new
@@ -1381,7 +1390,7 @@ func (s *Service) importEpisodeFile(ctx context.Context, item domain.MediaItem, 
 				return placement{}, importLibraryRefusalf("episode %d has unverified existing file", epNum)
 			}
 			if st.Have != nil && (!profile.UpgradesAllowed || !profile.Upgrade(q, importLanguages(releaseTitle, src), srcHDR, *st.Have, st.Verified, st.Audio, st.HDR)) {
-				return placement{}, importPolicyRefusalf("episode %d is protected by current policy", epNum)
+				return placement{}, importNoGainf("episode %d is protected by current policy", epNum)
 			}
 		}
 		if st.Have == nil {
@@ -1405,7 +1414,7 @@ func (s *Service) importEpisodeFile(ctx context.Context, item domain.MediaItem, 
 		langs := importLanguages(releaseTitle, src)
 		upgrade = profile.Upgrade(q, langs, srcHDR, *worst, worstVerified, worstAudio, worstHDR)
 		if (!profile.UpgradesAllowed || !upgrade) && !manual {
-			return placement{}, importPolicyRefusalf("%s does not improve on the %s already here (profile %q)",
+			return placement{}, importNoGainf("%s does not improve on the %s already here (profile %q)",
 				q.Display(), worst.Display(), profile.Name)
 		}
 		upgrade = upgrade || (quality.Better(q, *worst) && profile.LanguageAcceptable(langs))

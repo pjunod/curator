@@ -13,7 +13,6 @@ import (
 
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/acquisitionplan"
-	"github.com/pjunod/monarr/internal/domain/decision"
 	"github.com/pjunod/monarr/internal/domain/format"
 	"github.com/pjunod/monarr/internal/domain/hdr"
 	"github.com/pjunod/monarr/internal/domain/parser"
@@ -1094,7 +1093,7 @@ func (s *Service) hasTargetSingle(ctx context.Context, matches *releaseMatcher, 
 		if parsed.SeasonPack || len(parsed.Episodes) != 1 || !resolved.match(ep).Matched || s.skipCandidateFor(ctx, ep.MediaItemID(), r) {
 			continue
 		}
-		if !decision.Decide(memory.judge(r, parsed, ep), ep, profile).Accepted || !profile.Met(parsed.Quality, true) {
+		if rel := memory.judge(r, parsed, ep); !memory.decide(rel, r.Title, ep, profile).Accepted || !profile.Met(rel.Quality, true) {
 			continue
 		}
 		if _, bad := sizeImplausible(parsed.Quality, r, s.db.ItemRuntime(ctx, ep.Item)); !bad {
@@ -1220,11 +1219,12 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 		}
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%d|%s|%s|%s", r.IndexerID, r.GUID, r.Title, r.DownloadURL)))
 		key := acquisitionplan.CandidateKey(fmt.Sprintf("%x", hash[:16]))
-		class := quality.Rank(parsed.Quality)
-		if profile.Met(parsed.Quality, true) {
+		q := memory.judge(r, parsed, w).Quality
+		class := quality.Rank(q)
+		if profile.Met(q, true) {
 			class = acquisitionplan.TargetMet
 		}
-		c := acquisitionplan.Candidate{Key: key, Pack: isPack, Pref: acquisitionplan.Preference{Class: class, QualityRank: quality.Rank(parsed.Quality), FormatScore: format.Score(r.Title, formats), HDRRank: profile.HDRRank(parsed.HDR.Tier())}, SizeBytes: r.Size, SizeKnown: r.Size > 0, Protocol: r.Protocol, Seeders: r.Seeders, SeedersKnown: r.SeedersKnown}
+		c := acquisitionplan.Candidate{Key: key, Pack: isPack, Pref: acquisitionplan.Preference{Class: class, QualityRank: quality.Rank(q), FormatScore: format.Score(r.Title, formats), HDRRank: profile.HDRRank(parsed.HDR.Tier())}, SizeBytes: r.Size, SizeKnown: r.Size > 0, Protocol: r.Protocol, Seeders: r.Seeders, SeedersKnown: r.SeedersKnown}
 		if isPack {
 			for _, e := range pack.Episodes {
 				c.Payload = append(c.Payload, acquisitionplan.EpisodeKey(e.EpisodeID))
@@ -1238,7 +1238,7 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 				continue
 			}
 			rel := memory.judge(r, parsed, e)
-			named := decision.Decide(rel, e, profile)
+			named := memory.decide(rel, r.Title, e, profile)
 			if !named.Accepted && !named.Measurable {
 				continue
 			}
@@ -1540,7 +1540,7 @@ func (s *Service) enqueueRSSSeason(ctx context.Context, ep domain.EpisodeWantabl
 				if !p.SeasonPack && (p.Season != ep.Season || !slices.Contains(p.Episodes, ep.Episode)) {
 					continue
 				}
-				if !decision.Decide(memory.judge(known, p, ep), ep, profile).Accepted {
+				if !memory.decide(memory.judge(known, p, ep), known.Title, ep, profile).Accepted {
 					continue
 				}
 				class := quality.Rank(p.Quality)
