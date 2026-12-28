@@ -806,7 +806,7 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 			if rel.HDR.Measured {
 				c.MeasuredHDR = &CandidateHDR{Tier: rel.HDR.Tier, Label: rel.HDR.Tier.Label(), Measured: true}
 			}
-			d := memory.decide(rel, r.Title, target, profile)
+			d := memory.decide(rel, r, target, profile)
 			c.Accepted = d.Accepted
 			c.IsUpgrade = d.IsUpgrade
 			c.Rejections = d.Rejections

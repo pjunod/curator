@@ -993,7 +993,7 @@ func (s *Service) regradeReplacementPacks(ctx context.Context, op sqlite.Replace
 		if !matched.Matched {
 			candidate.Rejections = []decision.Rejection{{Code: matched.Code, Reason: matched.Reason}}
 		} else {
-			verdict := memory.decide(memory.judge(candidate.Release, parsed, want), candidate.Release.Title, want, profile)
+			verdict := memory.decide(memory.judge(candidate.Release, parsed, want), candidate.Release, want, profile)
 			candidate.Accepted, candidate.IsUpgrade, candidate.Rejections = verdict.Accepted, verdict.IsUpgrade, verdict.Rejections
 			candidate.measurable, candidate.unproven = verdict.Measurable && blacklistReason == "", verdict.HDRUnproven
 		}

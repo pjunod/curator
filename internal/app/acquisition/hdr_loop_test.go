@@ -382,19 +382,20 @@ func TestARunnerDeliveryIsRemembered(t *testing.T) {
 // was made under, and a pack is spent only when every episode is.
 func TestAReleaseIsSpentOnlyForTheStateItWasTriedIn(t *testing.T) {
 	const title = "Loop.Show.S02.1080p.BluRay.x264-GRP"
+	rel := ports.Release{Title: title, Indexer: "idx", GUID: "g"}
 	profile := bestProfile()
 	have := quality.Quality{Source: quality.SourceWEBDL, Resolution: 1080}
 	ep := func(n int) domain.EpisodeWantable {
 		return domain.EpisodeWantable{Item: 1, Season: 2, Episode: n, Mon: true, Have: &have, Verified: true, HDR: hdr.TierSDR}
 	}
 	m := releaseMemory{outcomes: map[releaseOutcomeKey]string{
-		{0, normalizeRelease(title), 2, 1}: standing(ep(1), profile)}}
-	if !m.spent(title, ep(1), profile) {
+		{0, normalizeRelease(title), "", 2, 1}: standing(ep(1), profile)}}
+	if !m.spent(rel, ep(1), profile) {
 		t.Fatal("the tried episode is not spent")
 	}
 	renamed := profile
 	renamed.Name, renamed.ID = "Other", 9
-	if !m.spent(title, ep(1), renamed) {
+	if !m.spent(rel, ep(1), renamed) {
 		t.Error("renaming the profile reopened the release")
 	}
 	stricter := profile
@@ -403,18 +404,18 @@ func TestAReleaseIsSpentOnlyForTheStateItWasTriedIn(t *testing.T) {
 	better.HDR, copied.Copy = hdr.TierHDR10, 4
 	season := domain.SeasonWantable{Item: 1, Season: 2, Episodes: []domain.EpisodeWantable{ep(1), ep(2)}}
 	for name, spent := range map[string]bool{
-		"other rules":   m.spent(title, ep(1), stricter),
-		"another file":  m.spent(title, better, profile),
-		"another copy":  m.spent(title, copied, profile),
-		"other episode": m.spent(title, ep(2), profile),
-		"half a season": m.spent(title, season, profile),
+		"other rules":   m.spent(rel, ep(1), stricter),
+		"another file":  m.spent(rel, better, profile),
+		"another copy":  m.spent(rel, copied, profile),
+		"other episode": m.spent(rel, ep(2), profile),
+		"half a season": m.spent(rel, season, profile),
 	} {
 		if spent {
 			t.Errorf("%s: still spent", name)
 		}
 	}
-	m.outcomes[releaseOutcomeKey{0, normalizeRelease(title), 2, 2}] = standing(ep(2), profile)
-	if !m.spent(title, season, profile) {
+	m.outcomes[releaseOutcomeKey{0, normalizeRelease(title), "", 2, 2}] = standing(ep(2), profile)
+	if !m.spent(rel, season, profile) {
 		t.Error("a pack tried for every episode is not spent")
 	}
 }
@@ -456,6 +457,11 @@ func TestProbeSlotsGoToReleasesThatMayAnswer(t *testing.T) {
 	}
 	if order, _, _ = c.order(rs, 1, now.Add(2*probeCacheTTL)); fmt.Sprint(order) != "[0 1 2]" {
 		t.Fatalf("a day later the order is %v", order)
+	}
+	// A head nobody could read is no answer worth a slot either.
+	c.put(rs[2], &ProbeEvidence{Status: ProbeUnavailable, Reason: ports.ProbeUnreadable}, now)
+	if order, _, _ = c.order(rs, 1, now); order[0] != 1 || len(c.failed) != 2 {
+		t.Fatalf("order %v, failed %v; want the unreadable post among the last", order, c.failed)
 	}
 }
 
@@ -507,5 +513,52 @@ func TestAReplacementWaitsForItsMeasurement(t *testing.T) {
 		if len(client.added) != tc.grabs {
 			t.Errorf("%s: grabbed %v, want %d", tc.head, client.added, tc.grabs)
 		}
+	}
+}
+
+// A runt placed where there was nothing leaves the title wanted, and its bytes
+// place again without a refusal every time. That post is spent after one try;
+// the same release from another post is not.
+func TestARuntIsNotFetchedAgainButAnotherPostIs(t *testing.T) {
+	ctx := context.Background()
+	const title = "Title.2021.1080p.BluRay.x264-GRP"
+	post := func(guid string) ports.Release {
+		return ports.Release{Title: title, DownloadURL: "magnet:" + guid, GUID: guid, Indexer: "idx", IndexerID: 1, Protocol: "torrent", Seeders: 9, Size: 12 << 30}
+	}
+	client := &probingClient{}
+	svc, db, id := preflightSetup(t, []ports.Release{post("a")}, client, bestProfile())
+	if _, err := db.AddDownloadClient(ctx, ports.ClientConfig{Type: "qbittorrent", Name: "qb", URL: "http://qb", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.W.ExecContext(ctx, `UPDATE media_items SET runtime=120`); err != nil {
+		t.Fatal(err)
+	}
+	payload := t.TempDir()
+	round := func() {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(payload, title+".mkv"), corpusFile(t, wholeCorpus1080), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		svc.InvalidateWanted()
+		if _, err := svc.AutoSearchItem(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		client.statuses = []ports.DownloadStatus{{Handle: "h1", Name: title, State: ports.StateCompleted, Progress: 1, SavePath: payload}}
+		if err := svc.RefreshQueue(ctx); err != nil {
+			t.Fatal(err)
+		}
+		client.statuses = nil
+	}
+	round()
+	round()
+	if len(client.added) != 1 {
+		t.Fatalf("grabbed %v; the runt was fetched again", client.added)
+	}
+	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer {
+		return fakeIndexer{releases: []ports.Release{post("a"), post("b")}}
+	}
+	round()
+	if len(client.added) != 2 || client.added[1] != "magnet:b" {
+		t.Fatalf("grabbed %v, want the other post tried", client.added)
 	}
 }

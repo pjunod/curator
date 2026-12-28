@@ -1093,7 +1093,7 @@ func (s *Service) hasTargetSingle(ctx context.Context, matches *releaseMatcher, 
 		if parsed.SeasonPack || len(parsed.Episodes) != 1 || !resolved.match(ep).Matched || s.skipCandidateFor(ctx, ep.MediaItemID(), r) {
 			continue
 		}
-		if rel := memory.judge(r, parsed, ep); !memory.decide(rel, r.Title, ep, profile).Accepted || !profile.Met(rel.Quality, true) {
+		if rel := memory.judge(r, parsed, ep); !memory.decide(rel, r, ep, profile).Accepted || !profile.Met(rel.Quality, true) {
 			continue
 		}
 		if _, bad := sizeImplausible(parsed.Quality, r, s.db.ItemRuntime(ctx, ep.Item)); !bad {
@@ -1238,7 +1238,7 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 				continue
 			}
 			rel := memory.judge(r, parsed, e)
-			named := memory.decide(rel, r.Title, e, profile)
+			named := memory.decide(rel, r, e, profile)
 			if !named.Accepted && !named.Measurable {
 				continue
 			}
@@ -1540,7 +1540,7 @@ func (s *Service) enqueueRSSSeason(ctx context.Context, ep domain.EpisodeWantabl
 				if !p.SeasonPack && (p.Season != ep.Season || !slices.Contains(p.Episodes, ep.Episode)) {
 					continue
 				}
-				if !memory.decide(memory.judge(known, p, ep), known.Title, ep, profile).Accepted {
+				if !memory.decide(memory.judge(known, p, ep), known, ep, profile).Accepted {
 					continue
 				}
 				class := quality.Rank(p.Quality)

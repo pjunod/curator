@@ -52,8 +52,8 @@ const (
 type probeCache struct {
 	mu      sync.Mutex
 	entries map[string]probeCacheEntry
-	// failed is when a release's probe last went unanswered. That says nothing
-	// about the release, so it is asked again, after the ones not asked yet:
+	// failed is when a release's probe last said nothing about the release: no
+	// answer, or a head nobody could read. It is asked again, after the ones not asked yet:
 	// a post that always times out must not hold a slot from the rest.
 	failed map[string]time.Time
 }
@@ -84,7 +84,7 @@ func (c *probeCache) get(r ports.Release, now time.Time) *ProbeEvidence {
 func (c *probeCache) put(r ports.Release, ev *ProbeEvidence, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !ev.answered() {
+	if !ev.measured() && !ev.aboutRelease() {
 		if c.failed == nil || len(c.failed) >= probeCacheMax {
 			c.failed = map[string]time.Time{}
 		}
@@ -92,9 +92,6 @@ func (c *probeCache) put(r ports.Release, ev *ProbeEvidence, now time.Time) {
 		return
 	}
 	delete(c.failed, probeKey(r))
-	if !ev.measured() && !ev.aboutRelease() {
-		return
-	}
 	if c.entries == nil {
 		c.entries = map[string]probeCacheEntry{}
 	}
@@ -408,7 +405,7 @@ func (s *Service) preflightCandidates(ctx context.Context, out []Candidate, item
 				m := measuredHDR(ev)
 				c.MeasuredHDR = &m
 			}
-			d := memory.decide(rel, c.Release.Title, target, profile)
+			d := memory.decide(rel, c.Release, target, profile)
 			c.Accepted, c.IsUpgrade, c.Rejections, c.measurable, c.unproven = d.Accepted, d.IsUpgrade, d.Rejections, false, d.HDRUnproven
 			continue
 		}
@@ -581,7 +578,7 @@ func (s *Service) preflightPlan(ctx context.Context, profile quality.Profile, ca
 				case ev.measured():
 					s.recordDiscMaster(ctx, itemID, ev)
 					r, p := releases[c.Key], parsed[c.Key]
-					if !judged && !memory.decide(memory.judgeProbed(r, p, wants[c.Key], ev), r.Title, wants[c.Key], profile).Accepted {
+					if !judged && !memory.decide(memory.judgeProbed(r, p, wants[c.Key], ev), r, wants[c.Key], profile).Accepted {
 						drop[i] = true
 						continue
 					}
@@ -589,7 +586,7 @@ func (s *Service) preflightPlan(ctx context.Context, profile quality.Profile, ca
 						// Judge each episode on what the release measured.
 						kept := c.Eligible[:0]
 						for _, k := range c.Eligible {
-							if ep, ok := byEp[k]; ok && memory.decide(memory.judgeProbed(r, p, ep, ev), r.Title, ep, profile).Accepted {
+							if ep, ok := byEp[k]; ok && memory.decide(memory.judgeProbed(r, p, ep, ev), r, ep, profile).Accepted {
 								kept = append(kept, k)
 							}
 						}

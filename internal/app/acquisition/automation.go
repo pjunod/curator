@@ -202,7 +202,7 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 					}
 					memories[w.MediaItemID()] = memory
 				}
-				if named = memory.decide(memory.judge(r, p, w), r.Title, w, profile); !named.Accepted && !named.Measurable {
+				if named = memory.decide(memory.judge(r, p, w), r, w, profile); !named.Accepted && !named.Measurable {
 					continue
 				}
 				if why, bad := sizeImplausible(p.Quality, r, runtimes.of(ctx, s, w)); bad {
@@ -262,7 +262,7 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 					continue
 				}
 				known := memory.judge(r, p, fresh)
-				named = memory.decide(known, r.Title, fresh, freshProfile)
+				named = memory.decide(known, r, fresh, freshProfile)
 				if !named.Accepted && !named.Measurable {
 					unlock()
 					continue
@@ -684,7 +684,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 						continue
 					}
 					rel := memory.judge(release, parsed, w)
-					if !memory.decide(rel, release.Title, w, profile).Accepted {
+					if !memory.decide(rel, release, w, profile).Accepted {
 						continue
 					}
 					if _, bad := sizeImplausible(parsed.Quality, release, runtime); bad {
@@ -780,7 +780,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 		}
 		tally.Matched++
 		rel := memory.judge(r, p, w)
-		d := memory.decide(rel, r.Title, w, profile)
+		d := memory.decide(rel, r, w, profile)
 		if !d.Accepted && !d.Measurable {
 			if len(d.Rejections) > 0 {
 				refused.add(d.Rejections[0].Code, d.Rejections[0].Reason)
@@ -838,7 +838,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 				s.recordDiscMaster(ctx, w.MediaItemID(), ev)
 				switch {
 				case ev.measured():
-					if d := memory.decide(memory.judgeProbed(c.r, c.p, w, ev), c.r.Title, w, profile); !d.Accepted {
+					if d := memory.decide(memory.judgeProbed(c.r, c.p, w, ev), c.r, w, profile); !d.Accepted {
 						s.log.Info("auto search: declined on the measured HDR", "release", c.r.Title, "tier", string(ev.Tier))
 						if len(d.Rejections) > 0 {
 							refused.add(d.Rejections[0].Code, d.Rejections[0].Reason)

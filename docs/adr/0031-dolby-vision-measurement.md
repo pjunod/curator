@@ -344,8 +344,9 @@ measured SDR and placed nothing, and nothing remembered that:
   row holds a digest of that state, so losing or replacing the file, or
   changing the profile, lets the release be judged afresh. A refusal that is
   not about the release (an unverified file in the way, a newer attempt, a full
-  disk, a transfer cut short) records nothing. A placed file that refutes
-  itself records nothing either: one more try is fair.
+  disk, a transfer cut short) records nothing. A file that refutes itself speaks
+  for its own indexer post, not for the release name: another post of the same
+  release may be whole.
 - **Every automatic decision reads a release through that store**, the
   dispatch of an admitted season plan included. Dispatch used to judge the
   name alone, so a release only a measurement had accepted was admitted and
@@ -353,7 +354,7 @@ measured SDR and placed nothing, and nothing remembered that:
 - **A season search probes past the profile's limit** by at most one release
   per episode that the best few do not cover; otherwise a season of
   single-episode releases would leave the later episodes waiting.
-- **A probe that did not answer goes to the back of the queue** for a day, and
+- **A probe that did not answer, or a head nobody could read, goes to the back of the queue** for a day, and
   a post whose answer is still cached takes no slot. Otherwise a few dead posts
   at the top would keep every slot, and the releases below them would wait for
   a measurement that never comes.

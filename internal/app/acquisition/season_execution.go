@@ -97,7 +97,7 @@ func (s *Service) dispatchPlan(ctx context.Context, id int64) error {
 				return e
 			}
 			// Judged as it was admitted: on what it measured, when it was.
-			if !memory.decide(memory.judge(downloadRelease(dl, payload.URL), parser.Parse(dl.ReleaseTitle), w), dl.ReleaseTitle, w, profile).Accepted {
+			if !memory.decide(memory.judge(downloadRelease(dl, payload.URL), parser.Parse(dl.ReleaseTitle), w), downloadRelease(dl, payload.URL), w, profile).Accepted {
 				return s.settleSeasonPlan(ctx, p, rows, "needs_replan")
 			}
 		}

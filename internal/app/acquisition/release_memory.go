@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/decision"
@@ -31,7 +32,7 @@ type releaseMemory struct {
 
 type releaseOutcomeKey struct {
 	copyID          int64
-	release         string
+	release, post   string // post "" = the release name
 	season, episode int
 }
 
@@ -93,7 +94,7 @@ func (s *Service) releaseMemory(ctx context.Context, itemID int64) (releaseMemor
 		m.facts[releaseMemoryKey{r.ReleaseKey, r.PostKey, r.Season, r.Episode}] = releaseFacts{r.Tier, r.Resolution}
 	}
 	for _, o := range outcomes {
-		m.outcomes[releaseOutcomeKey{o.CopyID, o.ReleaseKey, o.Season, o.Episode}] = o.Standing
+		m.outcomes[releaseOutcomeKey{o.CopyID, o.ReleaseKey, o.PostKey, o.Season, o.Episode}] = o.Standing
 	}
 	return m, nil
 }
@@ -101,17 +102,17 @@ func (s *Service) releaseMemory(ctx context.Context, itemID int64) (releaseMemor
 // decide is the decision engine's verdict on a release seen through the
 // memory: a release already imported for exactly this state of the library
 // and the profile has nothing more to give, whatever its name says.
-func (m releaseMemory) decide(rel decision.Release, title string, w domain.Wantable, profile quality.Profile) decision.Decision {
+func (m releaseMemory) decide(rel decision.Release, r ports.Release, w domain.Wantable, profile quality.Profile) decision.Decision {
 	d := decision.Decide(rel, w, profile)
-	if (d.Accepted || d.Measurable) && m.spent(title, w, profile) {
+	if (d.Accepted || d.Measurable) && m.spent(r, w, profile) {
 		return decision.Decision{Rejections: []decision.Rejection{{Code: decision.CodeNotAnUpgrade,
 			Reason: "this release was already imported here and gained nothing, and neither the library nor the profile has changed since"}}}
 	}
 	return d
 }
 
-func (m releaseMemory) spent(title string, w domain.Wantable, profile quality.Profile) bool {
-	key := releaseOutcomeKey{copyID: domain.WantableCopy(w), release: normalizeRelease(title), season: sqlite.WholeRelease, episode: sqlite.WholeRelease}
+func (m releaseMemory) spent(r ports.Release, w domain.Wantable, profile quality.Profile) bool {
+	key := releaseOutcomeKey{copyID: domain.WantableCopy(w), release: normalizeRelease(r.Title), season: sqlite.WholeRelease, episode: sqlite.WholeRelease}
 	switch t := w.(type) {
 	case domain.MovieWantable:
 	case domain.EpisodeWantable:
@@ -119,7 +120,7 @@ func (m releaseMemory) spent(title string, w domain.Wantable, profile quality.Pr
 	case domain.SeasonWantable:
 		// A pack is spent only when it is for every episode it would serve.
 		for _, e := range t.Episodes {
-			if !m.spent(title, e, profile) {
+			if !m.spent(r, e, profile) {
 				return false
 			}
 		}
@@ -127,8 +128,24 @@ func (m releaseMemory) spent(title string, w domain.Wantable, profile quality.Pr
 	default:
 		return false
 	}
-	held, ok := m.outcomes[key]
-	return ok && held == standing(w, profile)
+	byName, named := m.outcomes[key]
+	key.post = outcomePost(r)
+	byPost, posted := m.outcomes[key]
+	if !named && !posted {
+		return false
+	}
+	now := standing(w, profile)
+	return named && byName == now || posted && byPost == now
+}
+
+// outcomePost names the indexer post an outcome speaks for. The size is left
+// out: a download's follows what its client reports. Without a GUID the post
+// cannot be told from another once downloaded, and the name stands for it.
+func outcomePost(r ports.Release) string {
+	if r.GUID == "" {
+		return ""
+	}
+	return r.Indexer + "\x00" + r.GUID
 }
 
 // standing digests what a release is judged against: the file held, as it was
@@ -226,6 +243,9 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 	if dl.Indexer == "" || dl.ReleaseTitle == "" || (item.Kind != domain.KindMovie && item.Kind != domain.KindSeries) {
 		return
 	}
+	// A cancelled import still learned what it judged.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	type slot struct{ season, episode int }
 	slots := func(f delivery) []slot {
 		if item.Kind == domain.KindMovie {
@@ -241,14 +261,26 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 	// The largest file is the picture; an extra beside it speaks for nothing.
 	files = slices.Clone(files)
 	slices.SortStableFunc(files, func(a, b delivery) int { return cmp.Compare(b.size, a.size) })
-	seen, judged := map[slot]bool{}, map[slot]bool{}
+	type outcome struct {
+		slot
+		post string
+	}
+	seen, judged := map[slot]bool{}, map[outcome]bool{}
+	post := outcomePost(downloadRelease(dl, ""))
 	for _, f := range files {
 		// A file that refutes itself or the title's runtime does not say what
-		// the release's picture is. Placed, it leaves the title wanted, and
-		// one more try is fair; refused, it is a release of no use here.
+		// the release's picture is, only that this post delivers no use: the
+		// same release from another post may be whole.
 		_, implausible := mediainfo.Check(f.info, item.Runtime)
 		for _, at := range slots(f) {
-			judged[at] = judged[at] || f.noGain || (f.placed && !implausible)
+			// A file of two episodes refused for one is refused for both: it
+			// cannot be split, so a pack must not be fetched again for the other.
+			switch {
+			case implausible && (f.placed || f.noGain):
+				judged[outcome{at, post}] = true
+			case f.placed || f.noGain:
+				judged[outcome{at, ""}] = true
+			}
 			if seen[at] {
 				continue
 			}
@@ -268,13 +300,10 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 		}
 		cp = &c
 	}
-	for at, ok := range judged {
-		if !ok {
-			continue
-		}
+	for at := range judged {
 		w, err := s.targetCopy(ctx, item, max(at.season, 0), max(at.episode, 0), cp)
 		if err == nil {
-			err = s.db.RecordReleaseOutcome(ctx, sqlite.ReleaseOutcome{MediaItemID: item.ID, CopyID: copyID, ReleaseKey: release,
+			err = s.db.RecordReleaseOutcome(ctx, sqlite.ReleaseOutcome{MediaItemID: item.ID, CopyID: copyID, ReleaseKey: release, PostKey: at.post,
 				Season: at.season, Episode: at.episode, Standing: standing(w, profile)})
 		}
 		if err != nil {
