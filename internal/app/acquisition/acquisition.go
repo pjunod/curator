@@ -757,6 +757,10 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 
 	formats, _ := s.db.ListCustomFormats(ctx)
 	runtimeMin := item.Runtime
+	memory, err := s.releaseMemory(ctx, itemID)
+	if err != nil {
+		return nil, status, err
+	}
 	now := time.Now()
 	matches, err := s.releaseMatcher(ctx, now)
 	if err != nil {
@@ -793,7 +797,11 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 				Reason: match.Reason,
 			}}
 		} else {
-			d := decision.Decide(releaseOf(p), target, profile)
+			rel := memory.judge(r, p, target)
+			if rel.HDR.Measured {
+				c.MeasuredHDR = &CandidateHDR{Tier: rel.HDR.Tier, Label: rel.HDR.Tier.Label(), Measured: true}
+			}
+			d := decision.Decide(rel, target, profile)
 			c.Accepted = d.Accepted
 			c.IsUpgrade = d.IsUpgrade
 			c.Rejections = d.Rejections
@@ -811,7 +819,7 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 
 	sortCandidates(out, profile)
 	if top, bytes, ok := profile.Probes(); ok {
-		s.preflightCandidates(ctx, out, item, target, profile, top, bytes)
+		s.preflightCandidates(ctx, out, item, target, profile, memory, top, bytes)
 		sortCandidates(out, profile)
 	}
 	return out, status, nil

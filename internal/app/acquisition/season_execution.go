@@ -84,6 +84,10 @@ func (s *Service) dispatchPlan(ctx context.Context, id int64) error {
 		if payload.Category != cfg.Category || (payload.ClientFingerprint != "" && payload.ClientFingerprint != clientFingerprint(cfg)) {
 			return s.settleSeasonPlan(ctx, p, rows, "needs_replan")
 		}
+		memory, err := s.releaseMemory(ctx, dl.MediaItemID)
+		if err != nil {
+			return err
+		}
 		for _, want := range dl.WantableIDs {
 			w, e := s.wantableFromID(ctx, want)
 			if e != nil {
@@ -93,7 +97,8 @@ func (s *Service) dispatchPlan(ctx context.Context, id int64) error {
 			if e != nil {
 				return e
 			}
-			if !decision.Decide(releaseOf(parser.Parse(dl.ReleaseTitle)), w, profile).Accepted {
+			// Judged as it was admitted: on what it measured, when it was.
+			if !decision.Decide(memory.judge(downloadRelease(dl), parser.Parse(dl.ReleaseTitle), w), w, profile).Accepted {
 				return s.settleSeasonPlan(ctx, p, rows, "needs_replan")
 			}
 		}

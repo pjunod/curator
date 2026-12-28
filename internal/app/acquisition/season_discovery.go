@@ -15,6 +15,7 @@ import (
 	"github.com/pjunod/monarr/internal/domain/acquisitionplan"
 	"github.com/pjunod/monarr/internal/domain/decision"
 	"github.com/pjunod/monarr/internal/domain/format"
+	"github.com/pjunod/monarr/internal/domain/hdr"
 	"github.com/pjunod/monarr/internal/domain/parser"
 	"github.com/pjunod/monarr/internal/domain/quality"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
@@ -1083,13 +1084,17 @@ func allowanceSpent(err error) bool {
 }
 
 func (s *Service) hasTargetSingle(ctx context.Context, matches *releaseMatcher, rs []ports.Release, ep domain.EpisodeWantable, profile quality.Profile) bool {
+	memory, err := s.releaseMemory(ctx, ep.Item)
+	if err != nil {
+		return false // unknown supply is not supply: the search goes on
+	}
 	for _, r := range rs {
 		resolved := matches.resolve(r)
 		parsed := resolved.parsed
 		if parsed.SeasonPack || len(parsed.Episodes) != 1 || !resolved.match(ep).Matched || s.skipCandidateFor(ctx, ep.MediaItemID(), r) {
 			continue
 		}
-		if !decision.Decide(releaseOf(parsed), ep, profile).Accepted || !profile.Met(parsed.Quality, true) {
+		if !decision.Decide(memory.judge(r, parsed, ep), ep, profile).Accepted || !profile.Met(parsed.Quality, true) {
 			continue
 		}
 		if _, bad := sizeImplausible(parsed.Quality, r, s.db.ItemRuntime(ctx, ep.Item)); !bad {
@@ -1170,6 +1175,13 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 	// one (decision.CodeHDRUnmeasured). preflightPlan keeps them only when
 	// the probe measures the upgrade.
 	unsure := map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey{}
+	// unproven holds the episodes it is an upgrade for only if the HDR its
+	// name states is true (decision.HDRUnproven).
+	unproven := map[acquisitionplan.CandidateKey][]acquisitionplan.EpisodeKey{}
+	memory, err := s.releaseMemory(ctx, item.ID)
+	if err != nil {
+		return tally, err
+	}
 	for _, r := range p.Releases {
 		excluded := false
 		for _, sc := range p.Scopes {
@@ -1220,11 +1232,13 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 		} else {
 			c.Payload = []acquisitionplan.EpisodeKey{acquisitionplan.EpisodeKey(w.(domain.EpisodeWantable).EpisodeID)}
 		}
+		var releaseHDR []hdr.Evidence // of the release, per eligible episode
 		for _, e := range targets {
 			if !isPack && e.ID() != w.ID() {
 				continue
 			}
-			named := decision.Decide(releaseOf(parsed), e, profile)
+			rel := memory.judge(r, parsed, e)
+			named := decision.Decide(rel, e, profile)
 			if !named.Accepted && !named.Measurable {
 				continue
 			}
@@ -1262,6 +1276,10 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 			}
 			if completed {
 				c.Eligible = append(c.Eligible, acquisitionplan.EpisodeKey(e.EpisodeID))
+				releaseHDR = append(releaseHDR, rel.HDR)
+				if named.HDRUnproven {
+					unproven[key] = append(unproven[key], acquisitionplan.EpisodeKey(e.EpisodeID))
+				}
 				if !named.Accepted {
 					unsure[key] = append(unsure[key], acquisitionplan.EpisodeKey(e.EpisodeID))
 				}
@@ -1269,6 +1287,11 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 		}
 		if len(c.Eligible) == 0 {
 			continue
+		}
+		// Already measured, and the same for every episode it would serve:
+		// it ranks on that and needs no probe.
+		if first := releaseHDR[0]; first.Measured && !slices.ContainsFunc(releaseHDR, func(e hdr.Evidence) bool { return e != first }) {
+			c.Pref.HDRRank, c.Pref.HDRMeasured = profile.HDRRank(first.Tier), true
 		}
 		in.Candidates = append(in.Candidates, c)
 		releases[key] = r
@@ -1278,7 +1301,7 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 	}
 	// Season packs and singles are measured before the plan is built, as a
 	// single-title search measures before it chooses (ADR 0031 §6).
-	in.Candidates = s.preflightPlan(ctx, profile, in.Candidates, releases, parsedOf, wantOf, unsure, byEp, item.ID)
+	in.Candidates = s.preflightPlan(ctx, profile, in.Candidates, releases, parsedOf, wantOf, unsure, unproven, memory, byEp, item.ID)
 	plan, err := acquisitionplan.Build(in)
 	if err != nil {
 		return tally, err
@@ -1498,8 +1521,12 @@ func discoveryFingerprint(pack domain.SeasonWantable, profile quality.Profile, t
 	return fmt.Sprintf("%x", sum)
 }
 func (s *Service) enqueueRSSSeason(ctx context.Context, ep domain.EpisodeWantable, r ports.Release, profile quality.Profile) error {
+	memory, err := s.releaseMemory(ctx, ep.Item)
+	if err != nil {
+		return err
+	}
 	var payload string
-	err := s.db.R.QueryRowContext(ctx, `SELECT payload FROM jobs WHERE kind=? AND dedupe_key=? ORDER BY id DESC LIMIT 1`, SeasonSearchJobKind, seasonJobKey(ep.Item, ep.Copy, ep.Season)).Scan(&payload)
+	err = s.db.R.QueryRowContext(ctx, `SELECT payload FROM jobs WHERE kind=? AND dedupe_key=? ORDER BY id DESC LIMIT 1`, SeasonSearchJobKind, seasonJobKey(ep.Item, ep.Copy, ep.Season)).Scan(&payload)
 	if err == nil {
 		var old seasonCheckpoint
 		if json.Unmarshal([]byte(payload), &old) == nil {
@@ -1513,7 +1540,7 @@ func (s *Service) enqueueRSSSeason(ctx context.Context, ep domain.EpisodeWantabl
 				if !p.SeasonPack && (p.Season != ep.Season || !slices.Contains(p.Episodes, ep.Episode)) {
 					continue
 				}
-				if !decision.Decide(releaseOf(p), ep, profile).Accepted {
+				if !decision.Decide(memory.judge(known, p, ep), ep, profile).Accepted {
 					continue
 				}
 				class := quality.Rank(p.Quality)

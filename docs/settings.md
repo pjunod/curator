@@ -682,9 +682,11 @@ runs on imported files. That is how FEL is told from MEL, and a mislabelled
 profile 5 from 8.1, before anything downloads. The settings:
 
 - **Probe top candidates**: 3, 5 (default) or 10, the most: each probe
-  fetches the release's NZB from the indexer. What a probe learns about a
-  release is remembered for a day, so repeated searches do not probe it
-  again. RSS grabs and season plans are probed too.
+  fetches the release's NZB from the indexer. A season search also probes
+  one release for each episode the best few do not cover. RSS grabs are
+  probed too. What a release *measured* is remembered for the title and
+  overrides its name from then on; why one could not be read is remembered
+  for a day.
 - **Bytes per probe**: 4 MB reads the container headers and the first frame,
   where the Dolby Vision RPU lives; 1 MB reads headers only (profile and
   layers, not FEL versus MEL).
@@ -692,6 +694,9 @@ profile 5 from 8.1, before anything downloads. The settings:
   missing articles or no media file either ranks by its name below every
   measured release (default) or is skipped. A probe that could not run at
   all (Runner or its news servers did not answer) never skips a release.
+  The exception is an upgrade that rests on the HDR in the name, such as
+  "HDR" over a file measured SDR: when Runner did not answer, it waits for
+  the next search, and you keep the file you have.
 
 **Derive order from device.** With a plurx connection under Notifications,
 Curator can read what each of the household's signed-in playback devices

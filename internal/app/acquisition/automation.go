@@ -191,6 +191,15 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 				if !named.Accepted && !named.Measurable {
 					continue
 				}
+				// The name is worth a look; what the release is known to
+				// measure decides, or a sync would take it again every time.
+				memory, err := s.releaseMemory(ctx, w.MediaItemID())
+				if err != nil {
+					return err
+				}
+				if named = decision.Decide(memory.judge(r, p, w), w, profile); !named.Accepted && !named.Measurable {
+					continue
+				}
 				if why, bad := sizeImplausible(p.Quality, r, runtimes.of(ctx, s, w)); bad {
 					s.log.Info("rss: declined on size", "release", r.Title, "why", why.Reason)
 					continue
@@ -241,18 +250,21 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 					unlock()
 					continue
 				}
-				named = decision.Decide(releaseOf(p), fresh, freshProfile)
+				known := memory.judge(r, p, fresh)
+				named = decision.Decide(known, fresh, freshProfile)
 				if !named.Accepted && !named.Measurable {
 					unlock()
 					continue
 				}
 				// RSS grabs are measured like searched ones (ADR 0031 §6),
 				// and a name that can only suggest an HDR upgrade is grabbed
-				// only on a measurement.
-				if ok, why := s.preflightOne(ctx, fresh, freshProfile, r, p, named); !ok {
-					unlock()
-					s.log.Info("rss: declined on pre-flight", "release", r.Title, "why", why.Reason)
-					continue
+				// only on a measurement. One already measured is decided.
+				if !known.HDR.Measured {
+					if ok, why := s.preflightOne(ctx, fresh, freshProfile, r, p, named); !ok {
+						unlock()
+						s.log.Info("rss: declined on pre-flight", "release", r.Title, "why", why.Reason)
+						continue
+					}
 				}
 				evidence := matchEvidence(p, fresh, r, match)
 				id, err := s.autoGrab(ctx, fresh, r, evidence)
@@ -623,6 +635,10 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 	if err != nil {
 		return tally, err
 	}
+	memory, err := s.releaseMemory(ctx, w.MediaItemID())
+	if err != nil {
+		return tally, err
+	}
 
 	var (
 		mu       sync.Mutex
@@ -656,7 +672,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 					if !resolved.match(w).Matched {
 						continue
 					}
-					if !decision.Decide(releaseOf(parsed), w, profile).Accepted {
+					if !decision.Decide(memory.judge(release, parsed, w), w, profile).Accepted {
 						continue
 					}
 					if _, bad := sizeImplausible(parsed.Quality, release, runtime); bad {
@@ -694,6 +710,9 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 		// its name, kept for pre-flight to measure, and dropped with this
 		// reason unless a measurement accepts it.
 		refusal *decision.Rejection
+		// unproven is set while an accepted release is an upgrade only if
+		// its named HDR is true (decision.HDRUnproven).
+		unproven bool
 	}
 	better := func(a, b *scored) bool { // is a strictly better than b
 		if ep, ok := w.(domain.EpisodeWantable); ok {
@@ -748,7 +767,8 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			continue
 		}
 		tally.Matched++
-		d := decision.Decide(releaseOf(p), w, profile)
+		rel := memory.judge(r, p, w)
+		d := decision.Decide(rel, w, profile)
 		if !d.Accepted && !d.Measurable {
 			if len(d.Rejections) > 0 {
 				refused.add(d.Rejections[0].Code, d.Rejections[0].Reason)
@@ -765,7 +785,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			tally.OverBudget++
 			continue
 		}
-		c := &scored{r: r, p: p, q: p.Quality, hdr: hdr.Claimed(p.HDR), score: format.Score(r.Title, formats), evidence: matchEvidence(p, w, r, match)}
+		c := &scored{r: r, p: p, q: p.Quality, hdr: rel.HDR, score: format.Score(r.Title, formats), evidence: matchEvidence(p, w, r, match), unproven: d.HDRUnproven}
 		if !d.Accepted && len(d.Rejections) > 0 {
 			c.refusal = &d.Rejections[0]
 		}
@@ -782,7 +802,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			var picked []*scored
 			for _, unsure := range []bool{false, true} {
 				for _, c := range accepted {
-					if len(picked) < top && c.r.Protocol == ports.ProtocolUsenet && (c.refusal != nil) == unsure {
+					if len(picked) < top && c.r.Protocol == ports.ProtocolUsenet && !c.hdr.Measured && (c.refusal != nil) == unsure {
 						picked = append(picked, c)
 					}
 				}
@@ -791,17 +811,19 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			for i, c := range picked {
 				rels[i] = c.r
 			}
-			evidence := s.probeReleases(ctx, prober, rels, bytes)
+			evidence := s.probeReleases(ctx, prober, w.MediaItemID(), rels, bytes)
 			drop := map[*scored]bool{}
+			answered := map[*scored]bool{}
 			for i, c := range picked {
 				ev := evidence[i]
 				if ev == nil {
 					continue
 				}
+				answered[c] = ev.answered()
 				s.recordDiscMaster(ctx, w.MediaItemID(), ev)
 				switch {
 				case ev.measured():
-					if d := decision.Decide(measuredRelease(c.p, ev), w, profile); !d.Accepted {
+					if d := decision.Decide(memory.judgeProbed(c.r, c.p, w, ev), w, profile); !d.Accepted {
 						s.log.Info("auto search: declined on the measured HDR", "release", c.r.Title, "tier", string(ev.Tier))
 						if len(d.Rejections) > 0 {
 							refused.add(d.Rejections[0].Code, d.Rejections[0].Reason)
@@ -818,6 +840,14 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			}
 			kept := accepted[:0]
 			for _, c := range accepted {
+				// A probe could settle this one and has not: wait for it.
+				// What this search measured is remembered, so the next one
+				// measures further down the list.
+				if c.unproven && c.r.Protocol == ports.ProtocolUsenet && !c.hdr.Measured && !answered[c] && !drop[c] {
+					why := unprovenRejection(c.p)
+					refused.add(why.Code, why.Reason)
+					continue
+				}
 				if !drop[c] {
 					kept = append(kept, c)
 				}

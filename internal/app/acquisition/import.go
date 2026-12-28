@@ -675,6 +675,9 @@ func (s *Service) importDownloadFiles(ctx context.Context, dl sqlite.Download, s
 			result.Files = append(result.Files, outcome)
 			continue
 		}
+		if !handMade {
+			s.rememberImport(ctx, item, dl, p, measured)
+		}
 		var err error
 		var put placement
 		switch item.Kind {

@@ -976,6 +976,10 @@ func (s *Service) regradeReplacementPacks(ctx context.Context, op sqlite.Replace
 	if err != nil {
 		return nil, err
 	}
+	memory, err := s.releaseMemory(ctx, op.MediaItemID)
+	if err != nil {
+		return nil, err
+	}
 	for i := range candidates {
 		candidate := &candidates[i]
 		blacklistReason := candidate.BlacklistReason
@@ -988,7 +992,7 @@ func (s *Service) regradeReplacementPacks(ctx context.Context, op sqlite.Replace
 		if !matched.Matched {
 			candidate.Rejections = []decision.Rejection{{Code: matched.Code, Reason: matched.Reason}}
 		} else {
-			verdict := decision.Decide(releaseOf(parsed), want, profile)
+			verdict := decision.Decide(memory.judge(candidate.Release, parsed, want), want, profile)
 			candidate.Accepted, candidate.IsUpgrade, candidate.Rejections = verdict.Accepted, verdict.IsUpgrade, verdict.Rejections
 		}
 		if blacklistReason != "" {

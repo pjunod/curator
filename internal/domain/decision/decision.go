@@ -69,6 +69,12 @@ type Decision struct {
 	// (CodeHDRUnmeasured): the release is refused on its name, and a grab
 	// path that can probe measures it and decides again on what it is.
 	Measurable bool `json:"measurable,omitempty"`
+	// HDRUnproven marks an upgrade that stands only while the release is not
+	// SDR, on a release nobody has measured: a name stating HDR10 over an SDR
+	// file, or a better source over an HDR one. If the name is wrong the
+	// import gains nothing and the release looks like an upgrade again, so a
+	// grab path that can probe measures it first.
+	HDRUnproven bool `json:"hdrUnproven,omitempty"`
 }
 
 func rejected(code, format string, args ...any) Decision {
@@ -176,7 +182,9 @@ func Decide(r Release, w domain.Wantable, profile quality.Profile) Decision {
 		}
 		return rejected(CodeNotAnUpgrade, "%s", notAnUpgrade(q, r.HDR.Tier, current, currentHDR, profile))
 	}
-	return Decision{Accepted: true, IsUpgrade: true}
+	unproven := !r.HDR.Measured &&
+		!profile.Upgrade(q, r.Languages, hdr.Measure(hdr.TierSDR), current, verified, audio, currentHDR)
+	return Decision{Accepted: true, IsUpgrade: true, HDRUnproven: unproven}
 }
 
 // notAnUpgrade says why a release does not improve on what is on disk, naming
