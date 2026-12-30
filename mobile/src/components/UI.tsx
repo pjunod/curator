@@ -130,12 +130,13 @@ export function IconButton({ label, glyph, onPress }: { label: string; glyph: st
 
 export function Field(props: TextInputProps) {
   const theme = useTheme()
+  const marquee = useMarquee()
   return (
     <TextInput
       {...props}
       placeholderTextColor={theme.muted}
       selectionColor={theme.accent}
-      style={[styles.field, { color: theme.text, backgroundColor: theme.raised, borderColor: theme.border }, props.style]}
+      style={[styles.field, { color: theme.text, backgroundColor: theme.raised, borderColor: theme.border }, props.style, marquee && Platform.OS === 'android' && marqueeTarget()]}
     />
   )
 }

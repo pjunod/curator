@@ -1,7 +1,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../App'
-import { Button, Chip, Header } from '../components/UI'
+import { Button, Chip, Field, Header } from '../components/UI'
 import { MoreScreen } from './MoreScreen'
 
 const session = vi.hoisted(() => ({ role: 'member', layout: 'marquee' }))
@@ -70,6 +70,11 @@ it.each(['owner', 'member'])('keeps scaled Household controls in one scroll pane
     expect(pane.findAllByType(Button).map(node => node.props.label)).toEqual(
       expect.arrayContaining(['Sign out', action, ...(role === 'owner' ? ['Back'] : [])]),
     )
+    if (label === 'Discover') {
+      expect(Object.assign({}, ...chip('Movies').parent!.props.style).flexWrap).toBe('wrap')
+      const search = pane.findByType(Field).findByType('input' as never)
+      expect(Object.assign({}, ...search.props.style).minHeight).toBe(48)
+    }
     expect(tabs().flexWrap).toBe('wrap')
     expect(target()).toMatchObject({ minHeight: 48, minWidth: 48 })
   }
