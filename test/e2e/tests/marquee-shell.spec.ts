@@ -122,6 +122,40 @@ test('Marquee at 390px uses the phone shell', async ({ page }) => {
   await noSideScroll(page)
 })
 
+test('Marquee item links have room for a pointer or a finger', async ({ page }) => {
+  await page.route('**/api/v1/profiles', (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/v1/queue', (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/v1/library/4243', (route) => route.fulfill({ json: {
+    id: 4243, kind: 'movie', title: 'Dune', year: 1984, monitored: true, ids: { imdb: 'tt0087182' },
+    genres: [], ratings: [], seasons: [], files: [], copies: [], aliases: [], countries: [], identitySources: [],
+    downloadPriority: 0, downloadPriorityOverride: null, qualityProfileId: 1, rootFolderId: 1,
+  } }))
+  await page.route('**/api/v1/library/4243/status', (route) => route.fulfill({
+    json: {
+      mediaItemId: 4243, kind: 'movie', generatedAt: Date.now(), active: false, done: true,
+      headline: { state: 'done', title: 'In Cinema' }, stages: [], history: [],
+    },
+  }))
+  await page.route('**/api/v1/library/4243/replacement-operations', (route) =>
+    route.fulfill({ json: { operations: [], openReports: [] } }),
+  )
+  await useLayout(page, 'marquee')
+  await page.goto('/library/4243')
+  const back = page.getByRole('link', { name: /← Library/ })
+  const imdb = page.getByRole('link', { name: /IMDb/ })
+  for (const width of [1440, 840, 839, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    // Crossing the phone breakpoint remounts the page in the new shell.
+    for (const link of [back, imdb]) {
+      await expect.poll(async () => {
+        const box = await link.boundingBox()
+        return box && box.width >= 24 && box.height === (width < 840 ? 44 : 32)
+      }).toBe(true)
+    }
+    await noSideScroll(page)
+  }
+})
+
 test('switching layouts at 800px keeps the page mounted: input, scroll and focus survive', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 700 })
   await useLayout(page, 'classic')
