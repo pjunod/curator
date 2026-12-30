@@ -130,6 +130,15 @@ test('Marquee item links have room for a pointer or a finger', async ({ page }) 
     genres: [], ratings: [], seasons: [], files: [], copies: [], aliases: [], countries: [], identitySources: [],
     downloadPriority: 0, downloadPriorityOverride: null, qualityProfileId: 1, rootFolderId: 1,
   } }))
+  await page.route('**/api/v1/library/4243/status', (route) => route.fulfill({
+    json: {
+      mediaItemId: 4243, kind: 'movie', generatedAt: Date.now(), active: false, done: true,
+      headline: { state: 'done', title: 'In Cinema' }, stages: [], history: [],
+    },
+  }))
+  await page.route('**/api/v1/library/4243/replacement-operations', (route) =>
+    route.fulfill({ json: { operations: [], openReports: [] } }),
+  )
   await useLayout(page, 'marquee')
   await page.goto('/library/4243')
   const back = page.getByRole('link', { name: /← Library/ })
