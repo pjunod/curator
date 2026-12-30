@@ -1,6 +1,7 @@
 import type { PropsWithChildren, ReactNode } from 'react'
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -35,8 +36,9 @@ export function AppScreen({ children, scroll = false, forceTopInset = false }: P
 
 export function Header({ title, subtitle, left, right }: { title: string; subtitle?: string; left?: ReactNode; right?: ReactNode }) {
   const theme = useTheme()
+  const marquee = useMarquee()
   return (
-    <View style={[styles.header, { borderBottomColor: theme.border }]}>
+    <View style={[styles.header, marquee && styles.marqueeHeader, { borderBottomColor: theme.border }]}>
       <View style={styles.headerSide}>{left}</View>
       <View style={styles.headerText}>
         <Text numberOfLines={1} style={[styles.headerTitle, { color: theme.text }]}>{title}</Text>
@@ -66,6 +68,12 @@ export function Wordmark({ size = 30 }: { size?: number }) {
   )
 }
 
+// Use the Pressable's own bounds so adjacent and wrapped controls never share a hit area.
+function marqueeTarget() {
+  const size = Platform.OS === 'android' ? 48 : 44
+  return { minWidth: size, minHeight: size }
+}
+
 export function Button({
   label,
   onPress,
@@ -81,6 +89,7 @@ export function Button({
 }) {
   const theme = useTheme()
   const marquee = useMarquee()
+  const target = marquee && marqueeTarget()
   return (
     <Pressable
       accessibilityRole="button"
@@ -89,6 +98,7 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         compact && styles.buttonCompact,
+        target,
         marquee && (compact ? styles.marqueeButtonCompact : styles.marqueeButton),
         {
           backgroundColor: secondary ? theme.raised : theme.accent,
@@ -104,8 +114,15 @@ export function Button({
 
 export function IconButton({ label, glyph, onPress }: { label: string; glyph: string; onPress: () => void }) {
   const theme = useTheme()
+  const marquee = useMarquee()
   return (
-    <Pressable accessibilityLabel={label} accessibilityRole="button" onPress={onPress} hitSlop={10} style={styles.iconButtonTarget}>
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      onPress={onPress}
+      hitSlop={10}
+      style={[styles.iconButtonTarget, marquee && marqueeTarget()]}
+    >
       <Text style={[styles.iconButton, { color: theme.accent }]}>{glyph}</Text>
     </Pressable>
   )
@@ -113,18 +130,20 @@ export function IconButton({ label, glyph, onPress }: { label: string; glyph: st
 
 export function Field(props: TextInputProps) {
   const theme = useTheme()
+  const marquee = useMarquee()
   return (
     <TextInput
       {...props}
       placeholderTextColor={theme.muted}
       selectionColor={theme.accent}
-      style={[styles.field, { color: theme.text, backgroundColor: theme.raised, borderColor: theme.border }, props.style]}
+      style={[styles.field, { color: theme.text, backgroundColor: theme.raised, borderColor: theme.border }, props.style, marquee && Platform.OS === 'android' && marqueeTarget()]}
     />
   )
 }
 
 export function Chip({ label, selected = false, onPress }: { label: string; selected?: boolean; onPress?: () => void }) {
   const theme = useTheme()
+  const marquee = useMarquee()
   return (
     <Pressable
       accessibilityRole="button"
@@ -133,6 +152,7 @@ export function Chip({ label, selected = false, onPress }: { label: string; sele
       onPress={onPress}
       style={[
         styles.chip,
+        marquee && marqueeTarget(),
         { backgroundColor: selected ? theme.accentSoft : theme.raised, borderColor: selected ? theme.accent : theme.border },
         // A chip with nothing to do reads as such — the disabled/selected
         // state is otherwise invisible while a long search is running.
@@ -166,8 +186,9 @@ export function Panel({ children, style }: PropsWithChildren<{ style?: ViewStyle
 
 export function SectionTitle({ children, action }: PropsWithChildren<{ action?: ReactNode }>) {
   const theme = useTheme()
+  const marquee = useMarquee()
   return (
-    <View style={styles.sectionHead}>
+    <View style={[styles.sectionHead, marquee && action != null && styles.marqueeSectionHead]}>
       <Text style={[styles.sectionTitle, { color: theme.text }]}>{children}</Text>
       {action}
     </View>
@@ -230,14 +251,17 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: 11, fontWeight: '700' },
   panel: { borderWidth: 1, borderRadius: 16, padding: 14 },
   sectionHead: { marginTop: 22, marginBottom: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  marqueeSectionHead: { flexWrap: 'wrap', gap: 8 },
   sectionTitle: { fontSize: 18, fontWeight: '700' },
   centerState: { flex: 1, minHeight: 220, padding: 30, alignItems: 'center', justifyContent: 'center', gap: 12 },
   stateTitle: { fontSize: 18, fontWeight: '700', textAlign: 'center' },
   stateText: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
   inlineError: { fontSize: 13, lineHeight: 19 },
+  // A text Close button can wrap in the 64-point header side at larger font scales.
+  marqueeHeader: { height: 'auto', minHeight: 64 },
   // Marquee radii (contract §3): 8 buttons, 6 small controls, 12 cards, full for pills.
   marqueeButton: { borderRadius: 8 },
-  marqueeButtonCompact: { borderRadius: 6, minHeight: 44 },
+  marqueeButtonCompact: { borderRadius: 6 },
   marqueeBadge: { borderRadius: 999, paddingHorizontal: 9 },
   marqueePanel: { borderRadius: 12 },
 })
