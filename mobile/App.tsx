@@ -98,7 +98,14 @@ function MonarrApp() {
 
   if(connection.sessionToken&&account.loading)return <View style={[styles.boot,{backgroundColor:theme.bg}]}><ActivityIndicator color={theme.accent}/><Text style={{color:theme.muted}}>Checking account access…</Text></View>
   if(connection.sessionToken&&(!account.data||account.error))return <SafeAreaView style={[styles.app,{backgroundColor:theme.bg}]}><Text style={{color:theme.text,padding:24}}>{account.error||'Sign in again to your Curator account.'}</Text><ButtonForSession onPress={()=>void disconnect()}/></SafeAreaView>
-  if(account.data&&account.data.accessRole!=='owner')return <HouseholdScreen client={client} identity={account.data} onSignOut={()=>void disconnect()} onAccountChanged={()=>void account.refresh()}/>
+  const marquee = layout === 'marquee'
+  if (account.data && account.data.accessRole !== 'owner') {
+    return (
+      <MarqueeProvider active={marquee}>
+        <HouseholdScreen client={client} identity={account.data} onSignOut={()=>void disconnect()} onAccountChanged={()=>void account.refresh()}/>
+      </MarqueeProvider>
+    )
+  }
 
   let content
   if(overlay?.name==='household'&&account.data){
@@ -121,7 +128,6 @@ function MonarrApp() {
     content = <MoreScreen onHousehold={account.data?.accessRole==='owner'?tab=>setOverlay({name:'household',tab}):undefined} client={client} connection={connection} onCalendar={() => setOverlay({ name: 'calendar' })} onDisconnect={() => void disconnect()} />
   }
 
-  const marquee = layout === 'marquee'
   const screen = (
     <MarqueeProvider active={marquee}>
       <TopNavigationProvider active={!overlay && layout === 'theater'}>

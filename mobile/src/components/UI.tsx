@@ -185,8 +185,9 @@ export function Panel({ children, style }: PropsWithChildren<{ style?: ViewStyle
 
 export function SectionTitle({ children, action }: PropsWithChildren<{ action?: ReactNode }>) {
   const theme = useTheme()
+  const marquee = useMarquee()
   return (
-    <View style={styles.sectionHead}>
+    <View style={[styles.sectionHead, marquee && action != null && styles.marqueeSectionHead]}>
       <Text style={[styles.sectionTitle, { color: theme.text }]}>{children}</Text>
       {action}
     </View>
@@ -249,6 +250,7 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: 11, fontWeight: '700' },
   panel: { borderWidth: 1, borderRadius: 16, padding: 14 },
   sectionHead: { marginTop: 22, marginBottom: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  marqueeSectionHead: { flexWrap: 'wrap', gap: 8 },
   sectionTitle: { fontSize: 18, fontWeight: '700' },
   centerState: { flex: 1, minHeight: 220, padding: 30, alignItems: 'center', justifyContent: 'center', gap: 12 },
   stateTitle: { fontSize: 18, fontWeight: '700', textAlign: 'center' },

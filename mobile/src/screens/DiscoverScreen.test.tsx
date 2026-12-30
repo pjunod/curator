@@ -35,6 +35,32 @@ const makeClient = () => ({
   addLibraryItem: vi.fn().mockResolvedValue({ id: 77 }),
 })
 
+it('allows the search heading and Clear to wrap onto separate lines only in Marquee', async () => {
+  const client = {
+    ...makeClient(),
+    getDiscoverLists: vi.fn().mockResolvedValue([]),
+    searchMetadata: vi.fn().mockResolvedValue([]),
+  }
+  const screen = (active: boolean) => (
+    <MarqueeProvider active={active}>
+      <DiscoverScreen client={client as unknown as MonarrClient} onAdded={vi.fn()} />
+    </MarqueeProvider>
+  )
+  await act(async () => { renderer = create(screen(true)) })
+  await press('Browse all')
+  await act(async () => { renderer!.root.findByType('input' as never).props.onChangeText('Cunk') })
+  await press('Search')
+  const heading = () => button('Clear').parent!
+  expect(heading().findByProps({ children: 'Search results' }).parent).toBe(heading())
+  expect(Object.assign({}, ...heading().props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' })
+  await act(async () => renderer!.update(screen(false)))
+  expect(Object.assign({}, ...heading().props.style).flexWrap).toBeUndefined()
+  await act(async () => renderer!.update(screen(true)))
+  await press('Clear')
+  expect(renderer!.root.findByType('input' as never).props.value).toBe('')
+  expect(renderer!.root.findAllByProps({ label: 'Clear' })).toHaveLength(0)
+})
+
 it.each([{ os: 'ios', size: 44 }, { os: 'android', size: 48 }])('sizes the Discover picker only in the Marquee layout on $os', async ({ os, size }) => {
   platform.OS = os
   const client = { ...makeClient(), getDiscoverLists: vi.fn().mockResolvedValue([]) }
