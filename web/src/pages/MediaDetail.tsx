@@ -1516,7 +1516,7 @@ export function MediaDetailPage() {
   return (
     <>
       <p style={{ marginTop: 0 }}>
-        <Link to="/" className="muted">
+        <Link to="/" className="muted detail-back">
           ← Library
         </Link>
       </p>

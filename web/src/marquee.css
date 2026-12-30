@@ -590,6 +590,13 @@
   color: var(--accent-text, var(--accent));
 }
 
+/* These standalone links need a hit area independent of the text line. */
+:root[data-layout='marquee'] :is(.detail-back, .detail-info .fact-pills a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+
 /* ---- everything under 840 ----
    The app's phone rules in styles.css stop at 767 px; Marquee's compact
    shell runs to 839 px, so it carries what those rules give a narrow page
@@ -626,7 +633,8 @@
   :root[data-layout='marquee'] :is(.btn-accent, .btn-danger, .theme-picker button, .item-status .btn-link),
   :root[data-layout='marquee'] :is(input:not([type]), input[type='search'], input[type='text'], input[type='password'], select),
   :root[data-layout='marquee'] .global-search input,
-  :root[data-layout='marquee'] .display-settings > summary {
+  :root[data-layout='marquee'] .display-settings > summary,
+  :root[data-layout='marquee'] :is(.detail-back, .detail-info .fact-pills a) {
     min-height: 44px;
   }
 }

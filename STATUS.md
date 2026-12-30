@@ -1,5 +1,13 @@
 # Monarr — Project Status
 
+## Marquee item links · 0.67.9
+
+Codex · E-81F3ED3D82 · Ready for independent review. The link back to
+Library and external metadata links now have 32 px targets on desktop and
+44 px targets below 840 px in Marquee. The focused Playwright test passed
+at 1440, 840, 839 and 390 px. The desktop and phone checks found no page
+overflow. The merge gate follows review.
+
 ## An incomplete post is not downloaded over and over · 0.67.8
 
 A usenet post that held only 1.8 GB of a 6.6 GB file was downloaded three times a day for twelve days. The import rightly refused the file as cut short, but because that can be a transfer that stopped, nothing was held against the post, and the re-grab cap only spaced the attempts out. Curator now counts it: a post that arrives cut short is tried once more, and after a second short delivery automatic searches leave that post alone. Other posts of the same release stay open, and you can still pick the post yourself in interactive search ([ADR 0031](docs/adr/0031-dolby-vision-measurement.md) §11).
