@@ -12,6 +12,7 @@ import { previewState } from '../metadataPreview'
 import { useMetadataPreview } from '../useMetadataPreview'
 import { bookTypeForSource } from '../format'
 import { AppScreen, Button, Chip, Field, Header, IconButton, InlineError, LoadingState, MessageState, Panel, SectionTitle, Wordmark } from '../components/UI'
+import { useMarquee } from '../navigation-context'
 import { usePreferences } from '../preferences-context'
 import { useTheme } from '../theme'
 import type { AddMediaRequest, BookType, MediaKind, SearchResult } from '../types'
@@ -26,6 +27,7 @@ export function DiscoverScreen({
 }) {
   const theme = useTheme()
   const { itemSize } = usePreferences()
+  const kinds = useMarquee() ? [styles.kinds, styles.wrap] : styles.kinds
   const [mode,setMode]=useState<'library'|'browse'>('library')
   const [kind, setKind] = useState<MediaKind>('movie')
   const [bookType, setBookType] = useState<BookType>('ebook')
@@ -83,16 +85,16 @@ export function DiscoverScreen({
     <AppScreen>
       <Header title="Discover" left={<Wordmark size={19} />} subtitle="Find something worth adding" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={styles.kinds}><Chip label="For your library" selected={mode==='library'} onPress={()=>setMode('library')}/><Chip label="Browse all" selected={mode==='browse'} onPress={()=>setMode('browse')}/></View>
+        <View style={kinds}><Chip label="For your library" selected={mode==='library'} onPress={()=>setMode('library')}/><Chip label="Browse all" selected={mode==='browse'} onPress={()=>setMode('browse')}/></View>
         {mode==='library'?<LibraryDiscovery client={client} onPick={(item,step)=>{Keyboard.dismiss();setAdding({item,step})}} onOpenLibrary={onAdded}/>:null}
         {mode==='browse'?<>
-        <View style={styles.kinds}>
+        <View style={kinds}>
           {(['movie', 'series', 'book'] as const).map((value) => (
             <Chip key={value} label={value === 'series' ? 'TV' : `${value.charAt(0).toUpperCase()}${value.slice(1)}s`} selected={kind === value} onPress={() => setKind(value)} />
           ))}
         </View>
         {kind === 'book' ? (
-          <View style={styles.kinds}>
+          <View style={kinds}>
             <Chip label="Ebooks" selected={bookType === 'ebook'} onPress={() => setBookType('ebook')} />
             <Chip label="Audiobooks" selected={bookType === 'audiobook'} onPress={() => setBookType('audiobook')} />
           </View>

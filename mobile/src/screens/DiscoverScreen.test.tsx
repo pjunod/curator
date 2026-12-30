@@ -5,18 +5,20 @@ import { ApiError } from '../api'
 import type { MonarrClient } from '../api'
 import type { SearchResult } from '../types'
 import { Button, IconButton, Chip } from '../components/UI'
-import { TopNavigationProvider } from '../navigation-context'
+import { MarqueeProvider, TopNavigationProvider } from '../navigation-context'
 import { AddSheet, DiscoverScreen } from './DiscoverScreen'
 
+const platform = vi.hoisted(() => ({ OS: 'ios' }))
 vi.mock('react-native', () => ({
+  Platform: platform, useColorScheme: () => 'dark',
   ActivityIndicator: 'spinner', Modal: 'modal', ScrollView: 'scroll', Switch: 'switch', Text: 'text', TextInput: 'input', View: 'view', Image: 'image', Pressable: 'pressable',
   StyleSheet: { create: (value: unknown) => value },
   Keyboard: { dismiss: vi.fn() }, Linking: { openURL: vi.fn() },
   AppState: { addEventListener: () => ({ remove: vi.fn() }) },
 }))
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: 'safe-area-provider', SafeAreaView: 'safe-area-view' }))
-vi.mock('../theme', () => ({ useTheme: () => ({ text: '#fff', muted: '#aaa', accent: '#abc' }) }))
-vi.mock('../preferences-context', () => ({ usePreferences: () => ({ itemSize: 'medium' }) }))
+// Keep the Marquee palette selected while switching layouts.
+vi.mock('../preferences-context', () => ({ usePreferences: () => ({ itemSize: 'medium', palette: 'marquee', theme: 'auto' }) }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const original: SearchResult = { kind: 'series', tmdbId: 0, tvdbId: 414217, imdbId: 'tt16867040', hydrationSource: 'tvmaze', title: 'Cunk', year: 2022, overview: 'Original synopsis', posterPath: '', inLibrary: false }
@@ -31,6 +33,34 @@ const makeClient = () => ({
   getProfiles: vi.fn().mockResolvedValue([]),
   getMetadataPreview: vi.fn().mockResolvedValue({ kind: 'series', title: 'Cunk', overview: 'Full synopsis', ids: { tvdb: 414217, tmdb: 999 }, ownership: 'absent', addability: 'supported' }),
   addLibraryItem: vi.fn().mockResolvedValue({ id: 77 }),
+})
+
+it.each([{ os: 'ios', size: 44 }, { os: 'android', size: 48 }])('sizes the Discover picker only in the Marquee layout on $os', async ({ os, size }) => {
+  platform.OS = os
+  const client = { ...makeClient(), getDiscoverLists: vi.fn().mockResolvedValue([]) }
+  const screen = (active: boolean) => (
+    <MarqueeProvider active={active}>
+      <DiscoverScreen client={client as unknown as MonarrClient} onAdded={vi.fn()} />
+    </MarqueeProvider>
+  )
+  const pressable = (label: string) => button(label).findByType('pressable' as never).props
+  const target = (label: string) => {
+    const style = pressable(label).style
+    const resolved = typeof style === 'function' ? style({ pressed: false }) : style
+    return Array.isArray(resolved) ? Object.assign({}, ...resolved) : resolved
+  }
+
+  await act(async () => { renderer = create(screen(false)) })
+  await press('Browse all')
+  expect(target('TV').minHeight).toBe(34)
+  await act(async () => renderer!.update(screen(true)))
+  expect(target('TV')).toMatchObject({ minWidth: size, minHeight: size })
+  expect(target('Search')).toMatchObject({ minWidth: size, minHeight: size })
+  await act(async () => { pressable('TV').onPress() })
+  await act(async () => renderer!.update(screen(false)))
+  expect(pressable('TV').accessibilityState.selected).toBe(true)
+  expect(target('TV').minHeight).toBe(34)
+  expect(target('TV').minWidth).toBeUndefined()
 })
 
 describe('native preview and add steps', () => {

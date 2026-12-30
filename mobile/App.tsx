@@ -1,7 +1,7 @@
 import {HouseholdScreen} from './src/screens/HouseholdScreen'
 import {useResource} from './src/useResource'
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, BackHandler, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context'
 import { MonarrClient } from './src/api'
@@ -241,8 +241,12 @@ function MarqueeNavigation({ rail, tabs, selected, onSelect }: {
   })
   if (rail) {
     return (
-      <SafeAreaView edges={['top', 'bottom', 'left']} style={[styles.railSafe, { backgroundColor: theme.raised, borderRightColor: theme.border }]}>
-        <View accessibilityRole="tablist" style={styles.railTabs}>{buttons}</View>
+      <SafeAreaView edges={['top', 'bottom', 'left']} style={{ backgroundColor: theme.raised }}>
+        {/* Keep the left safe inset outside the rail width and allow short landscape windows to scroll. */}
+        <ScrollView accessibilityRole="tablist" style={[styles.railSafe, { borderRightColor: theme.border }]}
+          contentContainerStyle={[styles.railTabs, { flex: 0 }]}>
+          {buttons}
+        </ScrollView>
       </SafeAreaView>
     )
   }
@@ -282,11 +286,12 @@ const styles = StyleSheet.create({
   theaterTabActive: { minHeight: 38 },
   theaterLabel: { fontSize: 11, fontWeight: '800' },
   marqueeBar: {
-    flexDirection: 'row', gap: 4, padding: 5, marginHorizontal: 12, marginTop: 6, marginBottom: 8,
+    flexDirection: 'row', flexWrap: 'wrap', gap: 4, padding: 5, marginHorizontal: 12, marginTop: 6, marginBottom: 8,
     borderRadius: 999, borderWidth: StyleSheet.hairlineWidth,
     shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowRadius: 12, elevation: 6,
   },
-  marqueeTab: { flex: 1, minHeight: 50, borderRadius: 999, alignItems: 'center', justifyContent: 'center', gap: 1, paddingVertical: 4 },
+  // At 320 dp the five tabs get ~54 dp each. Wrap below the target floor.
+  marqueeTab: { flex: 1, minWidth: 48, minHeight: 50, borderRadius: 999, alignItems: 'center', justifyContent: 'center', gap: 1, paddingVertical: 4 },
   marqueeLabel: { fontSize: 11, fontWeight: '600' },
 })
 

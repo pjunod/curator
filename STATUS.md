@@ -1,5 +1,13 @@
 # Monarr — Project Status
 
+## Marquee mobile touch targets
+
+Codex · E-81F3ED3D82 · Ready for independent review on
+`codex/marquee-native-targets-81f3`. Marquee chips and shared buttons now
+reserve 44 × 44 pt on iOS and 48 × 48 dp on Android. Narrow picker rows and
+phone tabs can wrap, and short tablet rails can scroll. The coordinator owns
+review, native measurements, test runs, PR, merge and cleanup.
+
 ## Marquee item links · 0.67.9
 
 Codex · E-81F3ED3D82 · Ready for independent review. The link back to
