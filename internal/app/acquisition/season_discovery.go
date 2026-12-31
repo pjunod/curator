@@ -252,7 +252,7 @@ func (s *Service) enqueueSeasonComparison(ctx context.Context, p seasonCheckpoin
 		// job queue's retention removes them.
 		if _, e := s.db.W.ExecContext(ctx, `UPDATE jobs SET payload='{}' WHERE kind=? AND dedupe_key=? AND state='done' AND payload!='{}'`,
 			SeasonSearchJobKind, key); e != nil {
-			s.log.Warn("season: old evidence not cleared", "key", key, "err", e)
+			s.log.Warn("season: old evidence not cleared", "err", e)
 		}
 	}
 	if errors.Is(err, sqlite.ErrDuplicateJob) {
