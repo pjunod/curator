@@ -166,9 +166,27 @@ func TestProjectionSearchesAndCinema(t *testing.T) {
 		f := projMovie(domain.KindMovie, []domain.MediaFile{movieFile()})
 		f.deliveries = []sqlite.Delivery{visible(moviePath, projNow.Add(-24*time.Hour))}
 		f.searches = []sqlite.SearchRecord{{At: projNow, Trigger: "automatic", Seen: 11}}
+		f.upgrades = map[int64]bool{0: true}
 		st := f.project(-1)
-		if !st.Done || !strings.Contains(st.Stages[0].Detail, "latest search automatic · 11 seen, 0 accepted") {
+		if !st.Done || st.Stages[0].At == projNow.UnixMilli() {
 			t.Fatalf("searched = %+v done = %v", st.Stages[0], st.Done)
+		}
+		if c := st.UpgradeCheck; c == nil || c.At != projNow.UnixMilli() || c.Detail != "automatic · 11 seen, 0 accepted" {
+			t.Fatalf("upgrade check = %+v", c)
+		}
+		// Skipped, failed, matched by RSS or older than the file: not a check.
+		f.searches = []sqlite.SearchRecord{
+			{At: projNow, Trigger: "automatic", Skipped: SkipIndexersUnavailable},
+			{At: projNow, Trigger: "automatic", Error: "timeout"},
+			{At: projNow, Trigger: "rss", Seen: 1},
+			{At: f.item.Files[0].AddedAt.Add(-time.Hour), Trigger: "automatic", Seen: 3},
+		}
+		if c := f.project(-1).UpgradeCheck; c == nil || c.At != 0 {
+			t.Fatalf("upgrade check = %+v, want wanted and never made", c)
+		}
+		f.upgrades = nil
+		if c := f.project(-1).UpgradeCheck; c != nil {
+			t.Fatalf("an item at its target shows an upgrade check: %+v", c)
 		}
 		f.searches = []sqlite.SearchRecord{{At: projNow, Trigger: "automatic", Skipped: SkipInFlight}}
 		if st := f.project(-1); !st.Done || st.Headline.Title == "Search skipped" {

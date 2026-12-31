@@ -48,10 +48,10 @@ func TestWantedSearchEmptyScopeCompletesAndNoIndexersStayAnExplicitError(t *test
 	})
 }
 
-func TestWantedSearchRunDrainsEveryTargetBeyondBacklogCapOneJobAtATime(t *testing.T) {
+func TestWantedSearchRunDrainsEveryTargetOneJobAtATime(t *testing.T) {
 	svc, db, _ := autoSetup(t, nil, &fakeClient{})
 	ctx := context.Background()
-	for i := 0; i < backlogPerRun+5; i++ {
+	for i := 0; i < 25; i++ {
 		if _, err := db.CreateMediaItem(ctx, domain.MediaItem{
 			Kind: domain.KindMovie, Title: fmt.Sprintf("Wanted %02d", i),
 			SortTitle: fmt.Sprintf("wanted %02d", i), Year: 2000 + i,
@@ -66,8 +66,8 @@ func TestWantedSearchRunDrainsEveryTargetBeyondBacklogCapOneJobAtATime(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Selected <= backlogPerRun {
-		t.Fatalf("selected = %d, fixture must exceed backlog cap %d", run.Selected, backlogPerRun)
+	if run.Selected <= 25 {
+		t.Fatalf("selected = %d, want the 25 added and the fixture's own", run.Selected)
 	}
 
 	jobsRun := 0

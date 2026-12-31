@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import type { MonarrClient } from '../api'
 import { describeAutoSearch } from '../autosearch'
-import { ACTION_LABELS, REMATCH_STATE, noticeBelongsTo, STAGE_NAMES, STATE_ICON, downloadLine, fmtWhen, rematchCounts, stageActions, statusPollMs, withNextTry } from '../itemStatus'
+import { ACTION_LABELS, REMATCH_STATE, noticeBelongsTo, STAGE_NAMES, STATE_ICON, downloadLine, fmtWhen, rematchCounts, stageActions, statusPollMs, upgradeCheckLine, withNextTry } from '../itemStatus'
 import { useTheme, type Theme } from '../theme'
-import type { ItemStatus, ReleaseSearchScope, StatusAction, StatusCinema, StatusEpisode, StatusOffload, StatusRematch, StatusStage, StatusState } from '../types'
+import type { ItemStatus, ReleaseSearchScope, StatusAction, StatusCinema, StatusEpisode, StatusOffload, StatusRematch, StatusStage, StatusState, StatusUpgradeCheck } from '../types'
 import { Button, Panel, SectionTitle } from './UI'
 import { StatusBadge, statusColor } from './StatusBadge'
 import { useMarquee } from '../navigation-context'
@@ -84,6 +84,7 @@ export function ItemStatusPanel({ client, id, kind, onInteractiveSearch, onOpenA
         ) : s.done && collapsed ? (
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: false }} onPress={() => setCollapsed(false)}>
             <Text style={[styles.title, { color: theme.ok }]}>✓ {s.headline.title}{s.headline.at ? ` ${fmtWhen(s.headline.at)}` : ''}</Text>
+            <UpgradeCheck check={s.upgradeCheck} />
           </Pressable>
         ) : (
           <>
@@ -99,6 +100,7 @@ export function ItemStatusPanel({ client, id, kind, onInteractiveSearch, onOpenA
             ) : (
               <>
                 <Track stages={s.stages ?? []} />
+                <UpgradeCheck check={s.upgradeCheck} />
                 {s.download && s.active ? <Text style={[styles.small, { color: theme.text }]}>{s.download.release} · {downloadLine(s.download)}</Text> : null}
                 {s.cinema?.waitingOn ? <Text style={[styles.small, { color: theme.warning }]}>Cinema is waiting on {s.cinema.waitingOn.replaceAll('_', ' ')}.</Text> : null}
                 <Actions client={client} id={id} download={s.download} cinema={s.cinema} actions={stageActions(s.stages)} onChanged={status.refresh}
@@ -204,6 +206,14 @@ function OffloadingFiles({ client, o, onChanged }: { client: MonarrClient; o?: S
       ) : null}
     </View>
   )
+}
+
+// Its own line: the Searched stage keeps the time of the search that brought
+// the file on disk.
+function UpgradeCheck({ check }: { check?: StatusUpgradeCheck }) {
+  const theme = useTheme()
+  if (!check) return null
+  return <Text style={[styles.small, { color: theme.muted }]}>{upgradeCheckLine(check)}</Text>
 }
 
 function Track({ stages }: { stages: StatusStage[] }) {
@@ -334,6 +344,7 @@ function Episodes({ client, id, season, onInteractiveSearch, onOpenActivity }: {
           {open === e.episodeId ? (
             <>
               <Track stages={e.stages} />
+              <UpgradeCheck check={e.upgradeCheck} />
               <Actions client={client} id={id} episode={e}
                 download={e.downloadId ? { id: e.downloadId } : undefined} cinema={e.cinema}
                 actions={stageActions(e.stages).filter((a) => a !== 'cancel_download' || !e.inPack)}

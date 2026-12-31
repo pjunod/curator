@@ -1,5 +1,5 @@
 import { formatBytes } from './format'
-import type { ItemStatus, StatusAction, StatusDownload, StatusRematch, StatusStage, StatusStageKey, StatusState } from './types'
+import type { ItemStatus, StatusAction, StatusDownload, StatusRematch, StatusStage, StatusStageKey, StatusState, StatusUpgradeCheck } from './types'
 
 // Display helpers for the item status panel; the server decides every state.
 
@@ -61,6 +61,12 @@ export function withNextTry(detail: string | undefined, nextAt: number | undefin
   const text = detail ?? ''
   if (!nextAt) return text
   return text ? `${text} · next try ${fmtNextTry(nextAt)}` : `Next try ${fmtNextTry(nextAt)}`
+}
+
+/** "Last upgrade check: Dec 30 · automatic · 11 seen, 0 accepted". */
+export function upgradeCheckLine(check: StatusUpgradeCheck): string {
+  if (!check.at) return 'Last upgrade check: none since this file was added'
+  return `Last upgrade check: ${fmtWhen(check.at)}${check.detail ? ` · ${check.detail}` : ''}`
 }
 
 /** "6.3 of 18.4 GB · 48.2 MB/s · 3 min 48 s left", from Runner's numbers. */

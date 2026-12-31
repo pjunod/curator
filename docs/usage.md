@@ -624,8 +624,10 @@ list, and two loops work it unattended:
 - **RSS sync** (every ~15 min): pulls each indexer's newest releases and
   grabs whatever matches a wanted item and passes the decision engine.
 - **Backlog search** (every 12 h, or run `backlog.search` from the System
-  page): actively searches for wanted items and grabs the single best
-  accepted release each.
+  page) searches the indexers for everything wanted, missing and upgradable,
+  on every run. When the indexers' request limits are used up, or Curator is
+  updated meanwhile, the run goes on by itself afterwards, longest-unsearched
+  titles first.
 
 Failed downloads (client-reported failures or import errors) are
 **blocklisted** — never grabbed again — and a replacement search fires
@@ -719,9 +721,11 @@ indexer returns. One that must wait longer than a few minutes (every indexer
 backing off, say) no longer holds up other seasons: the next season search
 starts meanwhile, and the waiting one picks up where it left off when it is
 its turn again.
-Every action shows its result in the panel. Once something is on disk, a later
-search that finds nothing (or is skipped) shows as detail on **Searched**, not
-as a step backwards, and a failed upgrade grab is listed under earlier attempts
+Every action shows its result in the panel. Once something is on disk,
+**Searched** keeps the time of the search that brought it. While Curator still
+wants a better file, a separate **Last upgrade check** line gives the time and
+result of the newest search for one, or says there has been none since the file
+was added; an opened episode has its own. A failed upgrade grab is listed under earlier attempts
 while the panel keeps showing the file you have.
 
 The panel refreshes every 2 seconds while a download is moving and every 30

@@ -196,6 +196,27 @@ func TestPersistedStateSeedsSnapshot(t *testing.T) {
 	}
 }
 
+// Counting the interval from startup meant a task never ran on a server
+// restarted more often than its interval.
+func TestRestartDoesNotPostponeATask(t *testing.T) {
+	const day = 24 * time.Hour
+	now := time.Now()
+	s := New(nil, nil, nil)
+	for name, c := range map[string]struct {
+		last     time.Time
+		min, max time.Duration
+	}{
+		"never ran": {time.Time{}, day, day + day/10},
+		"overdue":   {now.Add(-3 * day), overdueSpread / 5, overdueSpread},
+		"due later": {now.Add(-20 * time.Hour), 4 * time.Hour, 4 * time.Hour},
+	} {
+		rt := &taskRuntime{def: Task{Name: name, Interval: day}, state: TaskState{LastRunAt: c.last}}
+		if got := s.firstRun(rt, now).Sub(now); got < c.min || got > c.max {
+			t.Errorf("%s: first run in %v, want between %v and %v", name, got, c.min, c.max)
+		}
+	}
+}
+
 func TestOnlyManualTriggersMarkEnqueuedJobsInteractive(t *testing.T) {
 	s := New(nil, nil, nil)
 	runs := make(chan bool, 3)
@@ -228,5 +249,21 @@ func TestOnlyManualTriggersMarkEnqueuedJobsInteractive(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("manual trigger did not run")
+	}
+}
+
+// A task cut off by shutdown has not run: recording it as run would leave its
+// remaining work for a full interval.
+func TestInterruptedTaskIsNotRecordedAsRun(t *testing.T) {
+	s := New(nil, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	before := time.Now().Add(-time.Hour)
+	rt := &taskRuntime{state: TaskState{LastRunAt: before}, def: Task{Name: "pass", Interval: time.Hour, Fn: func(ctx context.Context) error {
+		cancel()
+		return ctx.Err()
+	}}}
+	s.runOnce(ctx, rt)
+	if !rt.state.LastRunAt.Equal(before) || rt.state.Running {
+		t.Fatalf("state = %+v, want the previous run kept", rt.state)
 	}
 }
