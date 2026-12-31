@@ -314,7 +314,7 @@ type searchTally struct {
 	// Seen is 0 either way — and the person is told there are no releases
 	// when nobody was asked.
 	Incomplete []string
-	// Answered counts the indexers that were fully searched.
+	// Answered counts the indexers that answered at least one query.
 	Answered int
 	// Deferred is set when an indexer's request allowance was spent, so the
 	// backlog still owes the title a full search.
@@ -388,6 +388,9 @@ func searchTrigger(ctx context.Context) string {
 // It is a record of what happened, never a reason to fail the search: a
 // write error is logged and dropped.
 func (s *Service) recordSearch(ctx context.Context, w domain.Wantable, trigger string, t searchTally, err error) {
+	if ctx.Err() != nil && trigger == "automatic" && t.Grabbed == "" {
+		return // cut off by a restart: the title is still owed its search
+	}
 	season, episode := wantableGrabTarget(w)
 	r := sqlite.SearchRecord{MediaItemID: w.MediaItemID(), CopyID: domain.WantableCopy(w), WantableID: string(w.ID()),
 		Season: season, Episode: episode, Trigger: trigger, Seen: t.Seen, Matched: t.Matched, Accepted: t.Accepted,
@@ -587,7 +590,10 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 				bucket, automatic = "interactive", false
 			}
 			indexer := s.budgetIndexerStrict(cfg, bucket, automatic, true)
+			answered := false
+			// Called with the rows of every query the indexer answered.
 			eligible := func(rs []ports.Release) bool {
+				answered = true
 				eligible := false
 				for _, release := range rs {
 					if s.skipCandidateFor(ctx, w.MediaItemID(), release) {
@@ -623,7 +629,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			mu.Lock()
 			releases = append(releases, rs...)
 			tally.Incomplete = append(tally.Incomplete, incompleteReasons(cfg.Name, reasons)...)
-			if len(reasons) == 0 {
+			if answered {
 				tally.Answered++
 			}
 			tally.Deferred = tally.Deferred || slices.ContainsFunc(reasons, indexerSatOut)

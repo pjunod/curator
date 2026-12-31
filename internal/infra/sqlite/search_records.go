@@ -83,7 +83,7 @@ func (d *DB) ItemSearchRecords(ctx context.Context, itemID int64, season, limit 
 }
 
 // LastSearch is when one wantable last had its turn. Any counts every attempt,
-// also one that found no indexer to ask; Complete only searches that succeeded
+// except one where a spent request allowance left no indexer to answer; Complete only searches that succeeded
 // with every indexer's request allowance to spend. Zero means never.
 type LastSearch struct{ Complete, Any time.Time }
 
@@ -91,7 +91,7 @@ type LastSearch struct{ Complete, Any time.Time }
 // person picked are records too, but not searches of the indexers.
 func (d *DB) LastSearches(ctx context.Context) (map[string]LastSearch, error) {
 	rows, err := d.R.QueryContext(ctx, `SELECT wantable_id, MAX(CASE WHEN skipped='' AND error='' AND deferred=0 THEN at ELSE 0 END), MAX(at)
-		FROM search_records WHERE trigger NOT IN ('rss','interactive') GROUP BY wantable_id`)
+		FROM search_records WHERE trigger NOT IN ('rss','interactive') AND NOT (skipped='indexers_unavailable' AND deferred=1) GROUP BY wantable_id`)
 	if err != nil {
 		return nil, err
 	}

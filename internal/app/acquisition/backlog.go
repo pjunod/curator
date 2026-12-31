@@ -36,6 +36,9 @@ const backlogJobKey = "backlog"
 // a restart or a wait for request allowance loses nothing.
 type backlogPass struct {
 	Started int64 `json:"started"` // unix ms
+	// Closing is set as the last step ends, so a pass started in that instant
+	// queues a job of its own instead of joining one about to be done.
+	Closing bool `json:"closing,omitempty"`
 }
 
 const (
@@ -128,12 +131,29 @@ func (s *Service) startBacklogPass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.EnqueueJob(ctx, domain.Job{Kind: BacklogSearchJobKind, Payload: string(raw), DedupeKey: backlogJobKey, Priority: 110, MaxAttempts: 3})
-	if errors.Is(err, sqlite.ErrDuplicateJob) {
-		_, err = s.db.W.ExecContext(ctx, `UPDATE jobs SET payload=json_set(payload,'$.started',?), updated_at=?
-			WHERE kind=? AND dedupe_key=? AND state IN ('queued','leased')`, started, started, BacklogSearchJobKind, backlogJobKey)
+	job := domain.Job{Kind: BacklogSearchJobKind, Payload: string(raw), DedupeKey: backlogJobKey, Priority: 110, MaxAttempts: 3}
+	for range 50 {
+		if _, err = s.db.EnqueueJob(ctx, job); !errors.Is(err, sqlite.ErrDuplicateJob) {
+			return err
+		}
+		res, err := s.db.W.ExecContext(ctx, `UPDATE jobs SET payload=json_remove(json_set(payload,'$.started',?),'$.closing'), updated_at=?
+			WHERE kind=? AND dedupe_key=? AND (state='queued' OR state='leased' AND json_extract(payload,'$.closing') IS NULL)`,
+			started, started, BacklogSearchJobKind, backlogJobKey)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return err
+		}
+		// The previous pass is finishing this instant. Queue the new one once
+		// its job is stored as done.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	return err
+	return errors.New("backlog: the previous pass did not finish")
 }
 
 // handleBacklogSearch searches the next few movies and books of the pass, then
@@ -174,8 +194,17 @@ func (s *Service) handleBacklogSearch(ctx context.Context, j domain.Job) error {
 			}
 			return &sqlite.BudgetDeferred{At: at, Reason: "backlog: waiting for an indexer that can be asked"}
 		}
-		if _, err := s.searchAndGrabBest(ctx, u.w, enabled); err != nil {
+		tally, err := s.searchAndGrabBest(ctx, u.w, enabled)
+		if err != nil {
 			s.log.Warn("backlog: search failed", "wantable", u.w.ID(), "err", err)
+		}
+		if ctx.Err() != nil {
+			return &sqlite.BudgetDeferred{At: time.Now(), Reason: "backlog: stopped for a restart"}
+		}
+		if tally.Answered == 0 && tally.Deferred {
+			// The indexers that could be asked all failed, and one that may
+			// well answer has its allowance spent. Wait for that one.
+			return &sqlite.BudgetDeferred{At: s.allowanceReturns(ctx, enabled), Reason: "backlog: waiting for an indexer that can be asked"}
 		}
 		searched++
 		if time.Now().After(end) {
@@ -192,18 +221,41 @@ func (s *Service) handleBacklogSearch(ctx context.Context, j domain.Job) error {
 		if last[string(units[0].w.ID())].Any.UnixMilli() < p.Started {
 			return errors.New("backlog: a search left no record")
 		}
+		// A pass may take days. Failures along the way must not add up to the
+		// job's last attempt while it is getting somewhere.
+		if _, err := s.db.W.ExecContext(ctx, `UPDATE jobs SET attempts=1 WHERE id=? AND state='leased'`, j.ID); err != nil {
+			return err
+		}
 		return &sqlite.BudgetDeferred{At: time.Now().Add(slotHandover), Reason: "backlog: more titles to search"}
 	}
 	// A pass started while this step ran makes every title due again.
-	fresh, err := s.db.GetJob(ctx, j.ID)
+	res, err := s.db.W.ExecContext(ctx, `UPDATE jobs SET payload=json_set(payload,'$.closing',json('true')) WHERE id=? AND json_extract(payload,'$.started')=?`, j.ID, p.Started)
 	if err != nil {
 		return err
 	}
-	var now backlogPass
-	if json.Unmarshal([]byte(fresh.Payload), &now) == nil && now.Started > p.Started {
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
 		return &sqlite.BudgetDeferred{At: time.Now(), Reason: "backlog: a new pass started"}
 	}
 	return nil
+}
+
+// allowanceReturns is when the first indexer that cannot be asked now can be,
+// at least a minute and at most backlogRecheck away.
+func (s *Service) allowanceReturns(ctx context.Context, enabled []ports.IndexerConfig) time.Time {
+	now := time.Now()
+	at := now.Add(backlogRecheck)
+	for _, cfg := range enabled {
+		var deferred *sqlite.BudgetDeferred
+		if errors.As(s.db.CheckIndexerRequest(ctx, cfg.ID, "search", true, now), &deferred) && deferred.At.Before(at) {
+			at = deferred.At
+		}
+	}
+	if soonest := now.Add(time.Minute); at.Before(soonest) {
+		at = soonest
+	}
+	return at
 }
 
 // anyIndexerAskable reports whether at least one indexer would take an

@@ -151,9 +151,9 @@ func TestBacklogResumesWhereTheAllowanceRanOut(t *testing.T) {
 	}
 }
 
-// One indexer failing for good must not pin the pass to the first titles, nor
-// hide that the other one answered.
-func TestBacklogRotatesWithABrokenIndexer(t *testing.T) {
+// With one indexer failing for good, a pass still waits for the limited one
+// instead of writing the remaining titles off as unavailable.
+func TestBacklogWaitsForALimitedIndexerBesideABrokenOne(t *testing.T) {
 	svc, db, _ := autoSetup(t, nil, &fakeClient{})
 	ctx := context.Background()
 	backlogMovies(t, db, 45)
@@ -169,22 +169,84 @@ func TestBacklogRotatesWithABrokenIndexer(t *testing.T) {
 		return good
 	}
 	capIndexer(t, db, broken, 50)
-	for round := 1; round <= 8; round++ {
-		if err := svc.BacklogSearch(ctx); err != nil {
+	answered := func() (n int) {
+		t.Helper()
+		if err := db.R.QueryRow(`SELECT count(DISTINCT wantable_id) FROM search_records WHERE skipped=''`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		_ = drainBacklog(ctx, svc)
+		return n
+	}
+	if err := svc.BacklogSearch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for wait := 0; ; wait++ {
+		err := drainBacklog(ctx, svc)
+		if err == nil {
+			break
+		}
+		var deferred *sqlite.BudgetDeferred
+		if !errors.As(err, &deferred) || wait > 30 {
+			t.Fatalf("after %d waits, %d titles: %v", wait, answered(), err)
+		}
 		if _, err := db.W.Exec(`DELETE FROM indexer_request_usage`); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(2 * time.Millisecond)
 	}
-	var answered, least int
-	if err := db.R.QueryRow(`SELECT count(*), min(n) FROM (SELECT count(*) n FROM search_records WHERE skipped='' GROUP BY wantable_id)`).Scan(&answered, &least); err != nil {
+	if n := answered(); n != 46 {
+		t.Fatalf("the pass ended with %d of 46 titles answered", n)
+	}
+}
+
+// A pass started just as the last one ends is not lost, one that is under way
+// starts over, and a cancelled search leaves its title due.
+func TestBacklogPassIsNeverLost(t *testing.T) {
+	svc, db, _ := autoSetup(t, nil, &fakeClient{})
+	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer { return &recordingIndexer{} }
+	ctx := context.Background()
+	if err := svc.BacklogSearch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if answered != 46 {
-		t.Fatalf("%d of 46 titles searched over 8 passes", answered)
+	job, err := db.ClaimJob(ctx, "backlog-fixture", nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer { cancel(); return &recordingIndexer{} }
+	var deferred *sqlite.BudgetDeferred
+	if err := svc.handleBacklogSearch(stopped, job); !errors.As(err, &deferred) {
+		t.Fatalf("cancelled step = %v, want it left due", err)
+	}
+	if n := len(searchedIDs(t, db)); n != 0 {
+		t.Fatal("a cancelled search used up the title's turn")
+	}
+	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer { return &recordingIndexer{} }
+	time.Sleep(2 * time.Millisecond)
+	if err := svc.startBacklogPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.handleBacklogSearch(ctx, job); !errors.As(err, &deferred) {
+		t.Fatalf("result = %v, want the pass started meanwhile to go on", err)
+	}
+	if job, err = db.GetJob(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.handleBacklogSearch(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	// Ended, but not stored as done yet.
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		_ = db.CompleteJob(ctx, job.ID)
+	}()
+	if err := svc.startBacklogPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var queued int
+	if err := db.R.QueryRow(`SELECT count(*) FROM jobs WHERE kind=? AND state='queued' AND id!=?`, BacklogSearchJobKind, job.ID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 {
+		t.Fatalf("%d new passes queued, want 1", queued)
 	}
 }
 
