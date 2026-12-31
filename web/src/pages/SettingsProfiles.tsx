@@ -559,69 +559,71 @@ export function QualityProfileSettings() {
       </p>
 
       {profiles.data && profiles.data.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>What it does</th>
-              <th>Priority</th>
-              <th>Default for</th>
-              <th>In use</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {profiles.data.map((p) => {
-              const isDefaultFor = defaultFor(p.id)
-              return (
-                <tr key={p.id}>
-                  <td>
-                    <strong>{p.name}</strong>
-                  </td>
-                  <td className="muted">{p.sentence}</td>
-                  <td>{downloadPriorityLabel(p.downloadPriority)}</td>
-                  <td>
-                    {isDefaultFor.length === 0 ? (
-                      <span className="muted">—</span>
-                    ) : (
-                      isDefaultFor.map((label) => (
-                        <span key={label} className="default-badge">
-                          {label}
-                        </span>
-                      ))
-                    )}
-                  </td>
-                  <td className="muted">{p.inUse ? `${p.inUse}` : '—'}</td>
-                  <td>
-                    <button
-                      onClickCapture={focusActionTrigger}
-                      onClick={() => {
-                        setEditingId(p.id)
-                        setEditDraft(draftOf(p))
-                        setError('')
-                      }}
-                    >
-                      Edit
-                    </button>{' '}
-                    <button
-                      onClick={() => remove.mutate(p.id)}
-                      disabled={remove.isPending || !!p.inUse || isDefaultFor.length > 0}
-                      title={
-                        isDefaultFor.length > 0
-                          ? `New ${isDefaultFor.join(' and ')} use this profile — pick a different default first`
-                          : p.inUse
-                            ? `${p.inUse} item(s), cop(ies) or import list(s) still use this profile`
-                            : undefined
-                      }
-                    >
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>What it does</th>
+                <th>Priority</th>
+                <th>Default for</th>
+                <th>In use</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {profiles.data.map((p) => {
+                const isDefaultFor = defaultFor(p.id)
+                return (
+                  <tr key={p.id}>
+                    <td>
+                      <strong>{p.name}</strong>
+                    </td>
+                    <td className="muted">{p.sentence}</td>
+                    <td>{downloadPriorityLabel(p.downloadPriority)}</td>
+                    <td>
+                      {isDefaultFor.length === 0 ? (
+                        <span className="muted">—</span>
+                      ) : (
+                        isDefaultFor.map((label) => (
+                          <span key={label} className="default-badge">
+                            {label}
+                          </span>
+                        ))
+                      )}
+                    </td>
+                    <td className="muted">{p.inUse ? `${p.inUse}` : '—'}</td>
+                    <td>
+                      <button
+                        onClickCapture={focusActionTrigger}
+                        onClick={() => {
+                          setEditingId(p.id)
+                          setEditDraft(draftOf(p))
+                          setError('')
+                        }}
+                      >
+                        Edit
+                      </button>{' '}
+                      <button
+                        onClick={() => remove.mutate(p.id)}
+                        disabled={remove.isPending || !!p.inUse || isDefaultFor.length > 0}
+                        title={
+                          isDefaultFor.length > 0
+                            ? `New ${isDefaultFor.join(' and ')} use this profile — pick a different default first`
+                            : p.inUse
+                              ? `${p.inUse} item(s), cop(ies) or import list(s) still use this profile`
+                              : undefined
+                        }
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {profiles.data && profiles.data.length > 0 && (

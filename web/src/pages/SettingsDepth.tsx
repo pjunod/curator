@@ -38,20 +38,22 @@ export function CustomFormatSettings() {
         equal-quality releases (negative scores bury releases).
       </p>
       {(formats.data?.length ?? 0) > 0 && (
-        <table>
-          <tbody>
-            {formats.data!.map((f) => (
-              <tr key={f.id}>
-                <td>{f.name}</td>
-                <td className="mono">{f.pattern}</td>
-                <td className="muted">{f.score}</td>
-                <td>
-                  <button onClick={() => del.mutate(f.id)}>Remove</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-scroll">
+          <table>
+            <tbody>
+              {formats.data!.map((f) => (
+                <tr key={f.id}>
+                  <td>{f.name}</td>
+                  <td className="mono path-text">{f.pattern}</td>
+                  <td className="muted">{f.score}</td>
+                  <td>
+                    <button onClick={() => del.mutate(f.id)}>Remove</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <div className="add-controls" style={{ marginTop: 12 }}>
         <input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />

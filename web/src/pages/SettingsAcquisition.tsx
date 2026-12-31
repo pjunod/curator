@@ -259,32 +259,34 @@ export function AcquisitionSettings() {
           Newznab/Torznab endpoints — point these at Prowlarr or Jackett proxies, or directly at
           an indexer's API. Torrent indexers feed qBittorrent; usenet feeds SABnzbd.
         </p>
-        <table>
-          <tbody>
-            {indexers.data?.map((i) => (
-              <tr key={i.id}>
-                <td>{i.name}</td>
-                <td className="mono muted">{i.url}</td>
-                <td>
-                  <span className="pill pill-neutral">{i.protocol}</span>
-                </td>
-                <td>
-                  <RowTest label="Test reachability" run={() => testIndexerById(i.id)} />
-                  <button onClick={(event)=>{focusActionTrigger(event);setSearchTest({id:i.id,name:i.name,limited:(i.dailyRequestCap ?? 0)>0})}}>Test search</button>
-                  <button onClick={(event)=>{focusActionTrigger(event);saveBudget.reset();const cap=i.dailyRequestCap ?? 0;setBudgetEdit({id:i.id,name:i.name,enabled:cap>0,cap:cap>0?cap:100})}}>Request limit</button>
-                </td>
-                <td>
-                  <button onClick={() => delIdx.mutate(i.id)}>Remove</button>
-                </td>
-              </tr>
-            ))}
-            {indexers.data?.length === 0 && (
-              <tr>
-                <td className="muted">No indexers yet.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+        <div className="table-scroll">
+          <table>
+            <tbody>
+              {indexers.data?.map((i) => (
+                <tr key={i.id}>
+                  <td>{i.name}</td>
+                  <td className="mono muted path-text">{i.url}</td>
+                  <td>
+                    <span className="pill pill-neutral">{i.protocol}</span>
+                  </td>
+                  <td>
+                    <RowTest label="Test reachability" run={() => testIndexerById(i.id)} />
+                    <button onClick={(event)=>{focusActionTrigger(event);setSearchTest({id:i.id,name:i.name,limited:(i.dailyRequestCap ?? 0)>0})}}>Test search</button>
+                    <button onClick={(event)=>{focusActionTrigger(event);saveBudget.reset();const cap=i.dailyRequestCap ?? 0;setBudgetEdit({id:i.id,name:i.name,enabled:cap>0,cap:cap>0?cap:100})}}>Request limit</button>
+                  </td>
+                  <td>
+                    <button onClick={() => delIdx.mutate(i.id)}>Remove</button>
+                  </td>
+                </tr>
+              ))}
+              {indexers.data?.length === 0 && (
+                <tr>
+                  <td className="muted">No indexers yet.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
         <div className="form-row">
           <input placeholder="Name" value={idx.name} onChange={(e) => setIdx({ ...idx, name: e.target.value })} />
           <input placeholder="URL (http://prowlarr:9696/1)" value={idx.url} onChange={(e) => setIdx({ ...idx, url: e.target.value })} />
@@ -320,88 +322,90 @@ export function AcquisitionSettings() {
           the client runs on another host or container and reports a different path than
           Curator mounts, set a remote path mapping below.
         </p>
-        <table>
-          <tbody>
-            {clients.data?.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td>
-                <td>
-                  <span className="pill pill-neutral">{c.type}</span>
-                </td>
-                <td className="mono muted">{c.url}</td>
-                <td className="muted">{c.category}</td>
-                <td className="mono muted">
-                  {c.pathMappings?.length
-                    ? `${c.pathMappings[0].remote} → ${c.pathMappings[0].local}`
-                    : ''}
-                </td>
-                <td>
-                  <span
-                    className={c.mode === 'push' ? 'pill pill-ok' : 'pill pill-neutral'}
-                    title={
-                      c.mode === 'push'
-                        ? 'Live: subscribed to this client\u2019s event stream (the 30s poll still runs underneath)'
-                        : 'Polled every 30 seconds'
-                    }
-                  >
-                    {c.mode === 'push' ? 'live' : 'poll'}
-                  </span>
-                </td>
-                <td>
-                  <label
-                    className="approval-toggle"
-                    title="Hold this client's completed downloads for manual approval before import"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={!!c.manualApproval}
-                      onChange={() =>
-                        toggleClient.mutate({ c, patch: { manualApproval: !c.manualApproval } })
+        <div className="table-scroll">
+          <table>
+            <tbody>
+              {clients.data?.map((c) => (
+                <tr key={c.id}>
+                  <td>{c.name}</td>
+                  <td>
+                    <span className="pill pill-neutral">{c.type}</span>
+                  </td>
+                  <td className="mono muted path-text">{c.url}</td>
+                  <td className="muted">{c.category}</td>
+                  <td className="mono muted path-text">
+                    {c.pathMappings?.length
+                      ? `${c.pathMappings[0].remote} → ${c.pathMappings[0].local}`
+                      : ''}
+                  </td>
+                  <td>
+                    <span
+                      className={c.mode === 'push' ? 'pill pill-ok' : 'pill pill-neutral'}
+                      title={
+                        c.mode === 'push'
+                          ? 'Live: subscribed to this client\u2019s event stream (the 30s poll still runs underneath)'
+                          : 'Polled every 30 seconds'
                       }
-                      disabled={toggleClient.isPending}
-                    />{' '}
-                    Approve imports
-                  </label>
-
-
-                  {isNativeRunnerClient(c.type) ? (
-                    <span className="muted">Verified per-file cleanup managed by Curator</span>
-                  ) : (
+                    >
+                      {c.mode === 'push' ? 'live' : 'poll'}
+                    </span>
+                  </td>
+                  <td>
                     <label
                       className="approval-toggle"
-                      title={
-                        isUsenetClient(c.type)
-                          ? 'Delete the payload from this client once Curator has imported it. Without this, every grab leaves a second full copy behind.'
-                          : 'Delete the payload once imported. This torrent is still seeding — turning it on throws that away.'
-                      }
+                      title="Hold this client's completed downloads for manual approval before import"
                     >
                       <input
                         type="checkbox"
-                        checked={!!c.removeCompleted}
+                        checked={!!c.manualApproval}
                         onChange={() =>
-                          toggleClient.mutate({ c, patch: { removeCompleted: !c.removeCompleted } })
+                          toggleClient.mutate({ c, patch: { manualApproval: !c.manualApproval } })
                         }
                         disabled={toggleClient.isPending}
                       />{' '}
-                      Clean up after import
+                      Approve imports
                     </label>
-                  )}
-                </td>
-                <td>
-                  <RowTest run={() => testDownloadClientById(c.id)} />
-                </td>
-                <td>
-                  <button onClick={() => delCli.mutate(c.id)}>Remove</button>
-                </td>
-              </tr>
-            ))}
-            {clients.data?.length === 0 && (
-              <tr>
-                <td className="muted">No download clients yet.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+
+
+                    {isNativeRunnerClient(c.type) ? (
+                      <span className="muted">Verified per-file cleanup managed by Curator</span>
+                    ) : (
+                      <label
+                        className="approval-toggle"
+                        title={
+                          isUsenetClient(c.type)
+                            ? 'Delete the payload from this client once Curator has imported it. Without this, every grab leaves a second full copy behind.'
+                            : 'Delete the payload once imported. This torrent is still seeding — turning it on throws that away.'
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          checked={!!c.removeCompleted}
+                          onChange={() =>
+                            toggleClient.mutate({ c, patch: { removeCompleted: !c.removeCompleted } })
+                          }
+                          disabled={toggleClient.isPending}
+                        />{' '}
+                        Clean up after import
+                      </label>
+                    )}
+                  </td>
+                  <td>
+                    <RowTest run={() => testDownloadClientById(c.id)} />
+                  </td>
+                  <td>
+                    <button onClick={() => delCli.mutate(c.id)}>Remove</button>
+                  </td>
+                </tr>
+              ))}
+              {clients.data?.length === 0 && (
+                <tr>
+                  <td className="muted">No download clients yet.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
         <div className="form-row">
           <select
             value={cli.type}

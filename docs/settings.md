@@ -145,7 +145,9 @@ works today keeps working with this field blank.
 Absolute paths, must exist and be directories when added. Each shows
 accessibility and free space. Deleting a root folder only removes the
 registration — nothing on disk is touched. Items keep their absolute paths,
-so re-adding the same root restores the association.
+so re-adding the same root restores the association. A long path wraps in
+full inside its column; on a narrow window the table scrolls inside its card
+and the page itself never scrolls sideways.
 
 ### Library stores: device, free-space floor, concurrent imports
 

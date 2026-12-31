@@ -42,7 +42,7 @@ export function StorageChangeReview() {
     {observations.isError && <p role="alert" className="error-text">Could not check download drives. {observations.error.message}</p>}
     {reviewed && !roots.length && !accept.isSuccess && <p className="muted">No download drive changes need review.</p>}
     {roots.map(root => <div className="form-row" key={`${root.name ?? ''}/${root.role}/${root.path}`}>
-      <span className="mono">{root.path}</span>
+      <span className="mono path-text">{root.path}</span>
       {root.error && <span className="muted small">{root.error}</span>}
       <button disabled={observations.isError} onClick={event => {
         focusActionTrigger(event)
@@ -56,7 +56,7 @@ export function StorageChangeReview() {
     </div>)}
     {accept.isSuccess && <ActionNotice>Replacement storage accepted for new requests.</ActionNotice>}
     {review && <ActionDialog title="Review replacement storage" returnFocus={opener} onClose={() => { if (accept.isPending) return; if (!roots.length) opener.current = heading.current; setReview(null) }}>
-      <p className="mono">{review.path}</p>
+      <p className="mono path-text">{review.path}</p>
       <p>Reconnect the expected drive to recover automatically. Accept replacement storage when you intentionally changed drives.</p>
       {preview.isPending && <p role="status">Checking the current drive and affected requests…</p>}
       {preview.error && <p role="alert" className="error-text">{preview.error.message}</p>}

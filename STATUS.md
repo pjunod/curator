@@ -8,6 +8,10 @@ reserve 44 × 44 pt on iOS and 48 × 48 dp on Android. Narrow picker rows and
 phone tabs can wrap, and short tablet rails can scroll. The coordinator owns
 review, native measurements, test runs, PR, merge and cleanup.
 
+## Long folder paths stay inside Settings · 0.67.10
+
+A long library folder path has no spaces to wrap at, so it pushed the whole Settings page wider than the window. Folder paths, client and indexer addresses, remote path mappings and custom format patterns now wrap in full, and a settings table whose controls still do not fit scrolls inside its own card. A browser test with fixed long paths covers all four layouts at 390, 768, 1000 and 1440 px.
+
 ## Marquee item links · 0.67.9
 
 Codex · E-81F3ED3D82 · Ready for independent review. The link back to
