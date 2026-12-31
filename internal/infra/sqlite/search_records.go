@@ -28,6 +28,9 @@ type SearchRecord struct {
 	DownloadID   int64     `json:"downloadId,omitempty"`
 	Skipped      string    `json:"skipped,omitempty"`
 	Error        string    `json:"error,omitempty"`
+	// Deferred: an indexer sat this search out (backing off, or its request
+	// allowance spent).
+	Deferred bool `json:"deferred,omitempty"`
 }
 
 // RecordSearch appends one search record and keeps the newest
@@ -42,10 +45,10 @@ func (d *DB) RecordSearch(ctx context.Context, r SearchRecord) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO search_records
-		(media_item_id, copy_id, wantable_id, season, episode, at, trigger, seen, matched, accepted, top_rejection, grabbed, download_id, skipped, error)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		(media_item_id, copy_id, wantable_id, season, episode, at, trigger, seen, matched, accepted, top_rejection, grabbed, download_id, skipped, error, deferred)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.MediaItemID, r.CopyID, r.WantableID, r.Season, r.Episode, r.At.UnixMilli(), r.Trigger,
-		r.Seen, r.Matched, r.Accepted, r.TopRejection, r.Grabbed, r.DownloadID, r.Skipped, r.Error); err != nil {
+		r.Seen, r.Matched, r.Accepted, r.TopRejection, r.Grabbed, r.DownloadID, r.Skipped, r.Error, r.Deferred); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM search_records WHERE wantable_id=? AND id NOT IN
@@ -60,7 +63,7 @@ func (d *DB) RecordSearch(ctx context.Context, r SearchRecord) error {
 // in one season (-1 for a movie or book), newest first.
 func (d *DB) ItemSearchRecords(ctx context.Context, itemID int64, season, limit int) ([]SearchRecord, error) {
 	rows, err := d.R.QueryContext(ctx, `SELECT id, media_item_id, copy_id, wantable_id, season, episode, at, trigger,
-		seen, matched, accepted, top_rejection, grabbed, download_id, skipped, error
+		seen, matched, accepted, top_rejection, grabbed, download_id, skipped, error, deferred
 		FROM search_records WHERE media_item_id=? AND season=? AND copy_id=0 ORDER BY id DESC LIMIT ?`, itemID, season, limit)
 	if err != nil {
 		return nil, err
@@ -71,11 +74,41 @@ func (d *DB) ItemSearchRecords(ctx context.Context, itemID int64, season, limit 
 		var r SearchRecord
 		var at int64
 		if err := rows.Scan(&r.ID, &r.MediaItemID, &r.CopyID, &r.WantableID, &r.Season, &r.Episode, &at, &r.Trigger,
-			&r.Seen, &r.Matched, &r.Accepted, &r.TopRejection, &r.Grabbed, &r.DownloadID, &r.Skipped, &r.Error); err != nil {
+			&r.Seen, &r.Matched, &r.Accepted, &r.TopRejection, &r.Grabbed, &r.DownloadID, &r.Skipped, &r.Error, &r.Deferred); err != nil {
 			return nil, err
 		}
 		r.At = time.UnixMilli(at)
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// LastSearch is when one wantable was last searched. Any counts every search
+// that ran; Complete only those that succeeded with no indexer sitting out.
+// Zero means never.
+type LastSearch struct{ Complete, Any time.Time }
+
+// LastSearches is LastSearch by wantable id. An RSS match and a release a
+// person picked are records too, but not searches of the indexers.
+func (d *DB) LastSearches(ctx context.Context) (map[string]LastSearch, error) {
+	rows, err := d.R.QueryContext(ctx, `SELECT wantable_id, MAX(CASE WHEN error='' AND deferred=0 THEN at ELSE 0 END), MAX(at)
+		FROM search_records WHERE skipped='' AND trigger NOT IN ('rss','interactive') GROUP BY wantable_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]LastSearch{}
+	for rows.Next() {
+		var id string
+		var complete, last int64
+		if err := rows.Scan(&id, &complete, &last); err != nil {
+			return nil, err
+		}
+		l := LastSearch{Any: time.UnixMilli(last)}
+		if complete > 0 {
+			l.Complete = time.UnixMilli(complete)
+		}
+		out[id] = l
 	}
 	return out, rows.Err()
 }

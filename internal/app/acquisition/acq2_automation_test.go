@@ -3,7 +3,6 @@ package acquisition
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -244,34 +243,6 @@ func TestAutomaticPermanentAddRefusalDoesNotRemainUncertain(t *testing.T) {
 	retries, err := db.ListRunnerSubmissionRetries(context.Background(), time.Now().Add(time.Hour), 32)
 	if err != nil || len(retries) != 0 {
 		t.Fatalf("permanent refusal entered retry worker: %+v err=%v", retries, err)
-	}
-}
-
-// The per-run cap is what stops a large backlog hammering every indexer in one
-// pass. Without it, a first run on a 2000-item library is a denial-of-service
-// against the trackers it depends on.
-func TestAcq2BacklogStopsAtThePerRunCap(t *testing.T) {
-	svc, db, _ := autoSetup(t, nil, &fakeClient{})
-	ctx := context.Background()
-	idx := &recordingIndexer{}
-	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer { return idx }
-
-	// autoSetup already contributes one wanted movie.
-	for i := 0; i < backlogPerRun+5; i++ {
-		if _, err := db.CreateMediaItem(ctx, domain.MediaItem{
-			Kind: domain.KindMovie, Title: fmt.Sprintf("Filler %d", i),
-			SortTitle: fmt.Sprintf("filler %d", i), Year: 2000 + i,
-			IDs: domain.ExternalIDs{TMDB: int64(9000 + i)}, Monitored: true,
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	svc.InvalidateWanted()
-	if err := svc.BacklogSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(idx.asked()); got != backlogPerRun {
-		t.Errorf("the backlog searched %d wantables in one pass, cap is %d", got, backlogPerRun)
 	}
 }
 

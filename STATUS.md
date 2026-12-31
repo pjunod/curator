@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Every wanted title is searched on every run · 0.68.0
+
+Claude · E-D1BA9B5520. The 12-hour backlog search stopped after 20 titles and always took them in the same order, so on a large library the same 20 were searched and the rest, upgrades above all, never were. It now searches everything wanted on every run. A TV season whose comparison had finished was also left out for a week; the backlog no longer skips it, and the weekly episode-by-episode comparison keeps its own clock. When indexer request limits end a run early, watched, missing and upgradable titles have taken turns and the titles left out go first next time. Scheduled tasks now count from their last run: every restart used to put the 12-hour and daily tasks off by a full interval, so a server updated often might never run them. An item's status shows **Last upgrade check** apart from the time its file was found ([ADR 0024](docs/adr/0024-season-acquisition.md)).
+
 ## Marquee mobile touch targets
 
 Codex · E-81F3ED3D82 · Ready for independent review on

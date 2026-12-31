@@ -2500,6 +2500,13 @@ export interface StatusSeason {
   search?: OpenSearch
 }
 
+/** Set only while a better file is still wanted; no `at` = none searched for
+ *  since the file arrived. */
+export interface StatusUpgradeCheck {
+  at?: number
+  detail?: string
+}
+
 export interface StatusEpisode {
   episodeId: number
   season: number
@@ -2512,6 +2519,7 @@ export interface StatusEpisode {
   downloadId?: number
   cinema?: StatusCinema
   stages: StatusStage[]
+  upgradeCheck?: StatusUpgradeCheck
 }
 
 export interface ItemStatus {
@@ -2529,6 +2537,7 @@ export interface ItemStatus {
   episodes?: StatusEpisode[]
   rematch?: StatusRematch
   offload?: StatusOffload
+  upgradeCheck?: StatusUpgradeCheck
 }
 export interface StatusOffload {
   operationId: string

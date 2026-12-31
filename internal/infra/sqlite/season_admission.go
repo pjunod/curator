@@ -39,6 +39,17 @@ func (d *DB) SeasonSlotTaken(ctx context.Context, id int64, manual, resuming boo
 	return taken, err
 }
 
+// WakeSeasonWaiter makes the next comparison waiting for the admission slot due
+// at the given time: a released one ready to go on first, then by priority and
+// age. It only ever brings a retry forward.
+func (d *DB) WakeSeasonWaiter(ctx context.Context, kind, reason string, at time.Time) error {
+	_, err := d.W.ExecContext(ctx, `UPDATE jobs SET run_after=? WHERE run_after>? AND id=(
+		SELECT id FROM jobs WHERE kind=? AND state='queued' AND substr(last_error,1,length(?))=?
+		ORDER BY COALESCE(json_extract(payload,'$.slotWaiting'),0) DESC, priority, id LIMIT 1)`,
+		at.UnixMilli(), at.UnixMilli(), kind, reason, reason)
+	return err
+}
+
 // ClaimSeasonSlot saves the checkpoint that takes the admission slot only if
 // no other comparison keeps this one out, in one statement, so two workers
 // cannot both take it. It reports false when the slot is taken; a lost lease

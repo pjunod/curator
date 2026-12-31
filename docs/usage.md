@@ -624,23 +624,9 @@ list, and two loops work it unattended:
 - **RSS sync** (every ~15 min): pulls each indexer's newest releases and
   grabs whatever matches a wanted item and passes the decision engine.
 - **Backlog search** (every 12 h, or run `backlog.search` from the System
-  page): actively searches for wanted items and grabs the single best
-  accepted release each.
-
-Failed downloads (client-reported failures or import errors) are
-**blocklisted** — never grabbed again — and a replacement search fires
-immediately.
-
-## The item page
-
-Click anything in the library to get its page. A series title carries the
-years it aired: `(2016 – present)` while it is still running, `(2014 – 2019)`
-once it has ended, or a single year when it aired within one. The end year is
-the last regular episode that has aired (specials don't count); a series with
-no known status shows its first year only, rather than guessing.
-
-The fact grid answers the usual questions at a glance:
-
+  page) searches the indexers for everything wanted, missing and upgradable,
+  on every run. If the indexers' request limits end a run early, the titles
+  left out go first in the next one.
 - **Location** — the item's folder as a highlighted path chip (assigned
   at add time; created on first import).
 - **Status** — monitored/unmonitored, a color-coded completeness pill
@@ -719,9 +705,11 @@ indexer returns. One that must wait longer than a few minutes (every indexer
 backing off, say) no longer holds up other seasons: the next season search
 starts meanwhile, and the waiting one picks up where it left off when it is
 its turn again.
-Every action shows its result in the panel. Once something is on disk, a later
-search that finds nothing (or is skipped) shows as detail on **Searched**, not
-as a step backwards, and a failed upgrade grab is listed under earlier attempts
+Every action shows its result in the panel. Once something is on disk,
+**Searched** keeps the time of the search that brought it. While Curator still
+wants a better file, a separate **Last upgrade check** line gives the time and
+result of the newest search for one, or says there has been none since the file
+was added; an opened episode has its own. A failed upgrade grab is listed under earlier attempts
 while the panel keeps showing the file you have.
 
 The panel refreshes every 2 seconds while a download is moving and every 30

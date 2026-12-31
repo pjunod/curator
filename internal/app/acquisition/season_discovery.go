@@ -78,6 +78,9 @@ type seasonCheckpoint struct {
 	Releases           []ports.Release  `json:"releases"`
 	Stage              string           `json:"stage"`
 	CooldownUntil      time.Time        `json:"cooldownUntil"`
+	// DeepSince is when episodes already on disk last had searches of their
+	// own (a Deep comparison), or when this want set was first compared.
+	DeepSince time.Time `json:"deepSince,omitzero"`
 	// SlotReleased marks a started comparison that has waited without
 	// progress for longer than slotReleaseAfter. It keeps its evidence
 	// (Started, Scopes, Releases) but no longer holds the admission slot;
@@ -119,6 +122,10 @@ func (p seasonCheckpoint) jobKey() string {
 const (
 	seasonCooldown       = 7 * 24 * time.Hour
 	manualSeasonCooldown = 10 * time.Minute
+	// deepComparisonEvery is how often a season's comparison also searches
+	// one by one for episodes already on disk. The rest rely on the season
+	// query, which returns their releases too.
+	deepComparisonEvery = 7 * 24 * time.Hour
 )
 
 // What enqueueSeasonStatus did with a request.
@@ -170,7 +177,9 @@ func (s *Service) enqueueSeasonComparison(ctx context.Context, p seasonCheckpoin
 			// to them; only their own request, completed minutes ago, does.
 			// A failed grab is new evidence, not a repeat: the release the
 			// last comparison chose is now blocklisted.
-			if p.Trigger != "rss_improvement" && p.Trigger != seasonTriggerFailedAcquisition && !old.CooldownUntil.IsZero() {
+			// The backlog pass is the one that searches everything wanted, twice
+			// a day, so the cooldown does not apply to it either.
+			if p.Trigger != seasonTriggerBacklog && p.Trigger != "rss_improvement" && p.Trigger != seasonTriggerFailedAcquisition && !old.CooldownUntil.IsZero() {
 				until := old.CooldownUntil
 				if p.Manual {
 					until = time.Time{}
@@ -182,11 +191,20 @@ func (s *Service) enqueueSeasonComparison(ctx context.Context, p seasonCheckpoin
 					return seasonCompared, nil
 				}
 			}
-			p.Deep = !old.Started.IsZero() && time.Since(old.Started) >= 7*24*time.Hour
+			p.DeepSince = old.DeepSince
+			if p.DeepSince.IsZero() {
+				p.DeepSince = old.Started // written before DeepSince existed
+			}
+			p.Deep = !p.DeepSince.IsZero() && time.Since(p.DeepSince) >= deepComparisonEvery
 		}
 	}
+	if p.Deep || p.DeepSince.IsZero() {
+		p.DeepSince = time.Now()
+	}
 	priority := int64(110)
-	if missing {
+	// The backlog queues missing and upgradable seasons in the order their
+	// turns come; ranking one above the other would undo that.
+	if missing && p.Trigger != seasonTriggerBacklog {
 		priority = 50
 	}
 	p.BackgroundPriority = priority
@@ -479,6 +497,13 @@ func (s *Service) handleSeasonSearch(ctx context.Context, j domain.Job) error {
 		return &sqlite.BudgetDeferred{At: time.Now(), Reason: "a failed grab asked for a fresh comparison"}
 	}
 	s.settleAdmissionSlot(ctx, j, started, err)
+	if err == nil || errors.As(err, &deferred) && deferred.Reason != waitingForSlot {
+		// Hand the slot on now. Left to its own one-minute retry, a queue of
+		// a few hundred seasons would outlast the time between two passes.
+		if e := s.db.WakeSeasonWaiter(ctx, SeasonSearchJobKind, waitingForSlot, time.Now().Add(slotHandover)); e != nil {
+			s.log.Warn("season admission slot: next comparison not woken", "job", j.ID, "err", e)
+		}
+	}
 	return err
 }
 
@@ -487,6 +512,10 @@ func (s *Service) handleSeasonSearch(ctx context.Context, j domain.Job) error {
 // retry, the stall grace) keep it, so a comparison about to go on is not
 // overtaken; a run of short waits counts as one long one.
 const slotReleaseAfter = 5 * time.Minute
+
+// slotHandover is how long after a comparison's step the next in line is due:
+// long enough for the finished job to be stored as finished.
+const slotHandover = time.Second
 
 // waitingForSlot is the deferral reason of a comparison kept out of the
 // admission slot. The open-searches projection maps it.
@@ -1135,6 +1164,9 @@ func seasonRecordTrigger(p seasonCheckpoint) string {
 // seen, the ones tied to this show, and the ones the plan picked.
 func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint, item domain.MediaItem, pack domain.SeasonWantable, profile quality.Profile, targets []domain.EpisodeWantable, allowPacks bool) (tally searchTally, err error) {
 	tally.Seen = len(deduplicateReleases(p.Releases))
+	for _, sc := range p.Scopes {
+		tally.Deferred = tally.Deferred || !sc.ExcludedUntil.IsZero()
+	}
 	matches, err := s.releaseMatcher(ctx, time.Now())
 	if err != nil {
 		return tally, err
@@ -1397,20 +1429,6 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 	return tally, s.dispatchPlan(ctx, id)
 }
 
-func missingFirst(ws []domain.Wantable) []domain.Wantable {
-	out := make([]domain.Wantable, 0, len(ws))
-	for _, w := range ws {
-		if !w.OnDisk() {
-			out = append(out, w)
-		}
-	}
-	for _, w := range ws {
-		if w.OnDisk() {
-			out = append(out, w)
-		}
-	}
-	return out
-}
 func (s *Service) enqueueItemSeasons(ctx context.Context, item domain.MediaItem) (AutoSearchOutcome, error) {
 	out := AutoSearchOutcome{Targets: []AutoSearchTarget{}}
 	copies := []int64{0}

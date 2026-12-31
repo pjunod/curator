@@ -196,6 +196,27 @@ func TestPersistedStateSeedsSnapshot(t *testing.T) {
 	}
 }
 
+// Counting the interval from startup meant a task never ran on a server
+// restarted more often than its interval.
+func TestRestartDoesNotPostponeATask(t *testing.T) {
+	const day = 24 * time.Hour
+	now := time.Now()
+	s := New(nil, nil, nil)
+	for name, c := range map[string]struct {
+		last     time.Time
+		min, max time.Duration
+	}{
+		"never ran": {time.Time{}, day, day + day/10},
+		"overdue":   {now.Add(-3 * day), overdueSpread / 5, overdueSpread},
+		"due later": {now.Add(-20 * time.Hour), 4 * time.Hour, 4 * time.Hour},
+	} {
+		rt := &taskRuntime{def: Task{Name: name, Interval: day}, state: TaskState{LastRunAt: c.last}}
+		if got := s.firstRun(rt, now).Sub(now); got < c.min || got > c.max {
+			t.Errorf("%s: first run in %v, want between %v and %v", name, got, c.min, c.max)
+		}
+	}
+}
+
 func TestOnlyManualTriggersMarkEnqueuedJobsInteractive(t *testing.T) {
 	s := New(nil, nil, nil)
 	runs := make(chan bool, 3)
