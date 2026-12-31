@@ -625,8 +625,24 @@ list, and two loops work it unattended:
   grabs whatever matches a wanted item and passes the decision engine.
 - **Backlog search** (every 12 h, or run `backlog.search` from the System
   page) searches the indexers for everything wanted, missing and upgradable,
-  on every run. If the indexers' request limits end a run early, the titles
-  left out go first in the next one.
+  on every run. When the indexers' request limits are used up, or Curator is
+  updated meanwhile, the run goes on by itself afterwards, longest-unsearched
+  titles first.
+
+Failed downloads (client-reported failures or import errors) are
+**blocklisted** — never grabbed again — and a replacement search fires
+immediately.
+
+## The item page
+
+Click anything in the library to get its page. A series title carries the
+years it aired: `(2016 – present)` while it is still running, `(2014 – 2019)`
+once it has ended, or a single year when it aired within one. The end year is
+the last regular episode that has aired (specials don't count); a series with
+no known status shows its first year only, rather than guessing.
+
+The fact grid answers the usual questions at a glance:
+
 - **Location** — the item's folder as a highlighted path chip (assigned
   at add time; created on first import).
 - **Status** — monitored/unmonitored, a color-coded completeness pill

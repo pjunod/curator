@@ -18,7 +18,7 @@ func TestAutomaticGrabStorageFaultsConvergeOnOneGrab(t *testing.T) {
 	ctx := context.Background()
 	passes := map[string]func(svc *Service, itemID int64) error{
 		"rss":     func(svc *Service, _ int64) error { return svc.SyncRSS(ctx) },
-		"backlog": func(svc *Service, _ int64) error { return svc.BacklogSearch(ctx) },
+		"backlog": func(svc *Service, _ int64) error { return runBacklog(ctx, svc) },
 		"item": func(svc *Service, itemID int64) error {
 			_, err := svc.AutoSearchItem(ctx, itemID)
 			return err

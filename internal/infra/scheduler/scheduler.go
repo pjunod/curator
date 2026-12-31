@@ -324,6 +324,15 @@ func (s *Scheduler) runOnce(ctx context.Context, rt *taskRuntime) {
 	err := runRecovered(ctx, rt.def.Fn)
 	elapsed := time.Since(start)
 	next := time.Now().Add(s.delay(rt.def))
+	if err != nil && ctx.Err() != nil {
+		// Cut off by shutdown, not run: left unrecorded, it is due again
+		// soon after the next start.
+		s.mu.Lock()
+		rt.state.Running, rt.state.NextRunAt = false, next
+		s.mu.Unlock()
+		s.log.Info("scheduler: task interrupted", "task", rt.def.Name, "err", err)
+		return
+	}
 
 	errStr := ""
 	if err != nil {

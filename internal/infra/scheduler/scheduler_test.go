@@ -251,3 +251,19 @@ func TestOnlyManualTriggersMarkEnqueuedJobsInteractive(t *testing.T) {
 		t.Fatal("manual trigger did not run")
 	}
 }
+
+// A task cut off by shutdown has not run: recording it as run would leave its
+// remaining work for a full interval.
+func TestInterruptedTaskIsNotRecordedAsRun(t *testing.T) {
+	s := New(nil, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	before := time.Now().Add(-time.Hour)
+	rt := &taskRuntime{state: TaskState{LastRunAt: before}, def: Task{Name: "pass", Interval: time.Hour, Fn: func(ctx context.Context) error {
+		cancel()
+		return ctx.Err()
+	}}}
+	s.runOnce(ctx, rt)
+	if !rt.state.LastRunAt.Equal(before) || rt.state.Running {
+		t.Fatalf("state = %+v, want the previous run kept", rt.state)
+	}
+}

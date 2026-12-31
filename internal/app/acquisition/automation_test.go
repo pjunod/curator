@@ -110,7 +110,7 @@ func TestBacklogSearchGrabsBest(t *testing.T) {
 	}, client)
 	ctx := context.Background()
 
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
 	if len(client.added) != 1 {

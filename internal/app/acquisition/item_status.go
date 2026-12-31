@@ -382,7 +382,7 @@ func (f statusFacts) upgradeCheck(id int64, files []domain.MediaFile, mine func(
 		}
 	}
 	for _, r := range f.searches {
-		if r.Skipped == "" && r.Error == "" && r.Trigger != "rss" && r.At.After(arrived) && mine(r) {
+		if r.Skipped == "" && r.Error == "" && r.Trigger != "rss" && r.Trigger != "interactive" && r.At.After(arrived) && mine(r) {
 			return &StatusUpgradeCheck{At: ms(r.At), Detail: searchDetail(r)}
 		}
 	}
@@ -726,7 +726,11 @@ func searchDetail(r sqlite.SearchRecord) string {
 		}
 		return d
 	}
-	return fmt.Sprintf("%s · %d seen, %d accepted", r.Trigger, r.Seen, r.Accepted)
+	d := fmt.Sprintf("%s · %d seen, %d accepted", r.Trigger, r.Seen, r.Accepted)
+	if r.Deferred {
+		d += " · an indexer's request limit was used up"
+	}
+	return d
 }
 
 // failureStage is the one stage a failed download failed in: Runner's reason

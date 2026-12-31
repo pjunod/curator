@@ -314,9 +314,10 @@ type searchTally struct {
 	// Seen is 0 either way — and the person is told there are no releases
 	// when nobody was asked.
 	Incomplete []string
-	// Deferred is set when an indexer sat this search out: backing off, or
-	// its request allowance spent. The backlog pass does not count such a
-	// search as the title's turn.
+	// Answered counts the indexers that were fully searched.
+	Answered int
+	// Deferred is set when an indexer's request allowance was spent, so the
+	// backlog still owes the title a full search.
 	Deferred bool
 	// TopRejection is the commonest reason a seen release was refused, with
 	// its count ("below the profile's cutoff (9 of 11)"); Skipped is set when
@@ -391,7 +392,7 @@ func (s *Service) recordSearch(ctx context.Context, w domain.Wantable, trigger s
 	r := sqlite.SearchRecord{MediaItemID: w.MediaItemID(), CopyID: domain.WantableCopy(w), WantableID: string(w.ID()),
 		Season: season, Episode: episode, Trigger: trigger, Seen: t.Seen, Matched: t.Matched, Accepted: t.Accepted,
 		TopRejection: t.TopRejection, Grabbed: t.Grabbed, DownloadID: t.DownloadID, Skipped: t.Skipped, Deferred: t.Deferred}
-	if r.Skipped == "" && t.Seen == 0 && t.Grabbed == "" && len(t.Incomplete) > 0 {
+	if r.Skipped == "" && t.Seen == 0 && t.Grabbed == "" && t.Answered == 0 && len(t.Incomplete) > 0 {
 		r.Skipped, r.Error = SkipIndexersUnavailable, strings.Join(t.Incomplete, "; ")
 	}
 	if err != nil {
@@ -421,11 +422,11 @@ func manualSearch(ctx context.Context) bool {
 	return manual
 }
 
-// indexerSatOut reports a failure reason that means the indexer was not asked
-// for now, rather than asked and failing.
+// indexerSatOut reports a failure reason that means the indexer's request
+// allowance was spent. A back-off does not count: an indexer that is down for
+// good would leave every title owed a search, and so none ahead of another.
 func indexerSatOut(reason string) bool {
-	return strings.Contains(reason, "request allowance exhausted") ||
-		strings.Contains(reason, "provider retry delay") || strings.HasSuffix(reason, ports.RemoteRateLimit)
+	return strings.Contains(reason, "request allowance exhausted")
 }
 
 // incompleteReasons folds one indexer's per-tier failures into distinct
@@ -622,6 +623,9 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			mu.Lock()
 			releases = append(releases, rs...)
 			tally.Incomplete = append(tally.Incomplete, incompleteReasons(cfg.Name, reasons)...)
+			if len(reasons) == 0 {
+				tally.Answered++
+			}
 			tally.Deferred = tally.Deferred || slices.ContainsFunc(reasons, indexerSatOut)
 			mu.Unlock()
 		}(cfg)

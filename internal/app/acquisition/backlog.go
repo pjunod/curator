@@ -2,6 +2,7 @@ package acquisition
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -25,85 +26,202 @@ type backlogUnit struct {
 	last     sqlite.LastSearch
 }
 
-// BacklogSearch actively searches the indexers for everything wanted, missing
-// and upgradable alike: the catch-up pass for what RSS already scrolled past
-// (blueprint §5.1). It has no cap of its own. What bounds a pass is each
-// indexer's request allowance, and backlogOrder decides who goes without when
-// that runs out.
+// BacklogSearchJobKind works through one pass's movies and books.
+const BacklogSearchJobKind = "acquisition.backlog"
+
+const backlogJobKey = "backlog"
+
+// backlogPass is the job payload: every movie and book wanted and not searched
+// since Started is still to do. Progress is the search records themselves, so
+// a restart or a wait for request allowance loses nothing.
+type backlogPass struct {
+	Started int64 `json:"started"` // unix ms
+}
+
+const (
+	// backlogTurn is how long one step searches before other background work
+	// may have the worker.
+	backlogTurn = time.Minute
+	// backlogRationedTurn is how many titles one step searches when an indexer
+	// has a request limit, so season comparisons get at it too.
+	backlogRationedTurn = 5
+	// backlogRecheck bounds a wait for request allowance: a limit may be
+	// raised or an indexer added meanwhile.
+	backlogRecheck = time.Hour
+)
+
+// RegisterBacklogSearchJobs registers the backlog pass's movie and book worker.
+func RegisterBacklogSearchJobs[H ~func(context.Context, domain.Job) error](s *Service, register func(string, H) error) error {
+	return register(BacklogSearchJobKind, H(s.handleBacklogSearch))
+}
+
+// BacklogSearch starts a pass over everything wanted, missing and upgradable
+// alike: the catch-up for what RSS already scrolled past (blueprint §5.1). It
+// only queues the work, with no cap of its own. Both queues wait for request
+// allowance and survive a restart, and backlogOrder decides who goes first.
 func (s *Service) BacklogSearch(ctx context.Context) error {
-	wanted, err := s.Wanted(ctx)
+	// "Run now" starts the same unattended pass. Queued as interactive, a whole
+	// library would fill the worker kept free for people.
+	ctx = domain.WithoutInteractiveJob(ctx)
+	enabled, err := s.enabledIndexers(ctx)
+	if err != nil || len(enabled) == 0 {
+		return err
+	}
+	units, err := s.backlogUnits(ctx)
 	if err != nil {
 		return err
 	}
-	wanted = s.notInFlight(ctx, wanted)
-	if len(wanted) == 0 {
-		return nil
+	direct, seasons := 0, 0
+	for _, u := range units {
+		if u.season == nil {
+			direct++
+		}
+	}
+	if direct > 0 {
+		if err := s.startBacklogPass(ctx); err != nil {
+			return err
+		}
+	}
+	var failed []error
+	for _, u := range units {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if u.season == nil {
+			continue
+		}
+		ep := u.season
+		status, err := s.enqueueSeasonStatus(ctx, ep.Item, ep.Copy, ep.Season, seasonTriggerBacklog, u.missing)
+		if err != nil {
+			// One unreadable season must not keep the rest from their turn.
+			s.log.Warn("backlog: season not queued", "wantable", ep.ID(), "err", err)
+			failed = append(failed, fmt.Errorf("season %d of item %d: %w", ep.Season, ep.Item, err))
+			continue
+		}
+		if status == seasonQueued {
+			seasons++
+		}
+	}
+	s.log.Info("backlog: pass queued", "titles", direct, "seasons", seasons)
+	return errors.Join(failed...)
+}
+
+// backlogUnits is everything wanted and not in flight, in the pass's order.
+func (s *Service) backlogUnits(ctx context.Context) ([]backlogUnit, error) {
+	wanted, err := s.Wanted(ctx)
+	if err != nil {
+		return nil, err
+	}
+	last, err := s.db.LastSearches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return backlogOrder(s.notInFlight(ctx, wanted), s.activelyWatched(ctx), last), nil
+}
+
+// startBacklogPass queues the movie and book worker. A pass still waiting for
+// request allowance becomes the new one: all titles are due again, and the
+// ones it had not reached go first.
+func (s *Service) startBacklogPass(ctx context.Context) error {
+	started := time.Now().UnixMilli()
+	raw, err := json.Marshal(backlogPass{Started: started})
+	if err != nil {
+		return err
+	}
+	_, err = s.db.EnqueueJob(ctx, domain.Job{Kind: BacklogSearchJobKind, Payload: string(raw), DedupeKey: backlogJobKey, Priority: 110, MaxAttempts: 3})
+	if errors.Is(err, sqlite.ErrDuplicateJob) {
+		_, err = s.db.W.ExecContext(ctx, `UPDATE jobs SET payload=json_set(payload,'$.started',?), updated_at=?
+			WHERE kind=? AND dedupe_key=? AND state IN ('queued','leased')`, started, started, BacklogSearchJobKind, backlogJobKey)
+	}
+	return err
+}
+
+// handleBacklogSearch searches the next few movies and books of the pass, then
+// defers itself until the pass is through.
+func (s *Service) handleBacklogSearch(ctx context.Context, j domain.Job) error {
+	var p backlogPass
+	if err := json.Unmarshal([]byte(j.Payload), &p); err != nil {
+		return err
 	}
 	enabled, err := s.enabledIndexers(ctx)
 	if err != nil || len(enabled) == 0 {
 		return err
 	}
-	last, err := s.db.LastSearches(ctx)
+	units, err := s.backlogUnits(ctx)
 	if err != nil {
 		return err
 	}
-	units := backlogOrder(wanted, s.activelyWatched(ctx), last)
-
-	var failed []error
-	searched, seasons, unasked := 0, 0, 0
-	for _, u := range units {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	units = slices.DeleteFunc(units, func(u backlogUnit) bool {
+		return u.season != nil || u.last.Any.UnixMilli() >= p.Started
+	})
+	limit := len(units)
+	if slices.ContainsFunc(enabled, func(cfg ports.IndexerConfig) bool { return cfg.DailyRequestCap > 0 }) {
+		limit = min(limit, backlogRationedTurn)
+	}
+	end, searched := time.Now().Add(backlogTurn), 0
+	defer func() {
+		if searched > 0 {
+			s.InvalidateWanted()
 		}
-		if s.draining() {
-			// A pass over a large library takes a while; a deployment
-			// waiting for it to finish must not. What is left goes first
-			// next time.
-			s.log.Info("backlog: stopped for maintenance", "searched", searched, "seasons", seasons, "total", len(units))
-			break
+	}()
+	for _, u := range units[:limit] {
+		if ctx.Err() != nil || s.draining() {
+			return &sqlite.BudgetDeferred{At: time.Now(), Reason: "backlog: stopped for a restart"}
 		}
-		if ep := u.season; ep != nil {
-			// The season queue waits for request allowance by itself.
-			if err := s.enqueueSeason(ctx, ep.Item, ep.Copy, ep.Season, seasonTriggerBacklog, u.missing); err != nil {
-				// One unreadable season must not keep the rest from their turn.
-				s.log.Warn("backlog: season not queued", "wantable", ep.ID(), "err", err)
-				failed = append(failed, fmt.Errorf("season %d of item %d: %w", ep.Season, ep.Item, err))
-				continue
+		if ok, at := s.anyIndexerAskable(ctx, enabled); !ok {
+			if latest := time.Now().Add(backlogRecheck); at.After(latest) {
+				at = latest
 			}
-			seasons++
-			continue
+			return &sqlite.BudgetDeferred{At: at, Reason: "backlog: waiting for an indexer that can be asked"}
 		}
-		if unasked > 0 || !s.anyIndexerAskable(ctx, enabled) {
-			unasked++
-			continue
-		}
-		searched++
 		if _, err := s.searchAndGrabBest(ctx, u.w, enabled); err != nil {
 			s.log.Warn("backlog: search failed", "wantable", u.w.ID(), "err", err)
 		}
+		searched++
+		if time.Now().After(end) {
+			break
+		}
 	}
-	if unasked > 0 {
-		s.log.Info("backlog: no indexer can be asked now; the rest goes first next pass", "left", unasked)
+	if searched < len(units) {
+		// The records are the progress. If they cannot be written, stop
+		// instead of searching the same titles forever.
+		last, err := s.db.LastSearches(ctx)
+		if err != nil {
+			return err
+		}
+		if last[string(units[0].w.ID())].Any.UnixMilli() < p.Started {
+			return errors.New("backlog: a search left no record")
+		}
+		return &sqlite.BudgetDeferred{At: time.Now().Add(slotHandover), Reason: "backlog: more titles to search"}
 	}
-	s.log.Info("backlog: pass finished", "searched", searched, "seasons", seasons, "total", len(units))
-	if searched+seasons > 0 {
-		s.InvalidateWanted()
+	// A pass started while this step ran makes every title due again.
+	fresh, err := s.db.GetJob(ctx, j.ID)
+	if err != nil {
+		return err
 	}
-	return errors.Join(failed...)
+	var now backlogPass
+	if json.Unmarshal([]byte(fresh.Payload), &now) == nil && now.Started > p.Started {
+		return &sqlite.BudgetDeferred{At: time.Now(), Reason: "backlog: a new pass started"}
+	}
+	return nil
 }
 
 // anyIndexerAskable reports whether at least one indexer would take an
-// automatic search now. With none, a search would only record that nobody was
-// asked.
-func (s *Service) anyIndexerAskable(ctx context.Context, enabled []ports.IndexerConfig) bool {
+// automatic search now, and if not when the first one will. With none, a
+// search would only record that nobody was asked.
+func (s *Service) anyIndexerAskable(ctx context.Context, enabled []ports.IndexerConfig) (bool, time.Time) {
+	var first time.Time
 	for _, cfg := range enabled {
 		err := s.db.CheckIndexerRequest(ctx, cfg.ID, "search", true, time.Now())
 		var deferred *sqlite.BudgetDeferred
 		if !errors.As(err, &deferred) {
-			return true // askable, or unreadable: the search itself reports that
+			return true, time.Time{} // askable, or unreadable: the search itself reports that
+		}
+		if first.IsZero() || deferred.At.Before(first) {
+			first = deferred.At
 		}
 	}
-	return false
+	return false, first
 }
 
 // draining reports whether new work is paused for maintenance. The probe is

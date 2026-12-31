@@ -246,7 +246,29 @@ func (s *Service) enqueueSeasonComparison(ctx context.Context, p seasonCheckpoin
 		}
 		return seasonQueued, nil
 	}
+	if err == nil {
+		// Only the newest comparison of a season is ever read again. With one
+		// every pass, the evidence of the older ones would pile up until the
+		// job queue's retention removes them.
+		if _, e := s.db.W.ExecContext(ctx, `UPDATE jobs SET payload='{}' WHERE kind=? AND dedupe_key=? AND state='done' AND payload!='{}'`,
+			SeasonSearchJobKind, key); e != nil {
+			s.log.Warn("season: old evidence not cleared", "key", key, "err", e)
+		}
+	}
 	if errors.Is(err, sqlite.ErrDuplicateJob) {
+		if p.Trigger == seasonTriggerBacklog {
+			// A comparison parked for its next epoch has finished this one:
+			// the pass is that next epoch. An indexer still backing off is
+			// left out again, as it was before.
+			now := time.Now()
+			_, err = s.db.W.ExecContext(ctx, `UPDATE jobs SET run_after=?, updated_at=?,
+				payload=CASE WHEN COALESCE(json_extract(payload,'$.deepSince'),'')<? THEN
+					json_set(payload,'$.deep',json('true'),'$.deepSince',?) ELSE payload END
+				WHERE kind=? AND dedupe_key=? AND state='queued' AND run_after>? AND substr(last_error,1,length(?))=?`,
+				now.UnixMilli(), now.UnixMilli(), now.Add(-deepComparisonEvery).UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano),
+				SeasonSearchJobKind, key, now.UnixMilli(), waitingForEpoch, waitingForEpoch)
+			return seasonQueued, err
+		}
 		if p.Manual {
 			// The season is already queued, typically parked until the
 			// automatic allowance frees up. Promote that job instead of
@@ -497,7 +519,7 @@ func (s *Service) handleSeasonSearch(ctx context.Context, j domain.Job) error {
 		return &sqlite.BudgetDeferred{At: time.Now(), Reason: "a failed grab asked for a fresh comparison"}
 	}
 	s.settleAdmissionSlot(ctx, j, started, err)
-	if err == nil || errors.As(err, &deferred) && deferred.Reason != waitingForSlot {
+	if !errors.As(err, &deferred) || deferred.Reason != waitingForSlot {
 		// Hand the slot on now. Left to its own one-minute retry, a queue of
 		// a few hundred seasons would outlast the time between two passes.
 		if e := s.db.WakeSeasonWaiter(ctx, SeasonSearchJobKind, waitingForSlot, time.Now().Add(slotHandover)); e != nil {
@@ -520,6 +542,10 @@ const slotHandover = time.Second
 // waitingForSlot is the deferral reason of a comparison kept out of the
 // admission slot. The open-searches projection maps it.
 const waitingForSlot = "waiting for admitted season comparison"
+
+// waitingForEpoch is the deferral reason of a comparison that finished without
+// some indexer and will run again. The open-searches projection maps it.
+const waitingForEpoch = "new discovery epoch after genuine incomplete comparison"
 
 // settleAdmissionSlot records, after a step, whether a started comparison
 // keeps the single admission slot. One that has waited without progress for
@@ -652,6 +678,18 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 		taken, err := s.db.SeasonSlotTaken(ctx, j.ID, p.Manual, false)
 		if err != nil {
 			return err
+		}
+		if !taken && !p.Manual {
+			// Free, but somebody may have waited longer: waiters retry on
+			// their own clocks, so whoever comes first is not who is next.
+			if taken, err = s.db.SeasonWaiterAhead(ctx, j.ID, waitingForSlot); err != nil {
+				return err
+			}
+			if taken {
+				if err = s.db.WakeSeasonWaiter(ctx, SeasonSearchJobKind, waitingForSlot, now); err != nil {
+					return err
+				}
+			}
 		}
 		if taken {
 			return &sqlite.BudgetDeferred{At: now.Add(time.Minute), Reason: waitingForSlot}
@@ -1011,11 +1049,12 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 			p.Stage = ""
 			p.Revision = 0
 			p.Releases = nil
+			p.Deep = false // had its turn; DeepSince says when the next is due
 			p.endManualEpoch()
 			if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
 				return e
 			}
-			return &sqlite.BudgetDeferred{At: wake, Reason: "new discovery epoch after genuine incomplete comparison"}
+			return &sqlite.BudgetDeferred{At: wake, Reason: waitingForEpoch}
 		}
 		p.CooldownUntil = time.Now().Add(seasonCooldown)
 		if e := s.saveSeasonCheckpoint(ctx, j, p); e != nil {
@@ -1164,9 +1203,6 @@ func seasonRecordTrigger(p seasonCheckpoint) string {
 // seen, the ones tied to this show, and the ones the plan picked.
 func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint, item domain.MediaItem, pack domain.SeasonWantable, profile quality.Profile, targets []domain.EpisodeWantable, allowPacks bool) (tally searchTally, err error) {
 	tally.Seen = len(deduplicateReleases(p.Releases))
-	for _, sc := range p.Scopes {
-		tally.Deferred = tally.Deferred || !sc.ExcludedUntil.IsZero()
-	}
 	matches, err := s.releaseMatcher(ctx, time.Now())
 	if err != nil {
 		return tally, err

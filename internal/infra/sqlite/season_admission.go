@@ -39,6 +39,16 @@ func (d *DB) SeasonSlotTaken(ctx context.Context, id int64, manual, resuming boo
 	return taken, err
 }
 
+// SeasonWaiterAhead reports whether a comparison queued for the slot comes
+// before this one, by priority and then age.
+func (d *DB) SeasonWaiterAhead(ctx context.Context, id int64, reason string) (bool, error) {
+	var ahead bool
+	err := d.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM jobs h WHERE h.kind=jobs.kind AND h.state='queued'
+		AND substr(h.last_error,1,length(?))=? AND (h.priority<jobs.priority OR h.priority=jobs.priority AND h.id<jobs.id))
+		FROM jobs WHERE id=?`, reason, reason, id).Scan(&ahead)
+	return ahead, err
+}
+
 // WakeSeasonWaiter makes the next comparison waiting for the admission slot due
 // at the given time: a released one ready to go on first, then by priority and
 // age. It only ever brings a retry forward.

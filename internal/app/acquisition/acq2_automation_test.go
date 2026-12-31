@@ -166,7 +166,7 @@ func TestAcq2LoopsDoNotTouchIndexersWhenNothingIsWanted(t *testing.T) {
 	if err := svc.SyncRSS(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
 	if got := idx.asked(); len(got) != 0 {
@@ -188,7 +188,7 @@ func TestAcq2LoopsAreQuietWithNoIndexersConfigured(t *testing.T) {
 	if err := svc.SyncRSS(ctx); err != nil {
 		t.Errorf("SyncRSS with no indexers = %v", err)
 	}
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Errorf("BacklogSearch with no indexers = %v", err)
 	}
 }
@@ -286,7 +286,7 @@ func TestAcq2BacklogBreaksQualityTiesOnScoreThenSeeders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
 	if len(client.added) != 1 {
@@ -302,7 +302,7 @@ func TestAcq2BacklogBreaksQualityTiesOnScoreThenSeeders(t *testing.T) {
 		rel("Test.Movie.2024.1080p.WEB-DL.x264-AAA", 3),
 		rel("Test.Movie.2024.1080p.WEB-DL.x264-BBB", 300),
 	}, client2)
-	if err := svc2.BacklogSearch(context.Background()); err != nil {
+	if err := runBacklog(context.Background(), svc2); err != nil {
 		t.Fatal(err)
 	}
 	if len(client2.added) != 1 || client2.added[0] != "http://dl/Test.Movie.2024.1080p.WEB-DL.x264-BBB" {
@@ -329,7 +329,7 @@ func TestAcq2BacklogSurvivesAnIndexerThatFails(t *testing.T) {
 		return good
 	}
 
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
 	if len(client.added) != 1 {
@@ -351,7 +351,7 @@ func TestAcq2BacklogDeclinesAnImplausiblySmallRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
 	if len(client.added) != 0 {

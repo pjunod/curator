@@ -28,8 +28,7 @@ type SearchRecord struct {
 	DownloadID   int64     `json:"downloadId,omitempty"`
 	Skipped      string    `json:"skipped,omitempty"`
 	Error        string    `json:"error,omitempty"`
-	// Deferred: an indexer sat this search out (backing off, or its request
-	// allowance spent).
+	// Deferred: an indexer's request allowance was spent.
 	Deferred bool `json:"deferred,omitempty"`
 }
 
@@ -83,16 +82,16 @@ func (d *DB) ItemSearchRecords(ctx context.Context, itemID int64, season, limit 
 	return out, rows.Err()
 }
 
-// LastSearch is when one wantable was last searched. Any counts every search
-// that ran; Complete only those that succeeded with no indexer sitting out.
-// Zero means never.
+// LastSearch is when one wantable last had its turn. Any counts every attempt,
+// also one that found no indexer to ask; Complete only searches that succeeded
+// with every indexer's request allowance to spend. Zero means never.
 type LastSearch struct{ Complete, Any time.Time }
 
 // LastSearches is LastSearch by wantable id. An RSS match and a release a
 // person picked are records too, but not searches of the indexers.
 func (d *DB) LastSearches(ctx context.Context) (map[string]LastSearch, error) {
-	rows, err := d.R.QueryContext(ctx, `SELECT wantable_id, MAX(CASE WHEN error='' AND deferred=0 THEN at ELSE 0 END), MAX(at)
-		FROM search_records WHERE skipped='' AND trigger NOT IN ('rss','interactive') GROUP BY wantable_id`)
+	rows, err := d.R.QueryContext(ctx, `SELECT wantable_id, MAX(CASE WHEN skipped='' AND error='' AND deferred=0 THEN at ELSE 0 END), MAX(at)
+		FROM search_records WHERE trigger NOT IN ('rss','interactive') GROUP BY wantable_id`)
 	if err != nil {
 		return nil, err
 	}

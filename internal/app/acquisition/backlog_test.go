@@ -2,7 +2,9 @@ package acquisition
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -35,6 +37,50 @@ func searchedIDs(t *testing.T, db *sqlite.DB) map[string]sqlite.LastSearch {
 	return last
 }
 
+// capIndexer sets a daily request limit on every indexer except one.
+func capIndexer(t *testing.T, db *sqlite.DB, except int64, limit int) {
+	t.Helper()
+	if _, err := db.W.Exec(`UPDATE indexers SET daily_request_cap=? WHERE id!=?`, limit, except); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// drainBacklog runs the movie and book worker until the pass is through (nil)
+// or has to wait (its deferral), as the job queue would.
+func drainBacklog(ctx context.Context, s *Service) error {
+	var id int64
+	err := s.db.R.QueryRowContext(ctx, `SELECT id FROM jobs WHERE kind=? AND state='queued'`, BacklogSearchJobKind).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for {
+		job, err := s.db.GetJob(ctx, id)
+		if err != nil {
+			return err
+		}
+		err = s.handleBacklogSearch(ctx, job)
+		var deferred *sqlite.BudgetDeferred
+		if errors.As(err, &deferred) && time.Until(deferred.At) < 5*time.Second {
+			continue
+		}
+		if err == nil {
+			err = s.db.CompleteJob(ctx, id)
+		}
+		return err
+	}
+}
+
+// runBacklog starts a pass and works through its movies and books.
+func runBacklog(ctx context.Context, s *Service) error {
+	if err := s.BacklogSearch(ctx); err != nil {
+		return err
+	}
+	return drainBacklog(ctx, s)
+}
+
 // Every pass searches everything wanted. A cap of 20 used to end it, and with
 // a fixed order the same 20 were searched every time.
 func TestBacklogSearchesEverythingEveryPass(t *testing.T) {
@@ -44,7 +90,7 @@ func TestBacklogSearchesEverythingEveryPass(t *testing.T) {
 	backlogMovies(t, db, 45)
 	for pass := 1; pass <= 2; pass++ {
 		svc.InvalidateWanted()
-		if err := svc.BacklogSearch(context.Background()); err != nil {
+		if err := runBacklog(context.Background(), svc); err != nil {
 			t.Fatal(err)
 		}
 		var records int
@@ -57,38 +103,41 @@ func TestBacklogSearchesEverythingEveryPass(t *testing.T) {
 	}
 }
 
-// When the request allowance ends a pass, the titles left out lead the next.
+// The pass waits for the request allowance by itself, reaches every title, and
+// a pass started meanwhile gives the titles left out their turn first.
 func TestBacklogResumesWhereTheAllowanceRanOut(t *testing.T) {
 	svc, db, _ := autoSetup(t, nil, &fakeClient{})
 	ctx := context.Background()
-	idx := &recordingIndexer{}
-	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer { return idx }
+	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer { return &recordingIndexer{} }
 	backlogMovies(t, db, 45)
-	indexers, err := db.ListIndexers(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetDailyRequestCap(ctx, indexers[0].ID, 50); err != nil {
+	capIndexer(t, db, 0, 50)
+	if err := svc.BacklogSearch(ctx); err != nil {
 		t.Fatal(err)
 	}
 	seen := 0
-	for pass := 1; seen < 46; pass++ {
-		if pass > 30 {
-			t.Fatalf("only %d of 46 titles searched after 30 passes", seen)
+	for round := 1; seen < 46; round++ {
+		if round > 30 {
+			t.Fatalf("only %d of 46 titles searched after 30 waits", seen)
 		}
-		svc.InvalidateWanted()
-		if err := svc.BacklogSearch(ctx); err != nil {
-			t.Fatal(err)
-		}
+		err := drainBacklog(ctx, svc)
 		now := len(searchedIDs(t, db))
 		if now == seen {
-			t.Fatalf("pass %d reached no new title; stuck at %d", pass, seen)
-		}
-		if pass == 1 && now >= 46 {
-			t.Fatal("the allowance did not bind; the fixture proves nothing")
+			t.Fatalf("round %d reached no new title; stuck at %d (%v)", round, seen, err)
 		}
 		seen = now
-		// The next pass runs once the allowance has come back.
+		if seen == 46 {
+			break
+		}
+		var deferred *sqlite.BudgetDeferred
+		if !errors.As(err, &deferred) || time.Until(deferred.At) < time.Minute {
+			t.Fatalf("round %d with %d searched: %v, want a wait for the allowance", round, seen, err)
+		}
+		if round == 1 {
+			time.Sleep(2 * time.Millisecond) // a later pass, by the millisecond clock
+			if err := svc.BacklogSearch(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if _, err := db.W.Exec(`DELETE FROM indexer_request_usage`); err != nil {
 			t.Fatal(err)
 		}
@@ -99,6 +148,100 @@ func TestBacklogResumesWhereTheAllowanceRanOut(t *testing.T) {
 	}
 	if unasked != 0 {
 		t.Errorf("%d searches were recorded with nobody asked", unasked)
+	}
+}
+
+// One indexer failing for good must not pin the pass to the first titles, nor
+// hide that the other one answered.
+func TestBacklogRotatesWithABrokenIndexer(t *testing.T) {
+	svc, db, _ := autoSetup(t, nil, &fakeClient{})
+	ctx := context.Background()
+	backlogMovies(t, db, 45)
+	broken, err := db.AddIndexer(ctx, ports.IndexerConfig{Name: "broken", URL: "http://broken.invalid", Protocol: "usenet", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, failing := &recordingIndexer{}, &recordingIndexer{fail: errors.New("auth failed")}
+	svc.newIndexer = func(cfg ports.IndexerConfig) ports.Indexer {
+		if cfg.ID == broken {
+			return failing
+		}
+		return good
+	}
+	capIndexer(t, db, broken, 50)
+	for round := 1; round <= 8; round++ {
+		if err := svc.BacklogSearch(ctx); err != nil {
+			t.Fatal(err)
+		}
+		_ = drainBacklog(ctx, svc)
+		if _, err := db.W.Exec(`DELETE FROM indexer_request_usage`); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	var answered, least int
+	if err := db.R.QueryRow(`SELECT count(*), min(n) FROM (SELECT count(*) n FROM search_records WHERE skipped='' GROUP BY wantable_id)`).Scan(&answered, &least); err != nil {
+		t.Fatal(err)
+	}
+	if answered != 46 {
+		t.Fatalf("%d of 46 titles searched over 8 passes", answered)
+	}
+}
+
+// "Run now" must not hand the library to the worker kept free for people.
+func TestBacklogStartedByAPersonStaysBackgroundWork(t *testing.T) {
+	svc, db, _, _ := seriesFixture(t)
+	backlogMovies(t, db, 1)
+	if err := svc.BacklogSearch(domain.WithInteractiveJob(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	var n, least int
+	if err := db.R.QueryRow(`SELECT count(*), min(priority) FROM jobs WHERE state='queued'`).Scan(&n, &least); err != nil {
+		t.Fatal(err)
+	}
+	if n < 2 || least != 110 {
+		t.Fatalf("%d jobs, best priority %d; want a season and the titles at 110", n, least)
+	}
+}
+
+// A comparison that finished without some indexer is parked up to a day. The
+// next pass searches its season all the same.
+func TestBacklogBringsForwardAParkedSeason(t *testing.T) {
+	ctx := context.Background()
+	svc, db, _, _ := seriesFixture(t)
+	if err := svc.BacklogSearch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-8 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	park := func(reason string) {
+		t.Helper()
+		if _, err := db.W.Exec(`UPDATE jobs SET run_after=?, last_error=?, payload=json_set(payload,'$.deepSince',?) WHERE kind=?`,
+			time.Now().Add(20*time.Hour).UnixMilli(), reason+"; retry at x", old, SeasonSearchJobKind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due := func() (n, deep int) {
+		t.Helper()
+		if err := db.R.QueryRow(`SELECT count(*), COALESCE(sum(json_extract(payload,'$.deep')),0) FROM jobs WHERE kind=? AND run_after<=?`,
+			SeasonSearchJobKind, time.Now().UnixMilli()).Scan(&n, &deep); err != nil {
+			t.Fatal(err)
+		}
+		return n, deep
+	}
+	total, _ := due()
+	park("provider search deferred")
+	if err := svc.BacklogSearch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := due(); n != 0 {
+		t.Fatalf("%d comparisons waiting for an indexer were rushed", n)
+	}
+	park(waitingForEpoch)
+	if err := svc.BacklogSearch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, deep := due(); n != total || deep != total {
+		t.Fatalf("%d due and %d deep, want all %d", n, deep, total)
 	}
 }
 
@@ -149,7 +292,7 @@ func TestBacklogComparesASeasonAgainEveryPass(t *testing.T) {
 	pass := func() (int, seasonCheckpoint) {
 		t.Helper()
 		svc.InvalidateWanted()
-		if err := svc.BacklogSearch(ctx); err != nil {
+		if err := runBacklog(ctx, svc); err != nil {
 			t.Fatal(err)
 		}
 		return jobs()
@@ -178,24 +321,87 @@ func TestBacklogComparesASeasonAgainEveryPass(t *testing.T) {
 	_ = itemID
 }
 
-// A pass over a large library must not hold up a deployment.
+// A deployment stops the pass between two titles; the rest is still queued.
 func TestBacklogStopsForMaintenance(t *testing.T) {
 	svc, db, _ := autoSetup(t, nil, &fakeClient{})
 	gate := maintenance.New()
 	svc.admission = gate
 	backlogMovies(t, db, 5)
-	svc.InvalidateWanted()
-	ctx, release, err := gate.TryEnter(context.Background(), "scheduled task backlog.search")
+	calls := 0
+	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer {
+		if calls++; calls == 1 {
+			gate.Close()
+		}
+		return &recordingIndexer{}
+	}
+	ctx, release, err := gate.TryEnter(context.Background(), "job execution")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-	gate.Close()
 	if err := svc.BacklogSearch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(searchedIDs(t, db)); got != 0 {
-		t.Fatalf("searched %d titles while draining", got)
+	job, err := db.ClaimJob(ctx, "backlog-fixture", nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deferred *sqlite.BudgetDeferred
+	if err := svc.handleBacklogSearch(ctx, job); !errors.As(err, &deferred) || time.Until(deferred.At) > 0 {
+		t.Fatalf("result = %v, want the pass left due", err)
+	}
+	if got := len(searchedIDs(t, db)); got != 1 {
+		t.Fatalf("searched %d titles, want the one under way when the deployment began", got)
+	}
+}
+
+// With the slot free, a comparison lets one that has waited longer go first.
+func TestSeasonYieldsTheSlotToALongerWaiter(t *testing.T) {
+	ctx := context.Background()
+	svc, db, _, _ := seriesFixture(t)
+	add := func(key string) int64 {
+		t.Helper()
+		id, err := db.EnqueueJob(ctx, domain.Job{Kind: SeasonSearchJobKind, Payload: "{}", DedupeKey: key, Priority: 110, MaxAttempts: 3, RunAfter: time.Now().Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.W.Exec(`UPDATE jobs SET last_error=? WHERE id=?`, waitingForSlot+"; retry at x", id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	longer := add("longer")
+	if err := svc.BacklogSearch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	job, err := db.ClaimJob(ctx, "season-fixture", nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deferred *sqlite.BudgetDeferred
+	if err := svc.handleSeasonSearch(ctx, job); !errors.As(err, &deferred) || deferred.Reason != waitingForSlot {
+		t.Fatalf("result = %v, want it to wait its turn", err)
+	}
+	woken, err := db.GetJob(ctx, longer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if woken.RunAfter.After(time.Now()) {
+		t.Fatal("the longer waiter was not made due")
+	}
+	// Once it is through, the season goes ahead and wakes whoever is next.
+	if err := db.CompleteJob(ctx, longer); err != nil {
+		t.Fatal(err)
+	}
+	next := add("next")
+	if err := svc.handleSeasonSearch(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if woken, err = db.GetJob(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	if time.Until(woken.RunAfter) > 2*slotHandover {
+		t.Fatalf("the next waiter is due in %v", time.Until(woken.RunAfter))
 	}
 }
 

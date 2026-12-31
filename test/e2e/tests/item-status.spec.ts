@@ -123,6 +123,25 @@ for (const width of [390, 1280]) {
       await noSideScroll(page)
     })
 
+    test('the last upgrade check has its own line, collapsed and open', async ({ page }) => {
+      let check: { at?: number; detail?: string } | undefined = {}
+      await movie(page, () => ({ ...inCinema(), upgradeCheck: check }))
+      const line = page.getByTestId('upgrade-check')
+      await expect(line).toHaveText('Last upgrade check: none since this file was added')
+      check = { at: Date.now() - 3600_000, detail: 'automatic · 11 seen, 0 accepted' }
+      await page.reload()
+      await expect(line).toContainText('automatic · 11 seen, 0 accepted')
+      await page.getByRole('button', { name: /In cinema, confirmed/ }).click()
+      await inViewport(page, page.locator('.item-status-headline'))
+      await expect(line).toHaveCount(1)
+      await line.scrollIntoViewIfNeeded()
+      await inViewport(page, line)
+      check = undefined
+      await page.reload()
+      await expect(page.getByTestId('item-status')).toContainText('In cinema, confirmed')
+      await expect(line).toHaveCount(0)
+    })
+
     test('ask cinema to confirm reports what it queued in the viewport', async ({ page }) => {
       await page.route(`**/api/v1/library/${ITEM}/status/confirm`, route => route.fulfill({ status: 202, json: { queued: 1 } }))
       await movie(page, unconfirmed)

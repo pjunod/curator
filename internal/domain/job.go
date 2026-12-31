@@ -17,6 +17,11 @@ func WithInteractiveJob(ctx context.Context) context.Context {
 	return context.WithValue(ctx, interactiveJobKey{}, true)
 }
 
+// WithoutInteractiveJob clears the mark, for bulk work a person merely started.
+func WithoutInteractiveJob(ctx context.Context) context.Context {
+	return context.WithValue(ctx, interactiveJobKey{}, false)
+}
+
 // IsInteractiveJob reports whether enqueueing is part of an explicit request.
 func IsInteractiveJob(ctx context.Context) bool {
 	interactive, _ := ctx.Value(interactiveJobKey{}).(bool)

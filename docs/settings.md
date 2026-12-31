@@ -1061,10 +1061,10 @@ What Monarr does with it:
 - **Records it**, per plurx user, per episode. Deliberately thin: who, what,
   when. No position, no device, no rewatch history.
 - **Gives what you are watching its own turn.** The backlog search covers
-  everything wanted on every run. When an indexer's request limit cuts a run
-  short, titles watched in the last 30 days, missing titles and possible
-  upgrades have taken turns until then, so none of the three waits for the
-  others to finish.
+  everything wanted on every run. When an indexer's request limit makes a run
+  wait, titles watched in the last 30 days, missing titles and possible
+  upgrades have been taking turns, so none of the three waits for the others
+  to finish.
 - **Nothing else.** No unmonitoring, no cleanup, and no deletion path exists
   on either side.
 
@@ -1138,7 +1138,7 @@ outside your LAN, because plain HTTP exposes the header in transit.
 | `downloads.inventory` | startup + 5 min | accounts for the whole download storage tree independently of Activity |
 | `queue.refresh` | 30 s | polls clients, imports completed downloads |
 | `rss.sync` | 15 m | RSS loop → auto-grab wanted matches |
-| `backlog.search` | 12 h | searches the indexers for everything wanted: every missing item and every file that could be upgraded. If the indexers' request limits end a run early, the titles left out go first in the next one |
+| `backlog.search` | 12 h | searches the indexers for everything wanted: every missing item and every file that could be upgraded. When the indexers' request limits are used up, the run waits and goes on by itself, longest-unsearched titles first |
 | `library.reconcile` | 12 h | disk scan |
 | `importlists.sync` | 12 h | import list sync |
 | `metadata.refresh` | 12 h | re-hydrates every item from its provider: new episodes for continuing series, poster/status/**rating** updates. A missing provider title appears on System with a link to its library entry. Other provider failures remain task errors. |
