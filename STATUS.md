@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Every wanted title is searched on every run · 0.68.0
+
+Claude · E-D1BA9B5520. The 12-hour backlog search stopped after 20 titles and always took them in the same order, so on a large library the same 20 were searched and the rest, upgrades above all, never were. It now searches everything wanted on every run. A TV season whose comparison had finished was also left out for a week; the backlog no longer skips it, and the weekly episode-by-episode comparison keeps its own clock. A run is a saved queue: when request limits are used up or the server restarts it waits and goes on, with watched, missing and upgradable titles taking turns, longest-unsearched first. Scheduled tasks now count from their last run: every restart used to put the 12-hour and daily tasks off by a full interval, so a server updated often might never run them. An item's status shows **Last upgrade check** apart from the time its file was found ([ADR 0024](docs/adr/0024-season-acquisition.md)).
+
 ## Marquee mobile touch targets
 
 Codex · E-81F3ED3D82 · Ready for independent review on
@@ -8,7 +12,7 @@ reserve 44 × 44 pt on iOS and 48 × 48 dp on Android. Narrow picker rows and
 phone tabs can wrap, and short tablet rails can scroll. The coordinator owns
 review, native measurements, test runs, PR, merge and cleanup.
 
-## Long folder paths stay inside Settings · 0.67.10
+## Long folder paths stay inside Settings · 0.68.1
 
 A long library folder path has no spaces to wrap at, so it pushed the whole Settings page wider than the window. Folder paths, client and indexer addresses, remote path mappings and custom format patterns now wrap in full, as do the messages that quote them, and a settings table whose controls still do not fit scrolls inside its own card. A browser test with fixed long paths covers all four layouts at 390, 768, 1000 and 1440 px.
 

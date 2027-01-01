@@ -3,7 +3,6 @@ package acquisition
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -167,7 +166,7 @@ func TestAcq2LoopsDoNotTouchIndexersWhenNothingIsWanted(t *testing.T) {
 	if err := svc.SyncRSS(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
 	if got := idx.asked(); len(got) != 0 {
@@ -189,7 +188,7 @@ func TestAcq2LoopsAreQuietWithNoIndexersConfigured(t *testing.T) {
 	if err := svc.SyncRSS(ctx); err != nil {
 		t.Errorf("SyncRSS with no indexers = %v", err)
 	}
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Errorf("BacklogSearch with no indexers = %v", err)
 	}
 }
@@ -247,34 +246,6 @@ func TestAutomaticPermanentAddRefusalDoesNotRemainUncertain(t *testing.T) {
 	}
 }
 
-// The per-run cap is what stops a large backlog hammering every indexer in one
-// pass. Without it, a first run on a 2000-item library is a denial-of-service
-// against the trackers it depends on.
-func TestAcq2BacklogStopsAtThePerRunCap(t *testing.T) {
-	svc, db, _ := autoSetup(t, nil, &fakeClient{})
-	ctx := context.Background()
-	idx := &recordingIndexer{}
-	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer { return idx }
-
-	// autoSetup already contributes one wanted movie.
-	for i := 0; i < backlogPerRun+5; i++ {
-		if _, err := db.CreateMediaItem(ctx, domain.MediaItem{
-			Kind: domain.KindMovie, Title: fmt.Sprintf("Filler %d", i),
-			SortTitle: fmt.Sprintf("filler %d", i), Year: 2000 + i,
-			IDs: domain.ExternalIDs{TMDB: int64(9000 + i)}, Monitored: true,
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	svc.InvalidateWanted()
-	if err := svc.BacklogSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(idx.asked()); got != backlogPerRun {
-		t.Errorf("the backlog searched %d wantables in one pass, cap is %d", got, backlogPerRun)
-	}
-}
-
 // A wantable pointing at a profile that no longer exists cannot be judged, so
 // the search has to stop rather than grab under a zero-valued profile — which
 // would accept anything at all.
@@ -315,7 +286,7 @@ func TestAcq2BacklogBreaksQualityTiesOnScoreThenSeeders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
 	if len(client.added) != 1 {
@@ -331,7 +302,7 @@ func TestAcq2BacklogBreaksQualityTiesOnScoreThenSeeders(t *testing.T) {
 		rel("Test.Movie.2024.1080p.WEB-DL.x264-AAA", 3),
 		rel("Test.Movie.2024.1080p.WEB-DL.x264-BBB", 300),
 	}, client2)
-	if err := svc2.BacklogSearch(context.Background()); err != nil {
+	if err := runBacklog(context.Background(), svc2); err != nil {
 		t.Fatal(err)
 	}
 	if len(client2.added) != 1 || client2.added[0] != "http://dl/Test.Movie.2024.1080p.WEB-DL.x264-BBB" {
@@ -358,7 +329,7 @@ func TestAcq2BacklogSurvivesAnIndexerThatFails(t *testing.T) {
 		return good
 	}
 
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
 	if len(client.added) != 1 {
@@ -380,7 +351,7 @@ func TestAcq2BacklogDeclinesAnImplausiblySmallRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := svc.BacklogSearch(ctx); err != nil {
+	if err := runBacklog(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
 	if len(client.added) != 0 {

@@ -1415,6 +1415,7 @@ type SearchRecord struct {
 	DownloadID   int64
 	Skipped      string
 	Error        string
+	Deferred     int64
 }
 
 type Season struct {

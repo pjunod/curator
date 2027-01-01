@@ -181,7 +181,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	defer s.mu.Unlock()
 	for _, name := range s.order {
 		rt := s.tasks[name]
-		rt.state.NextRunAt = time.Now().Add(s.delay(rt.def))
+		rt.state.NextRunAt = s.firstRun(rt, time.Now())
 		s.wg.Add(1)
 		go s.runLoop(ctx, rt)
 	}
@@ -234,6 +234,29 @@ func (s *Scheduler) Snapshot() []TaskState {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// overdueSpread is the window after startup in which overdue tasks run.
+const overdueSpread = 5 * time.Minute
+
+// firstRun is a task's first run after startup: when it was due by its last
+// recorded run, or shortly after startup if that has passed. Counting the
+// interval from startup instead meant a task never ran on a server restarted
+// more often than its interval. The spread keeps overdue tasks from starting
+// together, and never exceeds the task's own interval.
+func (s *Scheduler) firstRun(rt *taskRuntime, now time.Time) time.Time {
+	next := now.Add(s.delay(rt.def))
+	if rt.state.LastRunAt.IsZero() {
+		return next
+	}
+	due := rt.state.LastRunAt.Add(rt.def.Interval)
+	if soon := now.Add(time.Duration((0.2 + 0.8*rand.Float64()) * float64(min(overdueSpread, rt.def.Interval)))); due.Before(soon) {
+		due = soon
+	}
+	if due.Before(next) {
+		return due
+	}
+	return next
 }
 
 func (s *Scheduler) delay(t Task) time.Duration {
@@ -301,6 +324,15 @@ func (s *Scheduler) runOnce(ctx context.Context, rt *taskRuntime) {
 	err := runRecovered(ctx, rt.def.Fn)
 	elapsed := time.Since(start)
 	next := time.Now().Add(s.delay(rt.def))
+	if err != nil && ctx.Err() != nil {
+		// Cut off by shutdown, not run: left unrecorded, it is due again
+		// soon after the next start.
+		s.mu.Lock()
+		rt.state.Running, rt.state.NextRunAt = false, next
+		s.mu.Unlock()
+		s.log.Info("scheduler: task interrupted", "task", rt.def.Name, "err", err)
+		return
+	}
 
 	errStr := ""
 	if err != nil {

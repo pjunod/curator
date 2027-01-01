@@ -3737,6 +3737,9 @@ type ItemStatus struct {
 	Rematch *StatusRematch  `json:"rematch,omitempty"`
 	Seasons *[]StatusSeason `json:"seasons,omitempty"`
 	Stages  *[]StatusStage  `json:"stages,omitempty"`
+
+	// UpgradeCheck The last search for something better than the file on disk. Present only while an upgrade is still wanted; without at, none has been searched for since the file arrived.
+	UpgradeCheck *StatusUpgradeCheck `json:"upgradeCheck,omitempty"`
 }
 
 // LanguageOption defines model for LanguageOption.
@@ -5639,6 +5642,9 @@ type StatusEpisode struct {
 	Summary    string        `json:"summary"`
 	Title      *string       `json:"title,omitempty"`
 
+	// UpgradeCheck The last search for something better than the file on disk. Present only while an upgrade is still wanted; without at, none has been searched for since the file arrived.
+	UpgradeCheck *StatusUpgradeCheck `json:"upgradeCheck,omitempty"`
+
 	// WantableId Scopes Search now to this episode (POST /wanted/searches
 	WantableId string `json:"wantableId"`
 }
@@ -5789,6 +5795,13 @@ type StatusStageKey string
 
 // StatusStageState defines model for StatusStage.State.
 type StatusStageState string
+
+// StatusUpgradeCheck The last search for something better than the file on disk. Present only while an upgrade is still wanted; without at, none has been searched for since the file arrived.
+type StatusUpgradeCheck struct {
+	// At Unix ms.
+	At     *int64  `json:"at,omitempty"`
+	Detail *string `json:"detail,omitempty"`
+}
 
 // StorageChangeRequest defines model for StorageChangeRequest.
 type StorageChangeRequest struct {

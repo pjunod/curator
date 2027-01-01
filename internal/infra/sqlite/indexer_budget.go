@@ -41,6 +41,16 @@ func (e *BudgetDeferred) DeferredUntil() time.Time { return e.At }
 // ReserveIndexerRequest counts possibly sent calls before network I/O. The
 // transaction serializes bucket debits across manual, RSS and automatic work.
 func (d *DB) ReserveIndexerRequest(ctx context.Context, id int64, bucket string, automatic bool, now time.Time) error {
+	return d.indexerRequest(ctx, id, bucket, automatic, now, true)
+}
+
+// CheckIndexerRequest answers what ReserveIndexerRequest would, without
+// debiting anything.
+func (d *DB) CheckIndexerRequest(ctx context.Context, id int64, bucket string, automatic bool, now time.Time) error {
+	return d.indexerRequest(ctx, id, bucket, automatic, now, false)
+}
+
+func (d *DB) indexerRequest(ctx context.Context, id int64, bucket string, automatic bool, now time.Time, reserve bool) error {
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -126,6 +136,9 @@ func (d *DB) ReserveIndexerRequest(ctx context.Context, id int64, bucket string,
 			}
 			return &BudgetDeferred{next, "indexer " + bucket + " request allowance exhausted"}
 		}
+	}
+	if !reserve {
+		return nil
 	}
 	auto := 0
 	if automatic {

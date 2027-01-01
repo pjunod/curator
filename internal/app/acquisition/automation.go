@@ -3,6 +3,7 @@ package acquisition
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,10 +21,6 @@ import (
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
 )
-
-// backlogPerRun bounds how many wantables one backlog pass searches, so a
-// large library doesn't hammer indexers in a single run.
-const backlogPerRun = 20
 
 func (s *Service) enabledIndexers(ctx context.Context) ([]ports.IndexerConfig, error) {
 	indexers, err := s.db.ListIndexers(ctx)
@@ -297,98 +294,6 @@ func (s *Service) SyncRSS(ctx context.Context) error {
 	return nil
 }
 
-// BacklogSearch actively searches indexers for wanted items — the catch-up
-// pass for things RSS already scrolled past (blueprint §5.1).
-func (s *Service) BacklogSearch(ctx context.Context) error {
-	wanted, err := s.Wanted(ctx)
-	if err != nil {
-		return err
-	}
-	wanted = s.notInFlight(ctx, wanted)
-	if len(wanted) == 0 {
-		return nil
-	}
-	wanted = s.watchedFirst(ctx, wanted)
-	enabled, err := s.enabledIndexers(ctx)
-	if err != nil || len(enabled) == 0 {
-		return err
-	}
-
-	wanted = missingFirst(wanted)
-	queued := map[string]bool{}
-	searched := 0
-	for _, w := range wanted {
-		if searched >= backlogPerRun {
-			s.log.Info("backlog: per-run cap reached", "cap", backlogPerRun)
-			break
-		}
-		if ep, ok := w.(domain.EpisodeWantable); ok {
-			key := seasonJobKey(ep.Item, ep.Copy, ep.Season)
-			if !queued[key] {
-				if err := s.enqueueSeason(ctx, ep.Item, ep.Copy, ep.Season, "backlog", !ep.OnDisk()); err != nil {
-					return err
-				}
-				queued[key] = true
-				searched++
-			}
-			continue
-		}
-		searched++
-		if _, err := s.searchAndGrabBest(ctx, w, enabled); err != nil {
-			s.log.Warn("backlog: search failed", "wantable", w.ID(), "err", err)
-		}
-	}
-	if searched > 0 {
-		s.InvalidateWanted()
-	}
-	return nil
-}
-
-// activeWindow is how recently something must have been watched to count as
-// "being watched". A month covers the gap between seasons of a show somebody
-// is following without letting a series they finished last spring outrank
-// one they started on Tuesday.
-const activeWindow = 30 * 24 * time.Hour
-
-// watchedFirst reorders the backlog so things somebody is actually watching
-// are searched first (master plan §11.1).
-//
-// This matters because of the per-run cap: what gets searched first is, on a
-// large backlog, what gets searched at all this run. Being three episodes
-// into a series and waiting a week for the upgrade — while a film nobody has
-// opened in two years is retried nightly — is the case this exists for.
-//
-// A stable partition rather than a score. The signal is "somebody watched
-// this recently", and turning a handful of timestamps into a numeric
-// intensity would be precision nobody asked for and nobody could check.
-// Without plurx paired the map is empty and the order is exactly what it was.
-func (s *Service) watchedFirst(ctx context.Context, wanted []domain.Wantable) []domain.Wantable {
-	active, err := s.db.ActivelyWatched(ctx, time.Now().Add(-activeWindow))
-	if err != nil {
-		// Ordering is an optimization; failing to read it must not stop the
-		// backlog from running at all.
-		s.log.Debug("backlog: cannot read watch signals", "err", err)
-		return wanted
-	}
-	if len(active) == 0 {
-		return wanted
-	}
-	out := make([]domain.Wantable, 0, len(wanted))
-	var rest []domain.Wantable
-	for _, w := range wanted {
-		if _, ok := active[w.MediaItemID()]; ok {
-			out = append(out, w)
-		} else {
-			rest = append(rest, w)
-		}
-	}
-	if len(out) > 0 {
-		s.log.Info("backlog: prioritizing what is being watched",
-			"active", len(out), "total", len(wanted))
-	}
-	return append(out, rest...)
-}
-
 // searchTally counts what one wantable's search saw, so a caller can say
 // something truer than "nothing happened".
 //
@@ -409,6 +314,11 @@ type searchTally struct {
 	// Seen is 0 either way — and the person is told there are no releases
 	// when nobody was asked.
 	Incomplete []string
+	// Answered counts the indexers that answered at least one query.
+	Answered int
+	// Deferred is set when an indexer's request allowance was spent, so the
+	// backlog still owes the title a full search.
+	Deferred bool
 	// TopRejection is the commonest reason a seen release was refused, with
 	// its count ("below the profile's cutoff (9 of 11)"); Skipped is set when
 	// the wantable was not searched at all, and why. DownloadID is the grab.
@@ -478,11 +388,14 @@ func searchTrigger(ctx context.Context) string {
 // It is a record of what happened, never a reason to fail the search: a
 // write error is logged and dropped.
 func (s *Service) recordSearch(ctx context.Context, w domain.Wantable, trigger string, t searchTally, err error) {
+	if ctx.Err() != nil && trigger == "automatic" && t.Grabbed == "" {
+		return // cut off by a restart: the title is still owed its search
+	}
 	season, episode := wantableGrabTarget(w)
 	r := sqlite.SearchRecord{MediaItemID: w.MediaItemID(), CopyID: domain.WantableCopy(w), WantableID: string(w.ID()),
 		Season: season, Episode: episode, Trigger: trigger, Seen: t.Seen, Matched: t.Matched, Accepted: t.Accepted,
-		TopRejection: t.TopRejection, Grabbed: t.Grabbed, DownloadID: t.DownloadID, Skipped: t.Skipped}
-	if r.Skipped == "" && t.Seen == 0 && t.Grabbed == "" && len(t.Incomplete) > 0 {
+		TopRejection: t.TopRejection, Grabbed: t.Grabbed, DownloadID: t.DownloadID, Skipped: t.Skipped, Deferred: t.Deferred}
+	if r.Skipped == "" && t.Seen == 0 && t.Grabbed == "" && t.Answered == 0 && len(t.Incomplete) > 0 {
 		r.Skipped, r.Error = SkipIndexersUnavailable, strings.Join(t.Incomplete, "; ")
 	}
 	if err != nil {
@@ -510,6 +423,13 @@ func WithManualSearch(ctx context.Context) context.Context {
 func manualSearch(ctx context.Context) bool {
 	manual, _ := ctx.Value(manualSearchKey{}).(bool)
 	return manual
+}
+
+// indexerSatOut reports a failure reason that means the indexer's request
+// allowance was spent. A back-off does not count: an indexer that is down for
+// good would leave every title owed a search, and so none ahead of another.
+func indexerSatOut(reason string) bool {
+	return strings.Contains(reason, "request allowance exhausted")
 }
 
 // incompleteReasons folds one indexer's per-tier failures into distinct
@@ -670,7 +590,10 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 				bucket, automatic = "interactive", false
 			}
 			indexer := s.budgetIndexerStrict(cfg, bucket, automatic, true)
+			answered := false
+			// Called with the rows of every query the indexer answered.
 			eligible := func(rs []ports.Release) bool {
+				answered = true
 				eligible := false
 				for _, release := range rs {
 					if s.skipCandidateFor(ctx, w.MediaItemID(), release) {
@@ -706,6 +629,10 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 			mu.Lock()
 			releases = append(releases, rs...)
 			tally.Incomplete = append(tally.Incomplete, incompleteReasons(cfg.Name, reasons)...)
+			if answered {
+				tally.Answered++
+			}
+			tally.Deferred = tally.Deferred || slices.ContainsFunc(reasons, indexerSatOut)
 			mu.Unlock()
 		}(cfg)
 	}

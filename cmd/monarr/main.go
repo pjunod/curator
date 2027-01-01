@@ -648,6 +648,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, listener ne
 	if err := acquisition.RegisterSeasonSearchJobs(acq, queue.Register); err != nil {
 		return err
 	}
+	if err := acquisition.RegisterBacklogSearchJobs(acq, queue.Register); err != nil {
+		return err
+	}
 	lib.WithQueue(queue)
 	acq.WithWantedSearchQueue(queue)
 	if err := acq.RecoverSeasonSubmissions(ctx); err != nil {

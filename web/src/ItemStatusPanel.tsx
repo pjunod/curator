@@ -22,6 +22,7 @@ import {
   type StatusRematch,
   type StatusSeason,
   type StatusStage,
+  type StatusUpgradeCheck,
 } from './api'
 import { ActionDialog, ActionNotice, focusActionTrigger } from './ActionDialog'
 import { describeAutoSearch } from './autosearch'
@@ -41,6 +42,7 @@ import {
   stateClass,
   statusPollMs,
   updatedAgo,
+  upgradeCheckLine,
   withNextTry,
 } from './itemStatus'
 
@@ -91,10 +93,13 @@ export function ItemStatusPanel({ itemId, kind, onInteractiveSearch }: {
           say={(message, warning = false, op = '') => setStopNotice((n) => ({ message, warning, revision: n.revision + 1, op }))} />
       )}
       {s && s.done && collapsed ? (
+        <>
         <button type="button" className="item-status-oneline" aria-expanded="false" onClick={() => setCollapsed(false)}>
           <span className="dot s-done" aria-hidden="true" /> {s.headline.title}
           {s.headline.at ? ` ${fmtWhen(s.headline.at)}` : ''}
         </button>
+        <UpgradeCheck check={s.upgradeCheck} />
+        </>
       ) : s ? (
         <>
           <Headline s={s} />
@@ -297,6 +302,13 @@ export function Track({ stages, label }: { stages: StatusStage[]; label: string 
   )
 }
 
+/** When a better file was last searched for: its own line, because the
+ *  Searched stage keeps the time of the search that brought this one. */
+function UpgradeCheck({ check }: { check?: StatusUpgradeCheck }) {
+  if (!check) return null
+  return <p className="muted small item-upgrade-check" data-testid="upgrade-check">{upgradeCheckLine(check)}</p>
+}
+
 function DownloadNumbers({ dl }: { dl: StatusDownload }) {
   const pct = Math.round(dl.progress * 100)
   const fetching = dl.state === 'downloading' && (!dl.stage || dl.stage === 'downloading')
@@ -363,6 +375,7 @@ function MovieTrack({ itemId, s, onInteractiveSearch }: { itemId: number; s: Ite
   return (
     <>
       <Track stages={stages} label="Stages" />
+      <UpgradeCheck check={s.upgradeCheck} />
       {s.download && s.active && <DownloadNumbers dl={s.download} />}
       {cinemaWait && s.cinema?.waitingOn && (
         <div className="item-callout s-wait">
@@ -468,6 +481,7 @@ function EpisodeRow({ itemId, e, open, onToggle, onInteractiveSearch }: {
       {open && (
         <div className="item-ep-track">
           <Track stages={e.stages} label={`Stages for ${label}`} />
+          <UpgradeCheck check={e.upgradeCheck} />
           <StatusActions itemId={itemId} episode={e}
             actions={stageActions(e.stages).filter((a) => a !== 'cancel_download' || !e.inPack)}
             download={e.downloadId ? { id: e.downloadId } : undefined} cinema={e.cinema}

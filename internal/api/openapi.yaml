@@ -7104,6 +7104,17 @@ components:
           items: { $ref: "#/components/schemas/StatusEpisode" }
         rematch: { $ref: "#/components/schemas/StatusRematch" }
         offload: { $ref: "#/components/schemas/StatusOffload" }
+        upgradeCheck: { $ref: "#/components/schemas/StatusUpgradeCheck" }
+
+    StatusUpgradeCheck:
+      type: object
+      description: >
+        The last search for something better than the file on disk. Present
+        only while an upgrade is still wanted; without at, none has been
+        searched for since the file arrived.
+      properties:
+        at: { type: integer, format: int64, description: Unix ms. }
+        detail: { type: string }
 
     StatusOffload:
       type: object
@@ -7327,6 +7338,7 @@ components:
         inPack: { type: boolean }
         downloadId: { type: integer, format: int64, description: The download this episode's track follows. }
         cinema: { $ref: "#/components/schemas/StatusCinema" }
+        upgradeCheck: { $ref: "#/components/schemas/StatusUpgradeCheck" }
         stages:
           type: array
           items: { $ref: "#/components/schemas/StatusStage" }

@@ -1,4 +1,4 @@
-import type { ItemStatus, StatusAction, StatusDownload, StatusRematch, StatusStage, StatusStageKey, StatusState } from './api'
+import type { ItemStatus, StatusAction, StatusDownload, StatusRematch, StatusStage, StatusStageKey, StatusState, StatusUpgradeCheck } from './api'
 
 // Display helpers for the item page's status panel. The server decides every
 // state; these only turn its numbers into words.
@@ -75,6 +75,12 @@ export function withNextTry(detail: string | undefined, nextAt: number | undefin
   const text = detail ?? ''
   if (!nextAt) return text
   return text ? `${text} · next try ${fmtNextTry(nextAt)}` : `Next try ${fmtNextTry(nextAt)}`
+}
+
+/** "Last upgrade check: Dec 30 · automatic · 11 seen, 0 accepted". */
+export function upgradeCheckLine(check: StatusUpgradeCheck): string {
+  if (!check.at) return 'Last upgrade check: none since this file was added'
+  return `Last upgrade check: ${fmtWhen(check.at)}${check.detail ? ` · ${check.detail}` : ''}`
 }
 
 export const ACTION_LABELS: Record<StatusAction, string> = {

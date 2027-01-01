@@ -129,6 +129,15 @@ type StatusHeadline struct {
 	NextAt int64  `json:"nextAt,omitempty"`
 }
 
+// StatusUpgradeCheck is when Curator last searched for something better than
+// the file here. It is set only while an upgrade is still wanted; At is 0 when
+// none has been searched for since the file arrived. The Searched stage keeps
+// the time of the search that brought the file.
+type StatusUpgradeCheck struct {
+	At     int64  `json:"at,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
 // StatusEpisode is one episode's strip, with what its actions work on.
 type StatusEpisode struct {
 	EpisodeID  int64         `json:"episodeId"`
@@ -142,6 +151,8 @@ type StatusEpisode struct {
 	DownloadID int64         `json:"downloadId,omitempty"`
 	Cinema     *StatusCinema `json:"cinema,omitempty"`
 	Stages     []StatusStage `json:"stages"`
+	// UpgradeCheck is set while a better file is still wanted.
+	UpgradeCheck *StatusUpgradeCheck `json:"upgradeCheck,omitempty"`
 }
 
 // StatusSeason is one season's summary over its monitored, aired episodes;
@@ -180,8 +191,10 @@ type ItemStatus struct {
 	Download    *StatusDownload `json:"download,omitempty"`
 	Cinema      *StatusCinema   `json:"cinema,omitempty"`
 	Attempts    []StatusAttempt `json:"attempts,omitempty"`
-	Seasons     []StatusSeason  `json:"seasons,omitempty"`
-	Episodes    []StatusEpisode `json:"episodes,omitempty"`
+	// UpgradeCheck is set while a better file is still wanted (movies, books).
+	UpgradeCheck *StatusUpgradeCheck `json:"upgradeCheck,omitempty"`
+	Seasons      []StatusSeason      `json:"seasons,omitempty"`
+	Episodes     []StatusEpisode     `json:"episodes,omitempty"`
 	// Rematch is the open Re-match moving files out of or into this item.
 	Rematch *StatusRematch `json:"rematch,omitempty"`
 	// Offload is the open Offload deleting this title's files, or the final
@@ -200,6 +213,7 @@ type statusFacts struct {
 	deliveries []sqlite.Delivery // newest first
 	imported   time.Time         // the last "imported" history event
 	open       []OpenSearch      // the item's open season comparisons
+	upgrades   map[int64]bool    // episode ids (0 = the movie or book) on disk and still wanted
 
 	byDownload map[int64][]int  // download id → delivery indexes
 	byPath     map[string][]int // expected path → delivery indexes
@@ -258,6 +272,11 @@ func (s *Service) statusFacts(ctx context.Context, itemID int64, season int) (st
 	if err != nil {
 		return f, err
 	}
+	if f.item.Kind != domain.KindSeries || season >= 0 {
+		if f.upgrades, err = s.wantedUpgrades(ctx, f.item); err != nil {
+			return f, err
+		}
+	}
 	all, err := s.db.ItemDownloads(ctx, itemID, statusDownloadsRead)
 	if err != nil {
 		return f, err
@@ -305,6 +324,69 @@ func (s *Service) statusFacts(ctx context.Context, itemID int64, season int) (st
 		return f, err
 	}
 	return f, nil
+}
+
+// wantedUpgrades is what of an item's primary copy is on disk and still
+// wanted, by episode id (0 for a movie or book): buildWanted's rule for one
+// item.
+func (s *Service) wantedUpgrades(ctx context.Context, item domain.MediaItem) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if !item.Monitored || item.Kind == domain.KindMovie && item.Offloaded() {
+		return out, nil
+	}
+	profile, err := s.db.GetProfile(ctx, item.QualityProfileID)
+	if errors.Is(err, sqlite.ErrNotFound) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if item.Kind != domain.KindSeries {
+		w, err := s.target(ctx, item, 0, 0)
+		if errors.Is(err, sqlite.ErrNotFound) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[0] = w.OnDisk() && wants(profile, w)
+		return out, nil
+	}
+	states, err := s.wantedEpisodeStates(ctx, item, 0)
+	if err != nil {
+		return nil, err
+	}
+	binge, err := s.bingeAcquiring(ctx, item)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range s.wantedEpisodes(item, profile, states, nil, binge) {
+		if ep, ok := w.(domain.EpisodeWantable); ok && ep.OnDisk() {
+			out[ep.EpisodeID] = true
+		}
+	}
+	return out, nil
+}
+
+// upgradeCheck is the newest search made for something better than these
+// files, or nil when none is wanted. A search that was skipped or failed, an
+// RSS match and one from before the files arrived are not checks.
+func (f statusFacts) upgradeCheck(id int64, files []domain.MediaFile, mine func(sqlite.SearchRecord) bool) *StatusUpgradeCheck {
+	if !f.upgrades[id] || len(files) == 0 {
+		return nil
+	}
+	var arrived time.Time
+	for _, file := range files {
+		if file.AddedAt.After(arrived) {
+			arrived = file.AddedAt
+		}
+	}
+	for _, r := range f.searches {
+		if r.Skipped == "" && r.Error == "" && r.Trigger != "rss" && r.Trigger != "interactive" && r.At.After(arrived) && mine(r) {
+			return &StatusUpgradeCheck{At: ms(r.At), Detail: searchDetail(r)}
+		}
+	}
+	return &StatusUpgradeCheck{}
 }
 
 // index builds the lookups the projection uses, once, over the primary
@@ -414,6 +496,7 @@ func (f statusFacts) project(season int) ItemStatus {
 		t := f.track(dl, search, f.files)
 		out.Stages, out.Headline, out.Cinema = t.stages, t.headline, t.cinema
 		out.Download = f.statusDownload(dl)
+		out.UpgradeCheck = f.upgradeCheck(0, f.files, func(sqlite.SearchRecord) bool { return true })
 		out.Active = dl != nil && inFlight(dl.State)
 		out.Done = allDone(out.Stages)
 		for _, a := range earlier {
@@ -583,17 +666,14 @@ func (f statusFacts) track(dl *sqlite.Download, search *sqlite.SearchRecord, fil
 	}
 
 	// Searched. Once something is on disk a later search (an upgrade that
-	// found nothing, a skipped one) is detail, not a step backwards.
+	// found nothing, a skipped one) is not a step backwards.
 	searchActions := []string{ActionSearch, ActionInteractiveSearch}
 	switch {
 	case dl != nil:
 		st[0] = StatusStage{Key: StageSearched, State: StatusDone, At: ms(dl.AddedAt), Detail: grabbedDetail(dl, f.searches)}
 	case onDisk:
-		d := "on disk"
-		if search != nil && search.At.After(lastFile) {
-			d += "; latest search " + searchDetail(*search)
-		}
-		st[0] = StatusStage{Key: StageSearched, State: StatusDone, At: ms(placedAt), Detail: d}
+		// A later search is upgradeCheck's to tell, with its own time.
+		st[0] = StatusStage{Key: StageSearched, State: StatusDone, At: ms(placedAt), Detail: "on disk"}
 	case search != nil && search.Grabbed != "":
 		st[0] = StatusStage{Key: StageSearched, State: StatusDone, At: ms(search.At), Detail: search.Trigger + " · grabbed " + search.Grabbed}
 	case search != nil && search.Error != "" && search.Skipped == "":
@@ -646,7 +726,11 @@ func searchDetail(r sqlite.SearchRecord) string {
 		}
 		return d
 	}
-	return fmt.Sprintf("%s · %d seen, %d accepted", r.Trigger, r.Seen, r.Accepted)
+	d := fmt.Sprintf("%s · %d seen, %d accepted", r.Trigger, r.Seen, r.Accepted)
+	if r.Deferred {
+		d += " · an indexer's request limit was used up"
+	}
+	return d
 }
 
 // failureStage is the one stage a failed download failed in: Runner's reason
@@ -1123,6 +1207,9 @@ func (f statusFacts) episode(e domain.Episode) (StatusEpisode, *sqlite.Download)
 	t := f.track(dl, search, files)
 	out := StatusEpisode{EpisodeID: e.ID, Season: e.SeasonNumber, Episode: e.EpisodeNumber, Title: e.Title, WantableID: epWant,
 		Stages: t.stages, Cinema: t.cinema, DownloadID: dlID(dl), InPack: dl != nil && f.dlEps[dl.ID] > 1}
+	out.UpgradeCheck = f.upgradeCheck(e.ID, files, func(r sqlite.SearchRecord) bool {
+		return r.WantableID == epWant || r.WantableID == seasonWant
+	})
 	out.Summary, out.At = episodeSummary(t.stages, out.InPack)
 	if o := openSearchFor(f.open, 0, e.SeasonNumber); o != nil && dl == nil && e.Monitored {
 		// An open comparison is newer than any search record: it is what

@@ -655,9 +655,11 @@ export interface StatusDownload {
 }
 export interface StatusCinema { deliveryId: number; notifierId: number; status: string; waitingOn?: string; visibleAt?: number; itemIds?: number[]; error?: string; warnings?: string[] }
 export interface StatusSeason { season: number; episodes: number; known: number; notMonitored: number; inCinema: number; onDisk: number; active: boolean; summary: string; download?: StatusDownload; search?: OpenSearch }
+/** Set only while a better file is still wanted; no `at` = none searched for since the file arrived. */
+export interface StatusUpgradeCheck { at?: number; detail?: string }
 export interface StatusEpisode {
   episodeId: number; season: number; episode: number; title?: string; wantableId: string; summary: string; at?: number
-  inPack: boolean; downloadId?: number; cinema?: StatusCinema; stages: StatusStage[]
+  inPack: boolean; downloadId?: number; cinema?: StatusCinema; stages: StatusStage[]; upgradeCheck?: StatusUpgradeCheck
 }
 export interface ItemStatus {
   mediaItemId: number; kind: string; generatedAt: number; active: boolean; done: boolean
@@ -667,6 +669,7 @@ export interface ItemStatus {
   seasons?: StatusSeason[]; episodes?: StatusEpisode[]
   rematch?: StatusRematch
   offload?: StatusOffload
+  upgradeCheck?: StatusUpgradeCheck
 }
 export interface StatusOffload {
   operationId: string

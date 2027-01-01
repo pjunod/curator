@@ -138,3 +138,45 @@ fields, omitted when unset; checkpoints written before them read as holding
 the slot. The admission rule in the 0.58.3 addendum now reads: a started
 comparison holds the slot unless it has released it, and a released one
 ready to go on waits ahead of comparisons not yet started.
+
+## Addendum — the backlog pass compares every wanted season (0.68.0, 2026-12-31)
+
+**Why.** The owner expects every run of the backlog search to search
+everything wanted. Two rules prevented that: a cap of 20 searches per run over
+a fixed order, and the seven-day cooldown after a completed comparison.
+
+**Decision.** The backlog pass has no cap, and its requests are exempt from
+the cooldown, as RSS improvements and failed grabs already were. The cooldown
+still applies to other unattended requests and, at ten minutes, to a person
+repeating their own. Request allowances are the only bound on a pass, and they
+delay it rather than cut it short: seasons wait in the comparison queue, and
+movies and books in one job of their own (`acquisition.backlog`) whose
+progress is the search records, so a restart loses nothing. With a limited
+indexer that job searches five titles per step, so neither queue takes the
+whole allowance. "Run now" queues the same background work, not interactive
+work.
+
+Searches are ordered in three groups that take turns (watched in the last 30
+days, missing, upgradable), longest-unsearched first in each. A search during
+which an indexer's allowance was spent does not count as the title's full turn
+(`search_records.deferred`). A back-off or a failure does: an indexer that is
+down for good would otherwise leave every title owed one, and none ahead of
+another. The seasons queued share one priority, because ranking missing above
+upgradable would undo the turns.
+
+**Parked comparisons.** A comparison that finished without some indexer is
+parked up to a day. The next backlog pass is that next epoch and makes it due.
+
+**Deep comparisons.** Searching one by one for episodes already on disk was
+triggered by the previous comparison being a week old, which no longer
+happens. `deepSince` in the checkpoint carries that clock from one comparison
+to the next, so it stays weekly.
+
+**Slot handover.** A comparison that ends a step for any reason other than the
+slot makes the next waiter due a second later instead of leaving it to its
+one-minute retry, and one that finds the slot free yields to a comparison that
+has waited longer. A few hundred seasons would otherwise not drain between two
+passes, nor in order.
+
+**Evidence kept.** Queueing a comparison empties the payloads of the season's
+finished ones; only the newest is ever read.

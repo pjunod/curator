@@ -1062,11 +1062,11 @@ What Monarr does with it:
 
 - **Records it**, per plurx user, per episode. Deliberately thin: who, what,
   when. No position, no device, no rewatch history.
-- **Searches what you are watching first.** The backlog search has a per-run
-  cap, so on a large backlog the order decides what gets searched at all.
-  Anything watched in the last 30 days goes to the front. Being three
-  episodes into a series and waiting a week for an upgrade — while a film
-  nobody has opened in two years is retried nightly — is the case this fixes.
+- **Gives what you are watching its own turn.** The backlog search covers
+  everything wanted on every run. When an indexer's request limit makes a run
+  wait, titles watched in the last 30 days, missing titles and possible
+  upgrades have been taking turns, so none of the three waits for the others
+  to finish.
 - **Nothing else.** No unmonitoring, no cleanup, and no deletion path exists
   on either side.
 
@@ -1140,7 +1140,7 @@ outside your LAN, because plain HTTP exposes the header in transit.
 | `downloads.inventory` | startup + 5 min | accounts for the whole download storage tree independently of Activity |
 | `queue.refresh` | 30 s | polls clients, imports completed downloads |
 | `rss.sync` | 15 m | RSS loop → auto-grab wanted matches |
-| `backlog.search` | 12 h | active search for wanted items |
+| `backlog.search` | 12 h | searches the indexers for everything wanted: every missing item and every file that could be upgraded. When the indexers' request limits are used up, the run waits and goes on by itself, longest-unsearched titles first |
 | `library.reconcile` | 12 h | disk scan |
 | `importlists.sync` | 12 h | import list sync |
 | `metadata.refresh` | 12 h | re-hydrates every item from its provider: new episodes for continuing series, poster/status/**rating** updates. A missing provider title appears on System with a link to its library entry. Other provider failures remain task errors. |
@@ -1148,7 +1148,9 @@ outside your LAN, because plain HTTP exposes the header in transit.
 | `db.wal-checkpoint` | 1 h | WAL checkpoint |
 | `binge.reconcile` | 1 min | binge plans ([ADR 0033](adr/0033-binge-plans.md)): pause clocks, dormancy, caught up and complete, the 90-day end, which window episodes each plan admits within its budget (a target worker searches admitted episodes every 30 s, outside the scheduler), and the Runner priority of every plan's queued downloads |
 
-Intervals are jittered to avoid thundering herds.
+Intervals are jittered to avoid thundering herds. They count from a task's last
+run, not from startup: a task that came due while Curator was down or being
+updated runs within about five minutes of the start.
 
 - **Backups** — the daily snapshots (newest first, last 7 kept), written
   to `<data>/backups/`. Restore = stop Monarr, copy a snapshot over
