@@ -151,3 +151,25 @@ func TestUpgradeRestingOnUnmeasuredHDRIsMarked(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldAV1DV(t *testing.T) {
+	web := quality.Quality{Resolution: 2160, Source: quality.SourceWEBDL}
+	remux := quality.Quality{Resolution: 2160, Source: quality.SourceRemux}
+	p := quality.Profile{UpgradesAllowed: true, Target: remux, HDROrder: []hdr.Tier{hdr.TierDVP7FEL, hdr.TierDVP7MEL, hdr.TierDVP8, hdr.TierHDR10Plus, hdr.TierHDR10}}
+	w := domain.MovieWantable{Mon: true, Files: true, Have: &web, Verified: true}
+	for _, w.HDR = range []hdr.Tier{hdr.TierDVP10, hdr.TierDVP10Any, hdr.TierDVP10NoBase} {
+		for _, tier := range []hdr.Tier{hdr.TierHDR10, hdr.TierDVP8, hdr.TierDVP7FEL, hdr.TierSDR} {
+			r := decision.Release{Quality: web, HDR: hdr.Measure(tier)}
+			if tier == hdr.TierSDR {
+				r.Quality = remux
+			}
+			if d := decision.Decide(r, w, p); d.Accepted || d.Measurable {
+				t.Errorf("%s replaces %s", tier, w.HDR)
+			}
+		}
+	}
+	p.HDROrder = append([]hdr.Tier{hdr.TierDVP10}, p.HDROrder...)
+	if d := decision.Decide(decision.Release{Quality: web, HDR: hdr.Measure(hdr.TierDVP10)}, w, p); !d.Accepted {
+		t.Fatal(d)
+	}
+}
