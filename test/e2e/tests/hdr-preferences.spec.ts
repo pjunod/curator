@@ -52,6 +52,7 @@ test('the HDR editor keeps focus on the control that replaced the one pressed', 
 for (const width of [390, 1280]) {
   test(`profile 10 tiers can be ranked from suggestions or a device at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
+    if (width === 1280) await page.addInitScript(() => localStorage.setItem('monarr-layout', 'theater'))
     await openEditor(page)
     const hdr = page.getByRole('group', { name: 'HDR and Dolby Vision' })
     const button = (name: string) => hdr.getByRole('button', { name, exact: true })
@@ -80,6 +81,13 @@ for (const width of [390, 1280]) {
     await expect(devices).toBeFocused()
     const profile10 = devices.getByText('P10 (AV1)', { exact: true })
     await expect(profile10).toBeInViewport({ ratio: 1 })
+    // A sticky bar can obscure a control inside the viewport. Hit-test
+    // before any Playwright click has a chance to scroll the panel again.
+    const close = button('Close devices')
+    await expect.poll(() => close.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    })).toBe(true)
     await expect(devices.locator('span:text-is("P10 (AV1)") + span')).toHaveText('Dolby Vision')
     await button("Use this device's order").click()
     await expect(trigger).toBeFocused()

@@ -267,10 +267,10 @@ type Info struct {
 // (sqlite.FileQuality.NeedsProbe) — the same paced, queued backfill ADR 0013
 // §4 uses for files never probed at all, rather than a one-off migration.
 //
-//		1  ADR 0013: container, codecs, dimensions, HDR transfer, audio
-//		2  ADR 0031: Dolby Vision record and first RPU, HDR10+ (HEVC only)
-//		3  HDR10/HLG from the HEVC SPS VUI when the container states no transfer
-//	 4  Dolby Vision RPU and HDR10+ from the first AV1 temporal unit; profile 10 tiers
+//	1  ADR 0013: container, codecs, dimensions, HDR transfer, audio
+//	2  ADR 0031: Dolby Vision record and first RPU, HDR10+ (HEVC only)
+//	3  HDR10/HLG from the HEVC SPS VUI when the container states no transfer
+//	4  Dolby Vision RPU and HDR10+ from the first AV1 temporal unit; profile 10 tiers
 const ProberRevision = 4
 
 // Outdated reports whether the current prober would measure more than this
