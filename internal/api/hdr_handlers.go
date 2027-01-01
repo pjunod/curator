@@ -89,6 +89,10 @@ func dolbyVisionDTO(info mediainfo.Info) *apigen.DolbyVision {
 		return &n
 	}
 	out.Level, out.MaxCll, out.MaxFall, out.MasteringMaxNits = optInt(d.Level), optInt(d.MaxCLL), optInt(d.MaxFALL), optInt(d.MasteringMaxNits)
+	if d.RPUBase != "" {
+		base := apigen.DolbyVisionRpuBase(d.RPUBase)
+		out.RpuBase = &base
+	}
 	if d.ELType != "" {
 		el := apigen.DolbyVisionElType(d.ELType)
 		out.ElType = &el
@@ -244,7 +248,7 @@ func (s *Server) ListHDRDevices(w http.ResponseWriter, r *http.Request) {
 			dto := apigen.HDRDevice{
 				Source: cfg.Name, Id: d.ID, User: d.User, Device: d.Device, Client: d.Client,
 				LastSeenAt: d.LastSeen, DolbyVision: d.Caps.DolbyVision, Fel: d.Caps.FEL,
-				Profile5: d.Caps.Profile5, Hdr10: d.Caps.HDR10, Hlg: d.Caps.HLG, Hdr10plus: d.Caps.HDR10Plus,
+				Profile10: d.Caps.Profile10, Profile5: d.Caps.Profile5, Hdr10: d.Caps.HDR10, Hlg: d.Caps.HLG, Hdr10plus: d.Caps.HDR10Plus,
 				HdrOrder: derefTiers(hdrTiersDTO(order)), HdrReject: derefTiers(hdrTiersDTO(reject)),
 				HdrTies: [][]apigen.HDRTier{},
 			}

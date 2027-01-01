@@ -75,7 +75,7 @@ function Fact({ k, v }: { k: string; v: string | number | undefined }) {
   )
 }
 
-const COMPAT: Record<number, string> = { 0: 'none (P5)', 1: 'HDR10', 2: 'SDR', 4: 'HLG', 6: 'HDR10 (UHD Blu-ray)' }
+const COMPAT: Record<number, string> = { 0: 'none: no fallback', 1: 'HDR10', 2: 'SDR', 4: 'HLG', 6: 'HDR10 (UHD Blu-ray)' }
 
 /** The Dolby Vision record, as the evidence panel and the library file view show it. */
 export function DolbyVisionFacts({ dv }: { dv: DolbyVision }) {
@@ -83,10 +83,19 @@ export function DolbyVisionFacts({ dv }: { dv: DolbyVision }) {
   const el = dv.elType === 'fel' ? 'FEL · residual present' : dv.elType === 'mel' ? 'MEL · no residual' : dv.elType === 'none' ? 'none (single layer)' : 'not read'
   return (
     <>
-      <div className="probe-heading">Config record</div>
-      <Fact k="Profile / level" v={`${dv.profile} / ${dv.level ?? '—'}`} />
-      <Fact k="RPU · EL · BL" v={`${yn(dv.rpu)} · ${yn(dv.el)} · ${yn(dv.bl)}`} />
-      <Fact k="Base layer" v={`${COMPAT[dv.blCompatId] ?? 'unknown'} (${dv.blCompatId})`} />
+      {dv.rpuBase ? (
+        <>
+          <Fact k="Config record" v="none in the container" />
+          <Fact k="Base layer" v={dv.rpuBase === 'none' ? COMPAT[0] : 'compatible (from the RPU)'} />
+        </>
+      ) : (
+        <>
+          <div className="probe-heading">Config record</div>
+          <Fact k="Profile / level" v={`${dv.profile} / ${dv.level ?? '—'}`} />
+          <Fact k="RPU · EL · BL" v={`${yn(dv.rpu)} · ${yn(dv.el)} · ${yn(dv.bl)}`} />
+          <Fact k="Base layer" v={`${COMPAT[dv.blCompatId] ?? 'unknown'} (${dv.blCompatId})`} />
+        </>
+      )}
       {dv.source === 'rpu' && (
         <>
           <div className="probe-heading">First RPU</div>

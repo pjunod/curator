@@ -835,13 +835,13 @@ export interface QualityProfile {
 }
 
 /**
- * An HDR presentation (ADR 0031). Profiles order and refuse the first eight;
- * dv-p7 (EL type unknown), dv (profile unknown) and '' only describe what was
+ * An HDR presentation (ADR 0031). Profiles order and refuse the first ten;
+ * dv-p10-any (unknown base), dv-p7 (EL type unknown), dv (profile unknown) and '' only describe what was
  * seen.
  */
 export type HDRTier =
-  | 'dv-p7-fel' | 'dv-p7-mel' | 'dv-p8' | 'hdr10plus' | 'hdr10' | 'hlg' | 'dv-p5' | 'sdr'
-  | 'dv-p7' | 'dv' | ''
+  | 'dv-p7-fel' | 'dv-p7-mel' | 'dv-p8' | 'dv-p10' | 'hdr10plus' | 'hdr10' | 'hlg' | 'dv-p5' | 'dv-p10-0' | 'sdr'
+  | 'dv-p7' | 'dv-p10-any' | 'dv' | ''
 
 /** One selectable HDR tier, from GET /hdr-tiers. */
 export interface HDRTierOption {
@@ -866,8 +866,9 @@ export interface DolbyVision {
   rpu: boolean
   el: boolean
   bl: boolean
-  /** 0 none (P5), 1 HDR10, 2 SDR, 4 HLG, 6 UHD Blu-ray HDR10. */
+  /** 0 none (P5 or 10.0) unless rpuBase is set, 1 HDR10, 2 SDR, 4 HLG, 6 UHD Blu-ray HDR10. */
   blCompatId: number
+  rpuBase?: 'none' | 'compatible'
   /** '' when the first RPU could not be read. */
   elType?: '' | 'none' | 'mel' | 'fel'
   cmVersion?: '' | '2.9' | '4.0'
@@ -875,7 +876,7 @@ export interface DolbyVision {
   maxFall?: number
   masteringMaxNits?: number
   source: 'config' | 'rpu'
-  /** "DV P7 FEL", "DV 8.1", "DV P5". */
+  /** "DV P7 FEL", "DV 8.1", "DV 10.N", "DV P5". */
   label: string
 }
 
@@ -934,6 +935,7 @@ export interface HDRDevice {
   /** Decodes a profile 7 enhancement layer. */
   fel: boolean
   profile5: boolean
+  profile10: boolean
   hdr10: boolean
   hlg: boolean
   hdr10plus: boolean

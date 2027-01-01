@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ReleaseCandidate } from './api'
-import { probeSummary } from './HDRBadges'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { DolbyVisionFacts, probeSummary } from './HDRBadges'
 
 const cand = (bytes?: number): ReleaseCandidate =>
   ({
@@ -31,5 +33,23 @@ describe('orderLabels', () => {
     ] as const
     expect(orderLabels({ hdrOrder: [...d.hdrOrder], hdrTies: d.hdrTies.map((g) => [...g]) }, [...options]).join(' › '))
       .toBe('DV P7 FEL = DV P7 MEL = DV P8 › HDR10+ › HDR10')
+  })
+})
+
+describe('AV1 Dolby Vision facts', () => {
+  const facts = (blCompatId: number, rpuBase?: 'none' | 'compatible') =>
+    renderToStaticMarkup(createElement(DolbyVisionFacts, { dv: {
+      profile: 10, level: 6, rpu: true, el: false, bl: true, blCompatId, rpuBase,
+      source: 'rpu', label: 'DV P10', elType: 'none',
+    } }))
+  it('shows the compatibility ID from a record', () => {
+    expect(facts(1)).toContain('HDR10 (1)')
+    expect(facts(0)).toContain('none: no fallback (0)')
+  })
+  it('distinguishes the inferred base from a recorded compatibility ID', () => {
+    expect(facts(0, 'compatible')).toContain('none in the container')
+    expect(facts(0, 'compatible')).toContain('compatible (from the RPU)')
+    expect(facts(0, 'none')).toContain('none: no fallback')
+    expect(facts(0, 'none')).not.toContain('(0)')
   })
 })

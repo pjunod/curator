@@ -284,6 +284,24 @@ func (e DolbyVisionElType) Valid() bool {
 	}
 }
 
+// Defines values for DolbyVisionRpuBase.
+const (
+	DolbyVisionRpuBaseCompatible DolbyVisionRpuBase = "compatible"
+	DolbyVisionRpuBaseNone       DolbyVisionRpuBase = "none"
+)
+
+// Valid indicates whether the value is a known member of the DolbyVisionRpuBase enum.
+func (e DolbyVisionRpuBase) Valid() bool {
+	switch e {
+	case DolbyVisionRpuBaseCompatible:
+		return true
+	case DolbyVisionRpuBaseNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DolbyVisionSource.
 const (
 	Config DolbyVisionSource = "config"
@@ -422,6 +440,9 @@ func (e GrabRequestIntent) Valid() bool {
 // Defines values for HDRTier.
 const (
 	HDRTierDv        HDRTier = "dv"
+	HDRTierDvP10     HDRTier = "dv-p10"
+	HDRTierDvP100    HDRTier = "dv-p10-0"
+	HDRTierDvP10Any  HDRTier = "dv-p10-any"
 	HDRTierDvP5      HDRTier = "dv-p5"
 	HDRTierDvP7      HDRTier = "dv-p7"
 	HDRTierDvP7Fel   HDRTier = "dv-p7-fel"
@@ -438,6 +459,12 @@ const (
 func (e HDRTier) Valid() bool {
 	switch e {
 	case HDRTierDv:
+		return true
+	case HDRTierDvP10:
+		return true
+	case HDRTierDvP100:
+		return true
+	case HDRTierDvP10Any:
 		return true
 	case HDRTierDvP5:
 		return true
@@ -3228,7 +3255,7 @@ type DiscoverList struct {
 type DolbyVision struct {
 	Bl bool `json:"bl"`
 
-	// BlCompatId Base-layer compatibility; 0 none (P5), 1 HDR10, 2 SDR, 4 HLG, 6 UHD Blu-ray HDR10.
+	// BlCompatId Base-layer compatibility; 0 none (P5 or 10.0) unless rpuBase is present, 1 HDR10, 2 SDR, 4 HLG, 6 UHD Blu-ray HDR10.
 	BlCompatId int                   `json:"blCompatId"`
 	CmVersion  *DolbyVisionCmVersion `json:"cmVersion,omitempty"`
 	El         bool                  `json:"el"`
@@ -3236,7 +3263,7 @@ type DolbyVision struct {
 	// ElType Empty when the first RPU could not be read.
 	ElType *DolbyVisionElType `json:"elType,omitempty"`
 
-	// Label "DV P7 FEL", "DV 8.1", "DV P5".
+	// Label "DV P7 FEL", "DV 8.1", "DV 10.N", "DV P5".
 	Label            string `json:"label"`
 	Level            *int   `json:"level,omitempty"`
 	MasteringMaxNits *int   `json:"masteringMaxNits,omitempty"`
@@ -3244,6 +3271,9 @@ type DolbyVision struct {
 	MaxFall          *int   `json:"maxFall,omitempty"`
 	Profile          int    `json:"profile"`
 	Rpu              bool   `json:"rpu"`
+
+	// RpuBase Base inferred from an AV1 RPU when no configuration record exists.
+	RpuBase *DolbyVisionRpuBase `json:"rpuBase,omitempty"`
 
 	// Source How far the probe got.
 	Source DolbyVisionSource `json:"source"`
@@ -3254,6 +3284,9 @@ type DolbyVisionCmVersion string
 
 // DolbyVisionElType Empty when the first RPU could not be read.
 type DolbyVisionElType string
+
+// DolbyVisionRpuBase Base inferred from an AV1 RPU when no configuration record exists.
+type DolbyVisionRpuBase string
 
 // DolbyVisionSource How far the probe got.
 type DolbyVisionSource string
@@ -3419,6 +3452,7 @@ type HDRDevice struct {
 	Hlg        bool        `json:"hlg"`
 	Id         string      `json:"id"`
 	LastSeenAt int64       `json:"lastSeenAt"`
+	Profile10  bool        `json:"profile10"`
 	Profile5   bool        `json:"profile5"`
 
 	// Source The plurx connection's name.
@@ -3435,7 +3469,7 @@ type HDRDevices struct {
 	} `json:"errors"`
 }
 
-// HDRTier An HDR presentation (ADR 0031). Profiles name the first eight; dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
+// HDRTier An HDR presentation (ADR 0031). Profiles name the first ten; dv-p10-any (base unknown), dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
 type HDRTier string
 
 // HDRTierOption defines model for HDRTierOption.
@@ -3443,7 +3477,7 @@ type HDRTierOption struct {
 	// Label Display name ("DV P7 FEL").
 	Label string `json:"label"`
 
-	// Tier An HDR presentation (ADR 0031). Profiles name the first eight; dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
+	// Tier An HDR presentation (ADR 0031). Profiles name the first ten; dv-p10-any (base unknown), dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
 	Tier HDRTier `json:"tier"`
 }
 
@@ -3910,7 +3944,7 @@ type MediaFileInfo struct {
 	Facts          *string `json:"facts,omitempty"`
 	FileGeneration *string `json:"fileGeneration,omitempty"`
 
-	// HdrTier An HDR presentation (ADR 0031). Profiles name the first eight; dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
+	// HdrTier An HDR presentation (ADR 0031). Profiles name the first ten; dv-p10-any (base unknown), dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
 	HdrTier *HDRTier `json:"hdrTier,omitempty"`
 	Id      int64    `json:"id"`
 
@@ -3982,7 +4016,7 @@ type MediaItemDetail struct {
 	Files                    []MediaFileInfo `json:"files"`
 	Genres                   []string        `json:"genres"`
 
-	// HdrTier An HDR presentation (ADR 0031). Profiles name the first eight; dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
+	// HdrTier An HDR presentation (ADR 0031). Profiles name the first ten; dv-p10-any (base unknown), dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
 	HdrTier         *HDRTier               `json:"hdrTier,omitempty"`
 	Id              int64                  `json:"id"`
 	IdentitySources []IdentitySourceStatus `json:"identitySources"`
@@ -4559,7 +4593,7 @@ type ProbeEvidence struct {
 	// Status unavailable = Runner said why it could not read the head; failed = no answer.
 	Status ProbeEvidenceStatus `json:"status"`
 
-	// Tier An HDR presentation (ADR 0031). Profiles name the first eight; dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
+	// Tier An HDR presentation (ADR 0031). Profiles name the first ten; dv-p10-any (base unknown), dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
 	Tier *HDRTier `json:"tier,omitempty"`
 }
 
@@ -5076,7 +5110,7 @@ type ReleaseHDR struct {
 	Label      string                `json:"label"`
 	Measured   bool                  `json:"measured"`
 
-	// Tier An HDR presentation (ADR 0031). Profiles name the first eight; dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
+	// Tier An HDR presentation (ADR 0031). Profiles name the first ten; dv-p10-any (base unknown), dv-p7 (EL type unknown), dv (profile unknown) and the empty string (nothing known) appear only as observations.
 	Tier HDRTier `json:"tier"`
 }
 
