@@ -13,6 +13,7 @@ const DISMISSED = `${DEEP}/dismissed`
 const MISSING = `${DEEP}/missing`
 const DRIVE = `${DEEP}/completed`
 const MAPPED = `${DEEP}/remote`
+const REFUSED = `stat ${DEEP}/typed: no such file or directory`
 const INDEXER = `http://prowlarr.example${DEEP}`
 
 async function mockLongPaths(page: Page) {
@@ -33,6 +34,7 @@ async function mockLongPaths(page: Page) {
   })
   await json('/system/storage-observations', { roots: [{
     path: DRIVE, role: 'completed', owner: 'Curator', storageIdentity: 'a', observedStorageIdentity: 'b',
+    error: `stat ${DRIVE}: no such file or directory`,
   }] })
   await json('/customformats', [{ id: 1, name: 'Long', pattern: DEEP, score: 1 }])
   await json('/importlists', [{ id: 1, name: 'Popular', type: 'tmdb-popular' }])
@@ -41,6 +43,14 @@ async function mockLongPaths(page: Page) {
     id: 1, name: 'Client', type: 'nzbget', url: 'http://nzbget.example:6789', category: 'monarr', mode: 'poll',
     pathMappings: [{ remote: MAPPED, local: ROOTS[1] }],
   }])
+  // The server's messages quote the path or address that was typed.
+  const refuse = (path: string, method: string) =>
+    page.route(`**/api/v1${path}`, (route) => route.request().method() === method
+      ? route.fulfill({ status: 400, json: { message: REFUSED } })
+      : route.fallback())
+  await refuse('/rootfolders', 'POST')
+  await refuse('/indexers/test', 'POST')
+  await refuse('/notifiers/test', 'POST')
 }
 
 for (const layout of ['classic', 'plex', 'theater', 'marquee']) {
@@ -62,6 +72,10 @@ for (const layout of ['classic', 'plex', 'theater', 'marquee']) {
       for (const path of [...ROOTS, DISMISSED, MISSING, DRIVE]) {
         await expect(folders.getByText(path, { exact: true }).first()).toBeVisible()
       }
+      await expect(page.getByText(DEEP, { exact: true })).toBeVisible()
+      await folders.getByPlaceholder('/absolute/path/to/media').fill(`${DEEP}/typed`)
+      await folders.getByRole('button', { name: 'Add root folder' }).click()
+      await expect(folders.locator('.banner')).toContainText(REFUSED)
       // Wrapped, but not to a sliver a few characters wide.
       for (const cell of await folders.locator('tbody tr td:first-child').all()) {
         expect.soft((await cell.boundingBox())!.width, `path column at ${width}px`).toBeGreaterThanOrEqual(120)
@@ -77,6 +91,13 @@ for (const layout of ['classic', 'plex', 'theater', 'marquee']) {
       for (const text of [INDEXER, `${MAPPED} → ${ROOTS[1]}`]) {
         await expect(page.getByText(text, { exact: true })).toBeVisible()
       }
+      const indexers = page.locator('#indexers')
+      await indexers.getByPlaceholder(/^URL/).fill(INDEXER)
+      await indexers.locator('.form-row').getByRole('button', { name: 'Test reachability' }).click()
+      await expect(indexers.locator('.error-text')).toContainText(REFUSED)
+      const notifiers = page.locator('#notifications')
+      await notifiers.locator('.add-controls').getByRole('button', { name: 'Test', exact: true }).click()
+      await expect(notifiers.getByRole('status')).toContainText(REFUSED)
       await fits('Connections')
     }
   })

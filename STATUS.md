@@ -10,7 +10,7 @@ review, native measurements, test runs, PR, merge and cleanup.
 
 ## Long folder paths stay inside Settings · 0.67.10
 
-A long library folder path has no spaces to wrap at, so it pushed the whole Settings page wider than the window. Folder paths, client and indexer addresses, remote path mappings and custom format patterns now wrap in full, and a settings table whose controls still do not fit scrolls inside its own card. A browser test with fixed long paths covers all four layouts at 390, 768, 1000 and 1440 px.
+A long library folder path has no spaces to wrap at, so it pushed the whole Settings page wider than the window. Folder paths, client and indexer addresses, remote path mappings and custom format patterns now wrap in full, as do the messages that quote them, and a settings table whose controls still do not fit scrolls inside its own card. A browser test with fixed long paths covers all four layouts at 390, 768, 1000 and 1440 px.
 
 ## Marquee item links · 0.67.9
 

@@ -210,11 +210,21 @@ code {
   overflow-wrap: anywhere;
 }
 
-td.path-text {
+/* Messages from the server quote those same paths and URLs. */
+.banner,
+.error-text,
+.ok-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+td.path-text,
+td.error-text {
   min-width: 140px;
 }
 
-td.path-text:empty {
+td.path-text:empty,
+td.error-text:empty {
   min-width: 0;
 }
 

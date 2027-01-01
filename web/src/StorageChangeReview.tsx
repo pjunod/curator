@@ -43,7 +43,7 @@ export function StorageChangeReview() {
     {reviewed && !roots.length && !accept.isSuccess && <p className="muted">No download drive changes need review.</p>}
     {roots.map(root => <div className="form-row" key={`${root.name ?? ''}/${root.role}/${root.path}`}>
       <span className="mono path-text">{root.path}</span>
-      {root.error && <span className="muted small">{root.error}</span>}
+      {root.error && <span className="muted small path-text">{root.error}</span>}
       <button disabled={observations.isError} onClick={event => {
         focusActionTrigger(event)
         opener.current = event.currentTarget
