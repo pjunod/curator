@@ -6,6 +6,7 @@ import (
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/decision"
 	"github.com/pjunod/monarr/internal/domain/hdr"
+	"github.com/pjunod/monarr/internal/domain/parser"
 	"github.com/pjunod/monarr/internal/domain/quality"
 )
 
@@ -171,5 +172,21 @@ func TestHeldAV1DV(t *testing.T) {
 	p.HDROrder = append([]hdr.Tier{hdr.TierDVP10}, p.HDROrder...)
 	if d := decision.Decide(decision.Release{Quality: web, HDR: hdr.Measure(hdr.TierDVP10)}, w, p); !d.Accepted {
 		t.Fatal(d)
+	}
+}
+
+func TestProfile10NameRefusal(t *testing.T) {
+	q := quality.Quality{Source: quality.SourceWEBDL, Resolution: 2160}
+	w := domain.MovieWantable{Mon: true, Files: true, Have: &q, Verified: true, HDR: hdr.TierHDR10}
+	for _, tag := range []string{"DV.HDR10.AV1", "DV.AV1"} {
+		p := quality.Profile{Target: q, UpgradesAllowed: true, HDROrder: []hdr.Tier{hdr.TierDVP10, hdr.TierHDR10}, HDRReject: []hdr.Tier{hdr.TierDVP10NoBase}}
+		r := decision.Release{Quality: q, HDR: hdr.Claimed(parser.Parse("Title.2021.2160p.WEB-DL." + tag + "-GRP").HDR)}
+		if d := decision.Decide(r, w, p); !d.Measurable {
+			t.Fatal(tag, d)
+		}
+		p.HDRReject = append(p.HDRReject, hdr.TierDVP10)
+		if d := decision.Decide(r, w, p); d.Measurable || len(d.Rejections) == 0 || d.Rejections[0].Code != decision.CodeHDRRejected {
+			t.Fatal(tag, d)
+		}
 	}
 }

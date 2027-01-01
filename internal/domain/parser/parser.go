@@ -327,6 +327,8 @@ var reHDRSplit = regexp.MustCompile(`[ ._\-\[\]()]+`)
 // Inferred profiles are medium confidence; a bare DV with nothing to place it
 // is low. The enhancement-layer type is never inferred: FEL versus MEL is the
 // question only bytes answer.
+// DV in AV1 implies profile 10. Neither a companion HDR tag nor a
+// decimal after P10 (possibly an audio layout) establishes its base.
 func parseHDR(tail string, src quality.Source, codec string) hdr.Claim {
 	var c hdr.Claim
 	add := func(f string) {
@@ -361,6 +363,16 @@ func parseHDR(tail string, src quality.Source, codec string) hdr.Claim {
 		case "MEL":
 			add(hdr.FormatDV)
 			c.ELType, stated = hdr.ELMEL, 7
+		case "P10", "DVP10":
+			switch codec {
+			case "x265", "h265", "hevc", "x264", "h264":
+			// Contradictory token. Keep the ordinary name rules.
+			default:
+				add(hdr.FormatDV)
+				if stated == 0 {
+					stated = 10
+				}
+			}
 		case "P5", "DVP5":
 			stated = 5
 		case "P7", "DVP7":
@@ -376,6 +388,9 @@ func parseHDR(tail string, src quality.Source, codec string) hdr.Claim {
 	if !dv {
 		// "P7" with no Dolby Vision tag is not a profile claim; it is noise.
 		return c
+	}
+	if stated == 0 && codec == "av1" {
+		stated = 10
 	}
 	if stated != 0 {
 		c.DVProfile, c.Confidence = stated, hdr.ConfidenceHigh
