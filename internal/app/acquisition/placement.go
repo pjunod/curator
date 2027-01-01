@@ -308,16 +308,55 @@ func committedPlacementIntact(ctx context.Context, p sqlite.Placement) (bool, er
 // Curator's library records at that path (its media_files row's generation
 // is a committed placement) and still the object that placement published
 // (placementPublishedByIdentity: inode, size and mtime, design principle 5),
-// its digest is the recorded one and the file is not read. Only a target with no such record (a
-// historical or scanned file) or whose generation moved is hashed, once.
+// its digest is the recorded one and the file is not read.
+//
+// A target with no such record (a historical or scanned file, or one whose
+// generation moved) is not read either: what is about to be replaced is known
+// by its inode, size and mtime, and its digest would be compared with nothing
+// but itself. It is recorded as unread (unreadIdentity). The one question a
+// digest does answer is whether the incoming file is the same bytes, which
+// takes the same size: only then is the target hashed, once.
 // Field data 2026-12-09: reading a 61.5 GB remux over NFS here took hours
 // before the upgrade's stage was even created. A missing target is
 // os.ErrNotExist, as from fileDigestSnapshot.
-func (s *Service) priorLibraryIdentity(ctx context.Context, dest string) (string, string, error) {
+func (s *Service) priorLibraryIdentity(ctx context.Context, dest string, incoming int64) (string, string, error) {
 	digest, _, generation, err := fileDigestSnapshotUnlessRecorded(ctx, dest, func(info os.FileInfo) (string, bool, error) {
-		return s.recordedLibraryDigest(ctx, dest, info)
+		if digest, ok, err := s.recordedLibraryDigest(ctx, dest, info); err != nil || ok {
+			return digest, ok, err
+		}
+		unread := unreadIdentity(info)
+		return unread, unread != "" && info.Size() != incoming, nil
 	})
 	return digest, generation, err
+}
+
+// unreadIdentity stands in PreviousSHA256 for a prior file nobody read: its
+// inode, size and mtime, marked so that it can never equal a digest. It is not
+// empty, which would say there was no prior file.
+func unreadIdentity(info os.FileInfo) string {
+	generation := deliveryFileGeneration(info)
+	if generation == "" {
+		return ""
+	}
+	return "unread:" + contentPart(generation)
+}
+
+// priorFileDigest is the digest of the file at path when it may be the prior
+// file p recorded, at its own name or as the rollback link: one that still has
+// the recorded inode, size and mtime is that file and is not read.
+func priorFileDigest(ctx context.Context, p sqlite.Placement, path string) (string, int64, string, error) {
+	return fileDigestSnapshotUnlessRecorded(ctx, path, func(info os.FileInfo) (string, bool, error) {
+		return p.PreviousSHA256, p.PreviousSHA256 != "" && sameContentGeneration(p.TargetFileGeneration, info), nil
+	})
+}
+
+// libraryFileDigest is the digest of a library file, from Curator's record of
+// it while that still holds.
+func (s *Service) libraryFileDigest(ctx context.Context, path string) (string, error) {
+	digest, _, _, err := fileDigestSnapshotUnlessRecorded(ctx, path, func(info os.FileInfo) (string, bool, error) {
+		return s.recordedLibraryDigest(ctx, path, info)
+	})
+	return digest, err
 }
 
 // recordedLibraryDigest returns the digest Curator recorded for the library
@@ -571,7 +610,7 @@ func (s *Service) commitPlacement(ctx context.Context, item domain.MediaItem, sc
 		if err = rejectSymlinks(dest, true); err != nil {
 			return 0, err
 		}
-		previous, targetGeneration, e := s.priorLibraryIdentity(ctx, dest)
+		previous, targetGeneration, e := s.priorLibraryIdentity(ctx, dest, size)
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return 0, e
 		}
@@ -829,7 +868,7 @@ func (s *Service) cleanupPlacement(ctx context.Context, p sqlite.Placement) erro
 		known := info.Mode().IsRegular() && ((path == p.Temporary && p.TemporaryObjectIdentity != "" && deliveryFileStableIdentity(info) == p.TemporaryObjectIdentity) ||
 			(path == p.Backup && (sameContentGeneration(p.TargetAfterBackupGen, info) || sameContentGeneration(p.TargetFileGeneration, info))))
 		if !known {
-			got, _, err := fileDigest(ctx, path)
+			got, _, _, err := priorFileDigest(ctx, p, path)
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
@@ -966,7 +1005,7 @@ func (s *Service) preparePlacementPublication(ctx context.Context, p *sqlite.Pla
 		(deliveryFileGeneration(info) == p.TargetFileGeneration || (p.TargetAfterBackupGen != "" && deliveryFileGeneration(info) == p.TargetAfterBackupGen)) {
 		currentDigest, currentGeneration = p.PreviousSHA256, deliveryFileGeneration(info)
 	} else {
-		currentDigest, _, currentGeneration, targetErr = fileDigestSnapshot(ctx, p.Target)
+		currentDigest, _, currentGeneration, targetErr = priorFileDigest(ctx, *p, p.Target)
 	}
 	if targetErr != nil && !errors.Is(targetErr, os.ErrNotExist) {
 		return targetErr
@@ -984,7 +1023,7 @@ func (s *Service) preparePlacementPublication(ctx context.Context, p *sqlite.Pla
 			// An interrupted hard-link backup changes ctime on the target. It is
 			// accepted only when the backup hashes to the reviewed bytes, is the
 			// same inode, and its post-hash generation still matches the target.
-			backupDigest, _, backupGeneration, backupErr := fileDigestSnapshot(ctx, p.Backup)
+			backupDigest, _, backupGeneration, backupErr := priorFileDigest(ctx, *p, p.Backup)
 			if backupErr != nil || backupDigest != p.PreviousSHA256 {
 				return fmt.Errorf("%w: target generation changed after placement preview: %s", errPlacementConflict, p.Target)
 			}
@@ -1119,7 +1158,7 @@ func (s *Service) preparePlacementPublication(ctx context.Context, p *sqlite.Pla
 		if info, e := os.Lstat(p.Backup); e == nil && info.Mode().IsRegular() && p.TargetAfterBackupGen != "" && deliveryFileGeneration(info) == p.TargetAfterBackupGen {
 			backupDigest, backupGeneration = p.PreviousSHA256, deliveryFileGeneration(info)
 		} else {
-			backupDigest, _, backupGeneration, backupErr = fileDigestSnapshot(ctx, p.Backup)
+			backupDigest, _, backupGeneration, backupErr = priorFileDigest(ctx, *p, p.Backup)
 		}
 		if backupErr != nil && !errors.Is(backupErr, os.ErrNotExist) {
 			return backupErr
@@ -1502,7 +1541,12 @@ func syncPublicationDirectory(path string) error {
 	}
 }
 func (s *Service) rollbackPlacement(ctx context.Context, p sqlite.Placement) error {
-	got, _, err := fileDigest(ctx, p.Target)
+	got, _, _, err := fileDigestSnapshotUnlessRecorded(ctx, p.Target, func(info os.FileInfo) (string, bool, error) {
+		if placementPublishedByIdentity(p, info) {
+			return p.SHA256, true, nil
+		}
+		return p.PreviousSHA256, p.PreviousSHA256 != "" && sameContentGeneration(p.TargetFileGeneration, info), nil
+	})
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -1512,7 +1556,7 @@ func (s *Service) rollbackPlacement(ctx context.Context, p sqlite.Placement) err
 				return err
 			}
 		} else {
-			backup, _, e := fileDigest(ctx, p.Backup)
+			backup, _, _, e := priorFileDigest(ctx, p, p.Backup)
 			if e != nil {
 				return e
 			}
@@ -1537,7 +1581,8 @@ func (s *Service) rollbackPlacement(ctx context.Context, p sqlite.Placement) err
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err = s.cleanupPlacement(ctx, sqlite.Placement{ID: p.ID, Target: p.Target, Backup: p.Backup, Temporary: p.Temporary, SHA256: p.SHA256, PreviousSHA256: p.PreviousSHA256}); err != nil {
+	if err = s.cleanupPlacement(ctx, sqlite.Placement{ID: p.ID, Target: p.Target, Backup: p.Backup, Temporary: p.Temporary, SHA256: p.SHA256, PreviousSHA256: p.PreviousSHA256,
+		TargetFileGeneration: p.TargetFileGeneration, TargetAfterBackupGen: p.TargetAfterBackupGen}); err != nil {
 		return err
 	}
 	_, err = s.db.W.ExecContext(ctx, `UPDATE import_placements SET state='rolled_back',updated_at=? WHERE id=? AND state='prepared'`, time.Now().UnixMilli(), p.ID)
@@ -1743,7 +1788,12 @@ func (s *Service) settleSupersededBackup(ctx context.Context, p sqlite.Placement
 		s.log.Warn("superseded import stage: its prior-file backup removed", "placement", p.ID, "target", p.Target, "why", why)
 		return true
 	}
-	got, _, err := fileDigest(ctx, p.Target)
+	got, _, _, err := fileDigestSnapshotUnlessRecorded(ctx, p.Target, func(info os.FileInfo) (string, bool, error) {
+		if p.PreviousSHA256 != "" && sameContentGeneration(p.TargetFileGeneration, info) {
+			return p.PreviousSHA256, true, nil
+		}
+		return s.recordedLibraryDigest(ctx, p.Target, info)
+	})
 	if err == nil {
 		rec, recorded, e := s.db.CommittedPlacementForTarget(ctx, p.Target, "")
 		switch {

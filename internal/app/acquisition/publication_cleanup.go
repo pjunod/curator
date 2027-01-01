@@ -525,7 +525,13 @@ func (s *Service) cleanupPublicationFile(ctx context.Context, pub sqlite.Publica
 	if digest == "" {
 		digest = f.SHA256
 	}
-	if digest != "" {
+	if sameContentGeneration(f.SourceGeneration, named) {
+		// The very object Curator took up, unchanged since before its import
+		// read it. What was placed from it was proven against the manifest as
+		// it was copied; reading it again proves nothing new, and for a large
+		// remux took longer than the import.
+		s.log.Debug("publication cleanup: source unchanged since its import", "publication", pub.ID, "file", f.Path)
+	} else if digest != "" {
 		actual, size, err := digestOpenFile(ctx, file)
 		if err != nil {
 			return err

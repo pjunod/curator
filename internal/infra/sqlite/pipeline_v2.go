@@ -480,6 +480,9 @@ type PublicationFile struct {
 	PlacedSHA256  string
 	Reason        string
 	RemovedAt     time.Time
+	// SourceGeneration is the file's identity before any import of it, ''
+	// when it was not seen then. Only SeedPublicationFiles writes it.
+	SourceGeneration string
 }
 
 const publicationColumns = `id, COALESCE(download_id,0), generation, kind, path, remote_path, manifest_json, manifest_source, cross_volume, state, cohort, cleanup_approved_at, error, discovered_at, deadline_at, updated_at, cleanup_paused_at, last_stop, hold_since`
@@ -986,7 +989,7 @@ func (d *DB) EndPublicationForRegrab(ctx context.Context, id int64, reason strin
 }
 
 // SeedPublicationFiles records a manifest's files as pending (existing rows
-// keep their outcome).
+// keep their outcome, and the first identity seen of a file stands).
 func (d *DB) SeedPublicationFiles(ctx context.Context, publicationID int64, files []PublicationFile) error {
 	tx, err := d.W.BeginTx(ctx, nil)
 	if err != nil {
@@ -995,8 +998,10 @@ func (d *DB) SeedPublicationFiles(ctx context.Context, publicationID int64, file
 	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UnixMilli()
 	for _, f := range files {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO publication_files (publication_id, path, bytes, sha256, updated_at) VALUES (?,?,?,?,?)`,
-			publicationID, f.Path, f.Bytes, f.SHA256, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO publication_files (publication_id, path, bytes, sha256, source_generation, updated_at) VALUES (?,?,?,?,?,?)
+			ON CONFLICT (publication_id, path) DO UPDATE SET source_generation=excluded.source_generation
+			WHERE publication_files.source_generation='' AND publication_files.outcome='pending' AND excluded.source_generation!=''`,
+			publicationID, f.Path, f.Bytes, f.SHA256, f.SourceGeneration, now); err != nil {
 			return err
 		}
 	}
@@ -1030,7 +1035,7 @@ func (d *DB) ListPublicationFilesFor(ctx context.Context, publicationIDs []int64
 }
 
 func (d *DB) publicationFilesWhere(ctx context.Context, where string, args ...any) ([]PublicationFile, error) {
-	rows, err := d.R.QueryContext(ctx, `SELECT publication_id, path, bytes, sha256, wantable_id, outcome, discard_reason, library_path, placed_sha256, reason, removed_at FROM publication_files WHERE `+where+` ORDER BY publication_id, path`, args...)
+	rows, err := d.R.QueryContext(ctx, `SELECT publication_id, path, bytes, sha256, wantable_id, outcome, discard_reason, library_path, placed_sha256, reason, removed_at, source_generation FROM publication_files WHERE `+where+` ORDER BY publication_id, path`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1039,7 +1044,7 @@ func (d *DB) publicationFilesWhere(ctx context.Context, where string, args ...an
 	for rows.Next() {
 		var f PublicationFile
 		var removed int64
-		if err := rows.Scan(&f.PublicationID, &f.Path, &f.Bytes, &f.SHA256, &f.WantableID, &f.Outcome, &f.DiscardReason, &f.LibraryPath, &f.PlacedSHA256, &f.Reason, &removed); err != nil {
+		if err := rows.Scan(&f.PublicationID, &f.Path, &f.Bytes, &f.SHA256, &f.WantableID, &f.Outcome, &f.DiscardReason, &f.LibraryPath, &f.PlacedSHA256, &f.Reason, &removed, &f.SourceGeneration); err != nil {
 			return nil, err
 		}
 		f.RemovedAt = msTime(removed)

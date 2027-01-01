@@ -27,6 +27,9 @@ func disbelievedTarget(t *testing.T, tracked bool) (*Service, domain.MediaItem, 
 		t.Fatal(err)
 	}
 	item.Runtime = 60
+	if _, err = db.W.ExecContext(ctx, `UPDATE media_items SET runtime=60 WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
 	ep, err := db.GetEpisodeID(ctx, id, 1, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +91,10 @@ func TestDisbelievedFileAtTheDestinationIsReplaceable(t *testing.T) {
 func TestDisbelievedTargetIsReMeasuredNotTakenFromTheRow(t *testing.T) {
 	t.Run("now measures plausible", func(t *testing.T) {
 		svc, item, scope, p := disbelievedTarget(t, true)
-		item.Runtime = 0 // the runtime that made it implausible is gone
+		// The runtime that made it implausible is gone.
+		if _, err := svc.db.W.ExecContext(context.Background(), `UPDATE media_items SET runtime=0 WHERE id=?`, item.ID); err != nil {
+			t.Fatal(err)
+		}
 		err := svc.validateMeasuredPlacement(context.Background(), item, scope, p, false)
 		if err == nil || !strings.Contains(err.Error(), "now measures plausible") {
 			t.Fatalf("replaced a file the bytes no longer refute: %v", err)

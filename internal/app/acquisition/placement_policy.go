@@ -64,7 +64,7 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 			continue
 		}
 		if f.Path != p.Target && scope.DeferCleanup && scope.PublishedDigests[f.Path] != "" {
-			digest, _, e := fileDigest(ctx, f.Path)
+			digest, e := s.libraryFileDigest(ctx, f.Path)
 			if e != nil {
 				return e
 			}
@@ -84,11 +84,11 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 		// A receipt for the same bytes is idempotent; it does not replace them.
 		// A tracked file already gone from disk leaves nothing to compare.
 		if f.Path == p.Target {
-			digest, _, e := fileDigest(ctx, f.Path)
+			same, e := targetHoldsPlacement(ctx, p)
 			if e != nil && !errors.Is(e, os.ErrNotExist) {
 				return e
 			}
-			if e == nil && digest == p.SHA256 {
+			if e == nil && same {
 				continue
 			}
 		}
@@ -152,6 +152,25 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 	return nil
 }
 
+// targetHoldsPlacement reports whether the destination already holds the bytes
+// p would put there. Files of different sizes do not, and the prior file p
+// recorded was settled when it was recorded; only another file of the very size
+// is read.
+func targetHoldsPlacement(ctx context.Context, p sqlite.Placement) (bool, error) {
+	info, err := os.Lstat(p.Target)
+	if err != nil {
+		return false, err
+	}
+	if info.Mode().IsRegular() && info.Size() != p.Size {
+		return false, nil
+	}
+	if placementPublishedByIdentity(p, info) {
+		return true, nil
+	}
+	digest, _, _, err := priorFileDigest(ctx, p, p.Target)
+	return err == nil && digest == p.SHA256, err
+}
+
 // authorizeDisbelievedTarget proves, from the bytes rather than the library
 // row, that the file at the destination is still the implausible file the
 // library disbelieved. The row is only a pointer: the bytes are proven to be
@@ -165,7 +184,7 @@ func authorizeDisbelievedTarget(ctx context.Context, runtime int, p sqlite.Place
 		// bytes were measured and believed may destroy anything.
 		return importNoGainf("measured payload is itself implausible or could not be measured; it cannot replace the disbelieved file at %s", p.Target)
 	}
-	digest, _, generation, err := fileDigestSnapshot(ctx, p.Target)
+	digest, _, generation, err := priorFileDigest(ctx, p, p.Target)
 	reviewed := generation != "" && (generation == p.TargetFileGeneration || (p.TargetAfterBackupGen != "" && generation == p.TargetAfterBackupGen))
 	if err != nil || digest != p.PreviousSHA256 || !reviewed {
 		return importPolicyRefusalf("disbelieved destination changed after placement preview: %s", p.Target)

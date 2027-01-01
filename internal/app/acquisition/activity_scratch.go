@@ -38,7 +38,7 @@ func (s *Service) restoreActivityPrior(ctx context.Context, p sqlite.Placement) 
 	if err != nil || !backup.Mode().IsRegular() || backup.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("the prior Library backup is unavailable or changed")
 	}
-	digest, _, err := fileDigest(ctx, p.Backup)
+	digest, _, _, err := priorFileDigest(ctx, p, p.Backup)
 	if err != nil {
 		return err
 	}

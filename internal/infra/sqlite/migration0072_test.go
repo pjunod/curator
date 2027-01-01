@@ -127,8 +127,21 @@ func TestMigration0072(t *testing.T) {
 		p.RemotePath != "/runner/pub1b" || p.Generation != "gen3" {
 		t.Fatalf("receipt 1 publication = %+v ok=%v err=%v", p, ok, err)
 	}
-	pf, err := db.ListPublicationFiles(ctx, p.ID)
-	if err != nil || len(pf) != 2 {
+	// Read as the schema was then; later migrations add columns.
+	var pf []PublicationFile
+	rows, err := db.R.QueryContext(ctx, `SELECT path, outcome, library_path, placed_sha256 FROM publication_files WHERE publication_id=? ORDER BY path`, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f PublicationFile
+		if err := rows.Scan(&f.Path, &f.Outcome, &f.LibraryPath, &f.PlacedSHA256); err != nil {
+			t.Fatal(err)
+		}
+		pf = append(pf, f)
+	}
+	if err := rows.Err(); err != nil || len(pf) != 2 {
 		t.Fatalf("files = %+v err %v", pf, err)
 	}
 	if pf[0].Path != "S01E01.mkv" || pf[0].Outcome != "placed" || pf[0].LibraryPath != "/lib/e1.mkv" || pf[0].PlacedSHA256 != "aa" {
