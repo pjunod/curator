@@ -24,7 +24,7 @@ func TestNeedsProbeAfterProberRevision(t *testing.T) {
 		want bool
 	}{
 		{"current measurement", rec(mediainfo.ProvenanceProbe, mediainfo.ProberRevision), false},
-		{"older measurement", rec(mediainfo.ProvenanceProbe, mediainfo.ProberRevision-1), true},
+		{"older measurement", rec(mediainfo.ProvenanceProbe, 2), true},
 		{"pre-revision measurement", rec(mediainfo.ProvenanceProbe, 0), true},
 		{"older implausible measurement", rec(mediainfo.ProvenanceImplausible, 0), true},
 		{"manual quality", rec(mediainfo.ProvenanceManual, 0), false},

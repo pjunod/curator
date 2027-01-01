@@ -11,23 +11,26 @@ type Tier string
 
 // Tiers, most specific first. The empty Tier means nothing is known.
 const (
-	TierUnknown   Tier = ""
-	TierDVP7FEL   Tier = "dv-p7-fel" // dual layer, full enhancement layer
-	TierDVP7MEL   Tier = "dv-p7-mel" // dual layer, minimal enhancement layer
-	TierDVP7      Tier = "dv-p7"     // dual layer, EL type not known
-	TierDVP8      Tier = "dv-p8"     // single layer with an HDR10/SDR/HLG base
-	TierDVP5      Tier = "dv-p5"     // single layer, no compatible base
-	TierDV        Tier = "dv"        // Dolby Vision, profile not known
-	TierHDR10Plus Tier = "hdr10plus"
-	TierHDR10     Tier = "hdr10"
-	TierHLG       Tier = "hlg"
-	TierSDR       Tier = "sdr"
+	TierUnknown     Tier = ""
+	TierDVP7FEL     Tier = "dv-p7-fel" // dual layer, full enhancement layer
+	TierDVP7MEL     Tier = "dv-p7-mel" // dual layer, minimal enhancement layer
+	TierDVP7        Tier = "dv-p7"     // dual layer, EL type not known
+	TierDVP8        Tier = "dv-p8"     // single layer with an HDR10/SDR/HLG base
+	TierDVP10       Tier = "dv-p10"
+	TierDVP10NoBase Tier = "dv-p10-0"
+	TierDVP10Any    Tier = "dv-p10-any"
+	TierDVP5        Tier = "dv-p5" // single layer, no compatible base
+	TierDV          Tier = "dv"    // Dolby Vision, profile not known
+	TierHDR10Plus   Tier = "hdr10plus"
+	TierHDR10       Tier = "hdr10"
+	TierHLG         Tier = "hlg"
+	TierSDR         Tier = "sdr"
 )
 
 // Tiers lists every named tier in the default preference order: the order a
 // target profile starts from when someone first asks for an HDR order.
 var Tiers = []Tier{
-	TierDVP7FEL, TierDVP7MEL, TierDVP8, TierHDR10Plus, TierHDR10, TierHLG, TierDVP5, TierSDR,
+	TierDVP7FEL, TierDVP7MEL, TierDVP8, TierDVP10, TierHDR10Plus, TierHDR10, TierHLG, TierDVP5, TierDVP10NoBase, TierSDR,
 }
 
 // Valid reports whether t is a tier a profile may name.
@@ -49,6 +52,8 @@ func (t Tier) DolbyVision() bool { return strings.HasPrefix(string(t), "dv") }
 // 0013 §5 rule that a guess never outranks a measurement).
 func (t Tier) Possible() []Tier {
 	switch t {
+	case TierDVP10Any:
+		return []Tier{TierDVP10, TierDVP10NoBase}
 	case TierDVP7:
 		return []Tier{TierDVP7FEL, TierDVP7MEL}
 	case TierDV:
@@ -68,6 +73,12 @@ func (t Tier) Label() string {
 		return "DV P7 MEL"
 	case TierDVP7:
 		return "DV P7"
+	case TierDVP10:
+		return "DV P10"
+	case TierDVP10NoBase:
+		return "DV P10.0"
+	case TierDVP10Any:
+		return "DV P10 (base unknown)"
 	case TierDVP8:
 		return "DV P8"
 	case TierDVP5:
@@ -101,11 +112,20 @@ const (
 	ELFEL  = "fel"
 )
 
+// DVBase records whether a non-Dolby Vision player can use the base.
+type DVBase string
+
+const (
+	DVBaseUnknown    DVBase = ""
+	DVBaseCompatible DVBase = "compatible"
+	DVBaseNone       DVBase = "none"
+)
+
 // Classify reduces formats and Dolby Vision facts to a tier. It serves both
 // a measurement (measured=true: no HDR format means SDR, because the probe
 // would have seen one) and a name claim (measured=false: a name that says
 // nothing about HDR says nothing).
-func Classify(formats []string, dvProfile int, elType string, measured bool) Tier {
+func Classify(formats []string, dvProfile int, elType string, base DVBase, measured bool) Tier {
 	has := func(f string) bool {
 		for _, x := range formats {
 			if x == f {
@@ -117,6 +137,14 @@ func Classify(formats []string, dvProfile int, elType string, measured bool) Tie
 	switch {
 	case has(FormatDV) || dvProfile > 0:
 		switch dvProfile {
+		case 10:
+			switch base {
+			case DVBaseNone:
+				return TierDVP10NoBase
+			case DVBaseCompatible:
+				return TierDVP10
+			}
+			return TierDVP10Any
 		case 7:
 			switch elType {
 			case ELFEL:
@@ -167,7 +195,7 @@ func (c Claim) Tier() Tier {
 	if c.SDR && len(c.Formats) == 0 {
 		return TierSDR
 	}
-	return Classify(c.Formats, c.DVProfile, c.ELType, false)
+	return Classify(c.Formats, c.DVProfile, c.ELType, DVBaseUnknown, false)
 }
 
 // Evidence is a tier together with how it is known, which is what ranking

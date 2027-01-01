@@ -27,7 +27,7 @@ func TestClassify(t *testing.T) {
 		{"a silent name is unknown", nil, 0, "", false, TierUnknown},
 	}
 	for _, tc := range cases {
-		if got := Classify(tc.formats, tc.profile, tc.el, tc.measured); got != tc.want {
+		if got := Classify(tc.formats, tc.profile, tc.el, DVBaseUnknown, tc.measured); got != tc.want {
 			t.Errorf("%s: Classify = %q, want %q", tc.name, got, tc.want)
 		}
 	}
