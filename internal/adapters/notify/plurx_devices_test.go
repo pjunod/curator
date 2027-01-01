@@ -21,9 +21,9 @@ func TestPlurxPlaybackDevices(t *testing.T) {
 		case "Bearer plx_reader":
 			_, _ = w.Write([]byte(`{"devices":[{"id":"abcd1234","user":"paul","device":"Living room","client":"linux-player",
 				"last_seen_at":1795560000,"recorded_at":1795560000,
-				"hdr":{"dolby_vision":true,"dv_profiles":[5,7,8],"fel":true,"profile5":true,"hdr10":true,"hlg":true,"hdr10plus":null}},
+				"hdr":{"dolby_vision":true,"dv_profiles":[5,7,8,10],"fel":true,"profile5":true,"hdr10":true,"hlg":true,"hdr10plus":null}},
 				{"id":"ef567890","user":"paul","device":null,"client":"web","last_seen_at":1,"recorded_at":1,
-				"hdr":{"dolby_vision":false,"dv_profiles":[],"fel":false,"profile5":false,"hdr10":true,"hlg":false,"hdr10plus":null}}]}`))
+				"hdr":{"dolby_vision":false,"dv_profiles":[10],"fel":false,"profile5":false,"hdr10":true,"hlg":false,"hdr10plus":null}},{"id":"legacy","hdr":{"dolby_vision":true}}]}`))
 		default:
 			w.WriteHeader(http.StatusForbidden)
 		}
@@ -34,15 +34,15 @@ func TestPlurxPlaybackDevices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(devices) != 2 {
+	if len(devices) != 3 || devices[2].Caps.Profile10 {
 		t.Fatalf("devices = %+v", devices)
 	}
 	lr := devices[0]
 	if lr.Device != "Living room" || lr.Client != "linux-player" || !lr.Caps.DolbyVision || !lr.Caps.FEL ||
-		!lr.Caps.Profile5 || !lr.Caps.HDR10 || !lr.Caps.HLG || lr.Caps.HDR10Plus {
+		!lr.Caps.Profile10 || !lr.Caps.Profile5 || !lr.Caps.HDR10 || !lr.Caps.HLG || lr.Caps.HDR10Plus {
 		t.Errorf("living room = %+v", lr)
 	}
-	if web := devices[1]; web.Device != "" || web.Caps.DolbyVision || !web.Caps.HDR10 {
+	if web := devices[1]; web.Device != "" || web.Caps.DolbyVision || web.Caps.Profile10 || !web.Caps.HDR10 {
 		t.Errorf("web = %+v", web)
 	}
 

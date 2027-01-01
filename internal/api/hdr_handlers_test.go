@@ -19,6 +19,15 @@ func TestHDRTiersListTheVocabulary(t *testing.T) {
 	e := newAPIEnv(t)
 	var tiers []apigen.HDRTierOption
 	e.get(t, "/api/v1/hdr-tiers").expect(t, http.StatusOK).into(t, &tiers)
+	want := []apigen.HDRTier{"dv-p7-fel", "dv-p7-mel", "dv-p8", "dv-p10", "hdr10plus", "hdr10", "hlg", "dv-p5", "dv-p10-0", "sdr"}
+	if len(tiers) != len(want) {
+		t.Fatal(tiers)
+	}
+	for i, tier := range tiers {
+		if tier.Tier != want[i] {
+			t.Fatal(tiers)
+		}
+	}
 	if len(tiers) != len(hdr.Tiers) || tiers[0].Tier != apigen.HDRTier(hdr.TierDVP7FEL) || tiers[0].Label != "DV P7 FEL" {
 		t.Fatalf("tiers = %+v", tiers)
 	}
@@ -29,7 +38,7 @@ func TestHDRTiersListTheVocabulary(t *testing.T) {
 func TestProfileHDRPolicyRoundTripsAndIsValidated(t *testing.T) {
 	e := newAPIEnv(t)
 	body := `{"name":"UHD","target":{"source":"remux","resolution":2160},
-	  "hdrOrder":["dv-p7-fel","dv-p7-mel","dv-p8","hdr10"],"hdrReject":["dv-p5"],
+	  "hdrOrder":["dv-p7-fel","dv-p7-mel","dv-p8","dv-p10","hdr10"],"hdrReject":["dv-p5","dv-p10-0"],
 	  "hdrTies":[["dv-p7-fel","dv-p7-mel"]],
 	  "preflight":{"top":3,"bytes":1048576,"skipUnreadable":true}}`
 	e.put(t, "/api/v1/profiles/1", body).expect(t, http.StatusOK)
@@ -41,7 +50,7 @@ func TestProfileHDRPolicyRoundTripsAndIsValidated(t *testing.T) {
 			p = x
 		}
 	}
-	if p.HdrOrder == nil || len(*p.HdrOrder) != 4 || p.HdrReject == nil || (*p.HdrReject)[0] != "dv-p5" {
+	if p.HdrOrder == nil || len(*p.HdrOrder) != 5 || (*p.HdrOrder)[3] != "dv-p10" || p.HdrReject == nil || len(*p.HdrReject) != 2 || (*p.HdrReject)[1] != "dv-p10-0" || (*p.HdrReject)[0] != "dv-p5" {
 		t.Fatalf("order/reject = %v / %v", p.HdrOrder, p.HdrReject)
 	}
 	if p.HdrTies == nil || len(*p.HdrTies) != 1 || len((*p.HdrTies)[0]) != 2 {
@@ -50,11 +59,12 @@ func TestProfileHDRPolicyRoundTripsAndIsValidated(t *testing.T) {
 	if p.Preflight == nil || *p.Preflight.Top != 3 || *p.Preflight.Bytes != 1<<20 || !*p.Preflight.SkipUnreadable {
 		t.Fatalf("preflight = %+v", p.Preflight)
 	}
-	if !strings.Contains(p.Sentence, "prefers DV P7 FEL = DV P7 MEL › DV P8 › HDR10; never DV P5") {
+	if !strings.Contains(p.Sentence, "prefers DV P7 FEL = DV P7 MEL › DV P8 › DV P10 › HDR10; never DV P5, DV P10.0") {
 		t.Errorf("sentence = %q", p.Sentence)
 	}
 
 	for name, bad := range map[string]string{
+		"unknown AV1 base":    `"hdrOrder":["dv-p10-any"]`,
 		"unknown tier":        `"hdrOrder":["dv-p9"]`,
 		"tier twice":          `"hdrOrder":["hdr10","hdr10"]`,
 		"tie of one":          `"hdrOrder":["hdr10"],"hdrTies":[["hdr10"]]`,
@@ -101,7 +111,7 @@ func TestHDRDevicesDeriveEachDevicesOrder(t *testing.T) {
 		case "cinema":
 			return deviceSource{devices: []ports.PlaybackDevice{{
 				ID: "a1b2", User: "paul", Device: "Living room TV", Client: "plurx tvOS", LastSeen: 1,
-				Caps: hdr.DeviceCaps{DolbyVision: true, HDR10: true},
+				Caps: hdr.DeviceCaps{DolbyVision: true, Profile10: true, HDR10: true},
 			}}}
 		case "offline":
 			return deviceSource{err: errors.New("connection refused")}
@@ -114,7 +124,7 @@ func TestHDRDevicesDeriveEachDevicesOrder(t *testing.T) {
 		t.Fatalf("devices = %+v errors = %+v", out.Devices, out.Errors)
 	}
 	d := out.Devices[0]
-	if d.Device != "Living room TV" || !d.DolbyVision || d.Fel || len(d.HdrOrder) == 0 || len(d.HdrTies) == 0 {
+	if d.Device != "Living room TV" || !d.DolbyVision || !d.Profile10 || d.Fel || len(d.HdrOrder) == 0 || len(d.HdrTies) == 0 {
 		t.Errorf("device = %+v; a DV device without FEL ties FEL with MEL", d)
 	}
 	if !containsTier(d.HdrReject, hdr.TierDVP5) {
@@ -154,5 +164,14 @@ func TestHDREvidenceDTOs(t *testing.T) {
 	}
 	if probeEvidenceDTO(nil) != nil || dolbyVisionDTO(mediainfo.Info{}) != nil {
 		t.Error("absent evidence rendered")
+	}
+}
+
+func TestDolbyVisionRPUBase(t *testing.T) {
+	for _, base := range []string{"", "none", "compatible"} {
+		d := dolbyVisionDTO(mediainfo.Info{Video: &mediainfo.VideoInfo{DoVi: &mediainfo.DoViInfo{Profile: 10, RPUBase: base}}})
+		if (d.RpuBase == nil) != (base == "") || (d.RpuBase != nil && string(*d.RpuBase) != base) {
+			t.Fatal(d)
+		}
 	}
 }

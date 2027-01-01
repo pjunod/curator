@@ -37,7 +37,7 @@ func TestFirstVideoFrameInsideABlockGroup(t *testing.T) {
 	cluster := append(audioGroup, videoGroup...)
 
 	c := newCursor(bytes.NewReader(cluster), int64(len(cluster)), 1<<20)
-	f := scanFirstVideoBlock(c, 0, int64(len(cluster)), mkvVideoTrack{number: 1, hevc: true, lengthSize: 4})
+	f := scanFirstVideoBlock(c, 0, int64(len(cluster)), mkvVideoTrack{number: 1, codec: "hevc", lengthSize: 4})
 	if f.rpu == nil || f.rpu.Profile != 8 {
 		t.Fatalf("frame facts = %+v, want the profile 8 RPU from the BlockGroup", f)
 	}
@@ -45,7 +45,7 @@ func TestFirstVideoFrameInsideABlockGroup(t *testing.T) {
 	// A BlockGroup holding no Block, then the end of the cluster: nothing.
 	empty := ebmlElement(idBlockGroup, ebmlElement(0xFB, []byte{0x00}))
 	c = newCursor(bytes.NewReader(empty), int64(len(empty)), 1<<20)
-	if f := scanFirstVideoBlock(c, 0, int64(len(empty)), mkvVideoTrack{number: 1, hevc: true, lengthSize: 4}); f.rpu != nil {
+	if f := scanFirstVideoBlock(c, 0, int64(len(empty)), mkvVideoTrack{number: 1, codec: "hevc", lengthSize: 4}); f.rpu != nil {
 		t.Errorf("frame facts from an empty BlockGroup = %+v", f)
 	}
 }

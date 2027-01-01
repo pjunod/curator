@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/pjunod/monarr/internal/domain/hdr"
@@ -21,6 +22,7 @@ type plurxDevices struct {
 		Client     *string `json:"client"`
 		LastSeenAt int64   `json:"last_seen_at"`
 		HDR        struct {
+			DVProfiles  []int `json:"dv_profiles"`
 			DolbyVision bool  `json:"dolby_vision"`
 			FEL         bool  `json:"fel"`
 			Profile5    bool  `json:"profile5"`
@@ -73,7 +75,8 @@ func (p *Plurx) PlaybackDevices(ctx context.Context) ([]ports.PlaybackDevice, er
 		}
 		dev.Caps = hdr.DeviceCaps{
 			Name: dev.Device, DolbyVision: d.HDR.DolbyVision, FEL: d.HDR.FEL,
-			Profile5: d.HDR.Profile5, HDR10: d.HDR.HDR10, HLG: d.HDR.HLG,
+			Profile10: d.HDR.DolbyVision && slices.Contains(d.HDR.DVProfiles, 10),
+			Profile5:  d.HDR.Profile5, HDR10: d.HDR.HDR10, HLG: d.HDR.HLG,
 			// Unknown is read as "renders the static HDR10 base", which is
 			// what a device that never claimed HDR10+ does.
 			HDR10Plus: d.HDR.HDR10Plus != nil && *d.HDR.HDR10Plus,

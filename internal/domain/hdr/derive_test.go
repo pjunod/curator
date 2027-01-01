@@ -14,19 +14,20 @@ func TestDerive(t *testing.T) {
 		reject []Tier
 	}{
 		{
-			// Decodes everything: the full order, nothing tied, nothing refused.
+			// Decodes everything: the full order, single-layer DV tied, nothing refused.
 			name:  "full FEL player",
-			caps:  DeviceCaps{DolbyVision: true, FEL: true, Profile5: true, HDR10Plus: true, HDR10: true, HLG: true},
-			order: []Tier{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierDVP5, TierHDR10Plus, TierHDR10, TierHLG},
-			ties:  [][]Tier{{TierDVP7MEL, TierDVP8, TierDVP5}},
+			caps:  DeviceCaps{DolbyVision: true, FEL: true, Profile10: true, Profile5: true, HDR10Plus: true, HDR10: true, HLG: true},
+			order: []Tier{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierDVP10, TierDVP5, TierDVP10NoBase, TierHDR10Plus, TierHDR10, TierHLG},
+			ties:  [][]Tier{{TierDVP7MEL, TierDVP8, TierDVP10, TierDVP5, TierDVP10NoBase}},
 		},
 		{
 			// Drops the EL: FEL, MEL and 8.1 are one picture; HDR10+ falls
 			// back to its static base.
-			name:  "DV TV without FEL or HDR10+",
-			caps:  DeviceCaps{DolbyVision: true, Profile5: true, HDR10: true, HLG: true},
-			order: []Tier{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierDVP5, TierHDR10Plus, TierHDR10, TierHLG},
-			ties:  [][]Tier{{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierDVP5}, {TierHDR10Plus, TierHDR10}},
+			name:   "DV TV without FEL or HDR10+",
+			caps:   DeviceCaps{DolbyVision: true, Profile5: true, HDR10: true, HLG: true},
+			order:  []Tier{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierDVP5, TierDVP10, TierHDR10Plus, TierHDR10, TierHLG},
+			ties:   [][]Tier{{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierDVP5}, {TierDVP10, TierHDR10Plus, TierHDR10}},
+			reject: []Tier{TierDVP10NoBase},
 		},
 		{
 			// A browser with HDR10 only: every Dolby Vision tier with a base
@@ -34,9 +35,9 @@ func TestDerive(t *testing.T) {
 			// it shows as SDR, so the two are one picture.
 			name:   "HDR10 browser",
 			caps:   DeviceCaps{HDR10: true},
-			order:  []Tier{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierHDR10Plus, TierHDR10, TierHLG, TierSDR},
-			ties:   [][]Tier{{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierHDR10Plus, TierHDR10}, {TierHLG, TierSDR}},
-			reject: []Tier{TierDVP5},
+			order:  []Tier{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierDVP10, TierHDR10Plus, TierHDR10, TierHLG, TierSDR},
+			ties:   [][]Tier{{TierDVP7FEL, TierDVP7MEL, TierDVP8, TierDVP10, TierHDR10Plus, TierHDR10}, {TierHLG, TierSDR}},
+			reject: []Tier{TierDVP5, TierDVP10NoBase},
 		},
 	}
 	for _, tc := range cases {
@@ -59,7 +60,7 @@ func TestDeriveForAnSDRScreen(t *testing.T) {
 	if order[len(order)-1] != TierSDR {
 		t.Errorf("order %v: SDR should tie with the tiers the screen shows as SDR", order)
 	}
-	if len(reject) != 1 || reject[0] != TierDVP5 {
+	if !reflect.DeepEqual(reject, []Tier{TierDVP5, TierDVP10NoBase}) {
 		t.Errorf("reject = %v", reject)
 	}
 }

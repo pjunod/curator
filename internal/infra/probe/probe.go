@@ -132,6 +132,7 @@ type ffprobeOutput struct {
 		Width         int    `json:"width"`
 		Height        int    `json:"height"`
 		BitsPerRaw    string `json:"bits_per_raw_sample"`
+		PixelFormat   string `json:"pix_fmt"`
 		ColorTransfer string `json:"color_transfer"`
 		FieldOrder    string `json:"field_order"`
 		Channels      int    `json:"channels"`
@@ -254,6 +255,16 @@ func ParseFFprobe(raw []byte, size int64) (mediainfo.Info, error) {
 				v.BitDepth = d
 			} else {
 				v.BitDepth = 8
+				// libdav1d reports AV1 bit depth via the decoded pixel format
+				// (e.g. yuv420p10le) and omits bits_per_raw_sample.
+				if v.Codec == "av1" {
+					switch {
+					case strings.HasSuffix(st.PixelFormat, "10le"), strings.HasSuffix(st.PixelFormat, "10be"):
+						v.BitDepth = 10
+					case strings.HasSuffix(st.PixelFormat, "12le"), strings.HasSuffix(st.PixelFormat, "12be"):
+						v.BitDepth = 12
+					}
+				}
 			}
 			switch st.ColorTransfer {
 			case "smpte2084":

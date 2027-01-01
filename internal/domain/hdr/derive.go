@@ -12,6 +12,8 @@ type DeviceCaps struct {
 	FEL bool
 	// Profile5: it plays profile 5 correctly (no HDR10 base to fall back to).
 	Profile5 bool
+	// Profile10 renders Dolby Vision carried in AV1.
+	Profile10 bool
 	// HDR10Plus: it renders HDR10+ dynamic metadata rather than the static
 	// HDR10 base under it.
 	HDR10Plus bool
@@ -42,6 +44,14 @@ func (c DeviceCaps) render(t Tier) rendering {
 		return c.dvOrBase()
 	case TierDVP7MEL, TierDVP8:
 		return c.dvOrBase()
+	case TierDVP10, TierDVP10NoBase:
+		if c.DolbyVision && c.Profile10 {
+			return renderDV
+		}
+		if t == TierDVP10NoBase {
+			return renderBroken
+		}
+		return c.hdr10OrSDR()
 	case TierDVP5:
 		if c.DolbyVision && c.Profile5 {
 			return renderDV

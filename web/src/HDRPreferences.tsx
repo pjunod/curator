@@ -18,13 +18,15 @@ export const TIER_NOTES: Partial<Record<HDRTier, string>> = {
   hdr10plus: 'Dynamic metadata, no Dolby Vision',
   hdr10: 'Static metadata',
   hlg: 'Broadcast HDR',
+  'dv-p10': 'AV1 Dolby Vision with an HDR10, SDR or HLG fallback',
+  'dv-p10-0': 'AV1, no fallback: wrong colours without Dolby Vision',
   'dv-p5': 'No HDR10 fallback: wrong colours without Dolby Vision',
   sdr: 'No HDR',
 }
 
 /** The order a new HDR preference starts from: the rendered "UHD Reference". */
 export const SUGGESTED_ORDER: HDRTier[] = ['dv-p7-fel', 'dv-p7-mel', 'dv-p8', 'hdr10plus', 'hdr10']
-export const SUGGESTED_REJECT: HDRTier[] = ['dv-p5']
+export const SUGGESTED_REJECT: HDRTier[] = ['dv-p5', 'dv-p10-0']
 
 export interface HDRDraft {
   hdrOrder: HDRTier[]
@@ -232,7 +234,7 @@ function DeviceDerivation(props: { options: HDRTierOption[]; onApply: (d: Pick<H
   // The panel opens under the button: bring it into view and focus it (CLAUDE.md §5).
   useLayoutEffect(() => {
     if (open) {
-      panel.current?.scrollIntoView({ block: 'nearest' })
+      panel.current?.scrollIntoView({ block: 'start' })
       panel.current?.focus({ preventScroll: true })
     }
   }, [open])
@@ -281,6 +283,7 @@ function DeviceDerivation(props: { options: HDRTierOption[]; onApply: (d: Pick<H
           <div className="hdr-device-facts">
             <span className="muted">P7 FEL</span><span>{yes(d.fel, 'EL decoded', d.dolbyVision ? 'EL dropped' : 'base layer')}</span>
             <span className="muted">P7 MEL / 8.1</span><span>{yes(d.dolbyVision, 'Dolby Vision', 'HDR10 base')}</span>
+            <span className="muted">P10 (AV1)</span><span>{yes(d.profile10, 'Dolby Vision', 'Base layer · 10.0 rejected')}</span>
             <span className="muted">P5</span><span>{yes(d.profile5, 'Yes', 'Wrong colours: rejected')}</span>
             <span className="muted">HDR10+</span><span>{yes(d.hdr10plus, 'Dynamic', 'Static fallback')}</span>
           </div>

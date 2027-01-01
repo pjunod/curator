@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/pjunod/monarr/internal/domain/hdr"
 	"github.com/pjunod/monarr/internal/domain/mediainfo"
 )
 
@@ -30,6 +31,7 @@ type probeCase struct {
 	height     int
 	bitDepth   int
 	hdr        []string
+	hdrTier    hdr.Tier
 	interlaced bool
 	audio      []mediainfo.AudioInfo
 	durationMS int64
@@ -199,6 +201,60 @@ var corpus = []probeCase{
 		durationMS: 40, bitrate: 1263, tier: 480,
 		summary: "480p · HEVC 10-bit · HDR10 · HDR10+ · 1.3 Mbps",
 	},
+	// Whole one-frame AV1 transcodes of the HEVC fixtures above.
+	{
+		file: "mkv-64p-av1-dv-p101.mkv", size: 971,
+		container: "mkv", codec: "av1", width: 64, height: 64, bitDepth: 10,
+		hdr: []string{mediainfo.DV, mediainfo.HDR10}, hdrTier: hdr.TierDVP10,
+		durationMS: 42, bitrate: 184, tier: 480,
+		summary: "480p · AV1 10-bit · DV 10.1 · HDR10 · 184 kbps",
+		dovi: &mediainfo.DoViInfo{
+			Profile: 10, Level: 1, RPU: true, BL: true, BLCompatID: 1,
+			ELType: "none", CMVersion: "4.0", MasteringMaxNits: 1000, Source: mediainfo.DoViFromRPU,
+		},
+	},
+	{
+		file: "mp4-64p-av1-dv-p101.mp4", size: 1109,
+		container: "mp4", codec: "av1", width: 64, height: 64, bitDepth: 10,
+		hdr: []string{mediainfo.DV, mediainfo.HDR10}, hdrTier: hdr.TierDVP10,
+		durationMS: 41, bitrate: 216, tier: 480,
+		summary: "480p · AV1 10-bit · DV 10.1 · HDR10 · 216 kbps",
+		dovi: &mediainfo.DoViInfo{
+			Profile: 10, Level: 1, RPU: true, BL: true, BLCompatID: 1,
+			ELType: "none", CMVersion: "4.0", MasteringMaxNits: 1000, Source: mediainfo.DoViFromRPU,
+		},
+	},
+	{
+		// The scaled P5 RPU is full-range. FFmpeg writes a 10.1 record,
+		// so the generator corrects just its compatibility nibble to 0.
+		file: "mp4-64p-av1-dv-p100.mp4", size: 1265,
+		container: "mp4", codec: "av1", width: 64, height: 64, bitDepth: 10,
+		hdr: []string{mediainfo.DV, mediainfo.HDR10}, hdrTier: hdr.TierDVP10NoBase,
+		durationMS: 42, bitrate: 240, tier: 480,
+		summary: "480p · AV1 10-bit · DV 10.0 · HDR10 · 240 kbps",
+		dovi: &mediainfo.DoViInfo{
+			Profile: 10, Level: 1, RPU: true, BL: true, BLCompatID: 0,
+			ELType: "none", CMVersion: "4.0", MasteringMaxNits: 1000, Source: mediainfo.DoViFromRPU,
+		},
+	},
+	{
+		file: "mkv-64p-av1-dv-p104.mkv", size: 971,
+		container: "mkv", codec: "av1", width: 64, height: 64, bitDepth: 10,
+		hdr: []string{mediainfo.DV, mediainfo.HLG}, hdrTier: hdr.TierDVP10,
+		durationMS: 42, bitrate: 184, tier: 480,
+		summary: "480p · AV1 10-bit · DV 10.4 · HLG · 184 kbps",
+		dovi: &mediainfo.DoViInfo{
+			Profile: 10, Level: 1, RPU: true, BL: true, BLCompatID: 4,
+			ELType: "none", CMVersion: "4.0", MasteringMaxNits: 1000, Source: mediainfo.DoViFromRPU,
+		},
+	},
+	{
+		file: "mkv-64p-av1-hdr10plus.mkv", size: 1973,
+		container: "mkv", codec: "av1", width: 64, height: 64, bitDepth: 10,
+		hdr: []string{mediainfo.HDR10, mediainfo.HDR10Plus}, hdrTier: hdr.TierHDR10Plus,
+		durationMS: 40, bitrate: 394, tier: 480,
+		summary: "480p · AV1 10-bit · HDR10 · HDR10+ · 394 kbps",
+	},
 }
 
 func TestProbeCorpus(t *testing.T) {
@@ -227,6 +283,9 @@ func TestProbeCorpus(t *testing.T) {
 			}
 			if !equalStrings(v.HDR, tc.hdr) {
 				t.Errorf("hdr = %v, want %v", v.HDR, tc.hdr)
+			}
+			if tc.hdrTier != hdr.TierUnknown && info.HDRTier() != tc.hdrTier {
+				t.Errorf("HDR tier = %q, want %q", info.HDRTier(), tc.hdrTier)
 			}
 			if v.Interlaced != tc.interlaced {
 				t.Errorf("interlaced = %v, want %v", v.Interlaced, tc.interlaced)

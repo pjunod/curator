@@ -327,7 +327,7 @@ func TestTailParseFFprobeRejectsUnusableOutput(t *testing.T) {
 
 // The two probers must not drift (ADR 0031 §2). For each Dolby Vision and
 // HDR10+ fixture, the committed ffprobe output (captured with -show_streams
-// -show_format -show_frames -read_intervals %+#1, ffprobe 9.0.2) mapped by
+// -show_format -show_frames -read_intervals %+#1, ffprobe 9.0.2 for HEVC, 9.1 for AV1) mapped by
 // ParseFFprobe has to agree with the native walker on everything ffprobe
 // reports. ffprobe does not print the RPU's CM version or level 6 block, so
 // those are the only fields the native path may know alone.
@@ -338,6 +338,11 @@ func TestTailFFprobeAndNativeAgreeOnDolbyVision(t *testing.T) {
 		"mp4-2160p-hevc-dv-p5.mp4",
 		"mp4-64p-hevc-dv-p81.mp4",
 		"mkv-64p-hevc-hdr10plus.mkv",
+		"mkv-64p-av1-dv-p101.mkv",
+		"mp4-64p-av1-dv-p101.mp4",
+		"mp4-64p-av1-dv-p100.mp4",
+		"mkv-64p-av1-dv-p104.mkv",
+		"mkv-64p-av1-hdr10plus.mkv",
 	} {
 		t.Run(name, func(t *testing.T) {
 			native, err := probe.NativeFile(corpusFile(t, name))
@@ -351,6 +356,9 @@ func TestTailFFprobeAndNativeAgreeOnDolbyVision(t *testing.T) {
 			ext, err := probe.ParseFFprobe(raw, native.SizeBytes)
 			if err != nil {
 				t.Fatalf("ffprobe mapping: %v", err)
+			}
+			if native.Video.Codec == "av1" && (ext.Video.Codec != native.Video.Codec || ext.Video.BitDepth != native.Video.BitDepth || ext.HDRTier() != native.HDRTier()) {
+				t.Errorf("AV1: ffprobe %+v (%s), native %+v (%s)", ext.Video, ext.HDRTier(), native.Video, native.HDRTier())
 			}
 			if strings.Join(ext.Video.HDR, ",") != strings.Join(native.Video.HDR, ",") {
 				t.Errorf("hdr: ffprobe %v, native %v", ext.Video.HDR, native.Video.HDR)

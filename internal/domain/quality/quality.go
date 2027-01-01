@@ -361,6 +361,14 @@ func (p Profile) tierRank(t hdr.Tier) int {
 // (ADR 0013 §5) reads a partly-known tier on disk at its best, while a release
 // being judged is read at its worst.
 func (p Profile) heldRank(t hdr.Tier) int {
+	// A saved order with no AV1 DV preference must not turn a held
+	// file into an upgrade target when its measurement becomes more precise.
+	switch t {
+	case hdr.TierDVP10, hdr.TierDVP10NoBase, hdr.TierDVP10Any:
+		if !slices.Contains(p.HDROrder, hdr.TierDVP10) && !slices.Contains(p.HDROrder, hdr.TierDVP10NoBase) {
+			return 0
+		}
+	}
 	_, best := p.hdrRankRange(t)
 	return best
 }

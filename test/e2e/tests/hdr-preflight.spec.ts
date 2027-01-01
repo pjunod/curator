@@ -34,6 +34,23 @@ const releases = [
     match: { version: 1, matched: true, reason: 'Canonical title and year match.' },
     probe: { status: 'unavailable', reason: 'encrypted', detail: 'Title.part1.rar is password-protected' },
   },
+  {
+    title: 'Title.2021.2160p.WEB-DL.DV.HDR10.AV1-GRP',
+    downloadUrl: 'https://indexer.example/c', indexer: 'idx', protocol: 'usenet',
+    size: 14 * 1024 ** 3, seeders: 0, age: '2d', quality: 'WEB-DL 2160p', score: 0,
+    accepted: true, isUpgrade: false, rejections: [], candidateToken: 'c',
+    match: { version: 1, matched: true, reason: 'Canonical title and year match.' },
+    hdr: { tier: 'dv-p10-any', label: 'DV P10 (base unknown)', dvProfile: 10, confidence: 'high', measured: false },
+    measuredHdr: { tier: 'dv-p10', label: 'DV 10.1', dvProfile: 10, elType: 'none', measured: true },
+    probe: {
+      ...probe,
+      facts: '2160p · AV1 10-bit · DV 10.1 · HDR10', tier: 'dv-p10',
+      dolbyVision: {
+        profile: 10, level: 6, rpu: true, el: false, bl: true, blCompatId: 1, elType: 'none',
+        cmVersion: '4.0', source: 'rpu', label: 'DV 10.1',
+      },
+    },
+  },
 ]
 
 for (const width of [390, 1280]) {
@@ -50,7 +67,7 @@ for (const width of [390, 1280]) {
     await expect(page.getByTestId('disc-master')).toHaveText('FEL on disc')
     await page.getByRole('button', { name: 'Interactive search', exact: true }).click()
     const panel = page.locator('.release-search')
-    await expect(panel.getByTestId('probe-summary')).toContainText('top 2 probed')
+    await expect(panel.getByTestId('probe-summary')).toContainText('top 3 probed')
 
     const rows = panel.locator('tbody tr')
     await expect(rows.first().locator('.hdr-badge.claim')).toHaveText('DV P7?')
@@ -67,6 +84,22 @@ for (const width of [390, 1280]) {
     await page.keyboard.press('Escape')
     await expect(evidence).toHaveCount(0)
     await expect(measured).toBeFocused()
+
+    const av1 = rows.filter({ hasText: 'WEB-DL.DV.HDR10.AV1' })
+    await expect(av1.locator('.hdr-badge.claim')).toHaveText('DV P10 (base unknown)?')
+    const profile10 = av1.getByRole('button', { name: 'DV 10.1', exact: true })
+    await profile10.scrollIntoViewIfNeeded()
+    await expect(profile10).toBeInViewport({ ratio: 1 })
+    await profile10.click()
+    await expect(evidence).toBeInViewport({ ratio: 1 })
+    await expect(evidence).toBeFocused()
+    await expect(evidence.locator('.probe-evidence-head strong')).toHaveText('DV 10.1')
+    await expect(evidence).toContainText('AV1 10-bit')
+    await expect(evidence).toContainText('HDR10 (1)')
+    await expect(evidence).toContainText('none (single layer)')
+    await page.keyboard.press('Escape')
+    await expect(evidence).toHaveCount(0)
+    await expect(profile10).toBeFocused()
 
     const refused = rows.nth(1).getByRole('button', { name: /Can't peek · encrypted/ })
     await refused.click()

@@ -27,7 +27,7 @@ func TestClassify(t *testing.T) {
 		{"a silent name is unknown", nil, 0, "", false, TierUnknown},
 	}
 	for _, tc := range cases {
-		if got := Classify(tc.formats, tc.profile, tc.el, tc.measured); got != tc.want {
+		if got := Classify(tc.formats, tc.profile, tc.el, DVBaseUnknown, tc.measured); got != tc.want {
 			t.Errorf("%s: Classify = %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -62,5 +62,25 @@ func TestClaimTier(t *testing.T) {
 	}
 	if got := (Claim{}).Tier(); got != TierUnknown {
 		t.Errorf("empty claim = %q", got)
+	}
+}
+
+func TestProfile10(t *testing.T) {
+	for _, tc := range []struct {
+		base  DVBase
+		tier  Tier
+		label string
+	}{
+		{DVBaseUnknown, TierDVP10Any, "DV P10 (base unknown)"}, {DVBaseCompatible, TierDVP10, "DV P10"}, {DVBaseNone, TierDVP10NoBase, "DV P10.0"},
+	} {
+		if Classify(nil, 10, "", tc.base, true) != tc.tier || tc.tier.Label() != tc.label || tc.tier.Valid() != (tc.base != DVBaseUnknown) {
+			t.Error(tc)
+		}
+		if Classify(nil, 8, "", tc.base, true) != TierDVP8 {
+			t.Fatal(tc)
+		}
+	}
+	if !reflect.DeepEqual(TierDVP10Any.Possible(), []Tier{TierDVP10, TierDVP10NoBase}) {
+		t.Fatal(TierDVP10Any.Possible())
 	}
 }

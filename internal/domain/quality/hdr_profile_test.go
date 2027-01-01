@@ -250,3 +250,22 @@ func TestSDRRulesDoNotCycle(t *testing.T) {
 		t.Error("an unnamed Remux should still be grabbed on its name")
 	}
 }
+
+func TestProfile10Policy(t *testing.T) {
+	p := uhdReference()
+	for _, tier := range []hdr.Tier{hdr.TierDVP10, hdr.TierDVP10NoBase, hdr.TierDVP10Any} {
+		if !p.HDRMet(tier) || !p.HeldAboveSDR(tier) || p.HDRImproves(tier, hdr.TierHDR10) || p.HDRRank(tier) != len(p.HDROrder) {
+			t.Fatal(tier)
+		}
+	}
+	p.HDROrder = append([]hdr.Tier{hdr.TierDVP10}, p.HDROrder...)
+	p.HDRReject = []hdr.Tier{hdr.TierDVP10NoBase}
+	anyBase := hdr.Evidence{Tier: hdr.TierDVP10Any, Confidence: hdr.ConfidenceHigh}
+	if p.HDRRank(anyBase.Tier) != len(p.HDROrder) || !p.HDRAcceptable(anyBase) || p.HDRAcceptable(hdr.Measure(hdr.TierDVP10NoBase)) || p.HDRMet(hdr.TierDVP10NoBase) {
+		t.Fatal("expected only measured 10.0 refused and replaceable")
+	}
+	p.HDRReject = append(p.HDRReject, hdr.TierDVP10)
+	if p.HDRAcceptable(anyBase) {
+		t.Fatal("all possibilities refused")
+	}
+}

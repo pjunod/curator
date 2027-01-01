@@ -68,14 +68,19 @@ func probeMP4(r io.ReaderAt, size int64) (Info, error) {
 	}
 	if info.Video != nil {
 		var f frameFacts
-		if info.Video.Codec == "hevc" && vt.lengthSize > 0 {
+		if info.Video.Codec == "av1" || (info.Video.Codec == "hevc" && vt.lengthSize > 0) {
 			if vt.sampleSize == 0 && vt.trackID > 0 {
 				// A fragmented file keeps its samples in moof/mdat pairs and
 				// leaves the moov sample tables empty.
 				vt.sampleOffset, vt.sampleSize = firstFragmentSample(c, afterMoov, vt.trackID)
 			}
 			if vt.sampleSize > 0 {
-				f = scanAccessUnit(c, vt.sampleOffset, vt.sampleOffset+vt.sampleSize, vt.lengthSize)
+				end := vt.sampleOffset + vt.sampleSize
+				if info.Video.Codec == "av1" {
+					f = scanTemporalUnit(c, vt.sampleOffset, end)
+				} else {
+					f = scanAccessUnit(c, vt.sampleOffset, end, vt.lengthSize)
+				}
 			}
 		}
 		applyFrameFacts(info.Video, vt.cfg, f)

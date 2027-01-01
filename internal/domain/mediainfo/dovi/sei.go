@@ -42,9 +42,7 @@ func IsHDR10Plus(nal []byte) bool {
 			return false
 		}
 		p := b[i : i+psize]
-		if ptype == 4 && len(p) >= 6 &&
-			p[0] == 0xB5 && p[1] == 0x00 && p[2] == 0x3C &&
-			p[3] == 0x00 && p[4] == 0x01 && p[5] == 0x04 {
+		if ptype == 4 && IsHDR10PlusT35(p) {
 			return true
 		}
 		i += psize

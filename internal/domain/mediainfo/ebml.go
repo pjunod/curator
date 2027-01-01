@@ -75,7 +75,7 @@ const (
 // enough to find the video track's first frame and to decode it.
 type mkvVideoTrack struct {
 	number     uint64
-	hevc       bool
+	codec      string
 	lengthSize int
 	cfg        *dovi.Config
 }
@@ -147,10 +147,10 @@ func probeMatroska(r io.ReaderAt, size int64) (Info, error) {
 		clusterStart int64 = -1
 		clusterEnd   int64
 	)
-	// The first frame is read only for HEVC, where Dolby Vision RPUs and
-	// HDR10+ SEI live; once Info and Tracks are in hand, the walk continues
+	// The first frame is read for HEVC and AV1, where Dolby Vision RPUs and
+	// HDR10+ metadata live; once Info and Tracks are in hand, the walk continues
 	// only as far as the first Cluster, by seeking (which spends no budget).
-	wantFrame := func() bool { return vt.hevc && vt.number > 0 && vt.lengthSize > 0 }
+	wantFrame := func() bool { return vt.number > 0 && (vt.codec == "av1" || (vt.codec == "hevc" && vt.lengthSize > 0)) }
 
 	walk := func(from, to int64) {
 		if err := c.seek(from); err != nil {
@@ -481,7 +481,7 @@ func readTrackEntry(c *cursor, size int64, info *Info, vt *mkvVideoTrack) {
 		info.Video = video
 		*vt = mkvVideoTrack{
 			number:     number,
-			hevc:       video.Codec == "hevc",
+			codec:      video.Codec,
 			lengthSize: nalLengthSizeHVCC(private),
 			cfg:        dvCfg,
 		}
@@ -659,6 +659,9 @@ func scanBlock(c *cursor, start, end int64, vt mkvVideoTrack) (frameFacts, bool)
 	}
 	if lacing := (hdr[2] >> 1) & 0x03; lacing != 0 {
 		return frameFacts{}, true
+	}
+	if vt.codec == "av1" {
+		return scanTemporalUnit(c, c.pos, end), true
 	}
 	return scanAccessUnit(c, c.pos, end, vt.lengthSize), true
 }

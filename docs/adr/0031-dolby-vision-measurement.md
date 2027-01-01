@@ -27,7 +27,7 @@ That is too little for what Dolby Vision actually varies on:
 
 | Attribute | Where it lives | Why it matters |
 |---|---|---|
-| Profile (5, 7, 8, …) | config record byte 2 | P5 has no HDR10 base layer and plays wrong anywhere DV is not decoded; P7 is the disc format; P8 is the single-layer streaming/encode format |
+| Profile (5, 7, 8, 10, …) | config record byte 2 | P5 has no HDR10 base layer and plays wrong anywhere DV is not decoded; P7 is the disc format; P8 is the single-layer streaming/encode format |
 | Level | config record | Resolution/frame-rate envelope |
 | `rpu`/`el`/`bl` present flags | config record | Whether a second (enhancement) layer exists |
 | BL signal compatibility id | config record | 1 = HDR10, 2 = SDR, 4 = HLG, 6 = HDR10 (Blu-ray); says what a non-DV player shows |
@@ -241,8 +241,8 @@ What the first slice settled while building §1–§2:
 
 - **One tier vocabulary** (`internal/domain/hdr`) serves name claims,
   measurements and profiles: `dv-p7-fel`, `dv-p7-mel`, `dv-p8`,
-  `hdr10plus`, `hdr10`, `hlg`, `dv-p5`, `sdr`, plus the partly-known
-  `dv-p7` (EL not read) and `dv` (profile not known). A partly-known tier
+  `dv-p10`, `hdr10plus`, `hdr10`, `hlg`, `dv-p5`, `dv-p10-0`, `sdr`, plus the partly-known
+  `dv-p7` (EL not read), `dv-p10-any` (base not known) and `dv` (profile not known). A partly-known tier
   on a release being judged ranks as the worst tier it could be; on a file
   already on disk it counts as the best it could be, so a file known only as
   "Dolby Vision" (no configuration record or RPU decoded, or measured before
@@ -370,6 +370,42 @@ measured SDR and placed nothing, and nothing remembered that:
   a measurement that never comes.
 - **An automatic replacement waits like any other grab.** A person's own choice
   in the search list does not.
+
+### 12. Built: profile 10 (AV1)
+
+- **Codec determines the family.** AV1 with Dolby Vision is classified in
+  the P10 family regardless of the recorded profile; the record and its
+  label remain as written. A non-AV1 record claiming P10 remains `dv`.
+  An AV1 RPU without a record implies P10, with no invented compatibility
+  ID. The RPU indicates either no usable base or a compatible base.
+- **Two ranked tiers** distinguish `dv-p10` (usable base) from
+  `dv-p10-0` (no usable base). `dv-p10-any` represents an unknown base
+  and expands to both. `dv` continues to expand to the HEVC tiers.
+  AV1 playback capability is independent of HEVC Dolby Vision capability.
+- **The first temporal unit supplies frame facts.** AV1 carries Dolby
+  Vision in an ITU-T T.35 metadata OBU with an EMDF wrapper. HDR10+ uses
+  T.35 too. The native walkers skip picture data and read bounded metadata
+  bodies. AV1 has no enhancement layer.
+- **Names cannot establish the base.** `P10`, `DVP10`, or DV with AV1
+  claims `dv-p10-any` even with a companion HDR tag. Explicit P5/P7/P8
+  claims retain their existing precedence. A name alone can trigger refusal only
+  when both P10 tiers are rejected. A probe can settle either tier.
+- **Saved policies remain unchanged.** A held P10 file counts at the top
+  of an order naming neither P10 tier, preventing churn. A release of an
+  unlisted tier still ranks below listed tiers. New device derivation
+  proposes refusing P10 without a usable base when AV1 DV is unsupported.
+- **Refresh measured facts and the grid separately.** Prober revision 4
+  re-reads AV1 records. A migration refreshes the derived tier column for
+  existing AV1 DV records immediately. Saved profiles are not migrated;
+  older release measurements expire by the usual revision rule.
+- **Base-layer limits.** The exact sub-profile is displayed when a record
+  supplies it. Like P8, the shared compatible tier assumes HDR10 for
+  non-DV playback, which is inaccurate for SDR and HLG bases. The
+  [Dolby profile table](https://ott.dolby.com/OnDelKits/Dolby_Vision_Online_Delivery_Kit/v1/Documentation/Specs/Visio_Profiles/help_files/topics/c_dovi_profiles_public.html)
+  lists P10 with CCIDs 0, 1 and 4. It lists 2 for P9 and 6 for P7.
+  The observed 10.6 file is labelled from its record and treated as
+  compatible; 10.2 and 10.6 are not listed as P10 combinations in that
+  table. Do not infer Dolby's P10 support for them from the global IDs.
 
 ## Consequences
 

@@ -138,6 +138,8 @@ type DoViInfo struct {
 	EL         bool `json:"el"`
 	BL         bool `json:"bl"`
 	BLCompatID int  `json:"blCompatId"`
+	// RPUBase distinguishes record-less AV1 from a real compatibility ID 0.
+	RPUBase string `json:"rpuBase,omitempty"`
 	// ELType is "none", "mel" or "fel"; empty means the probe could not tell,
 	// which is unknown, not absent (ADR 0013 §5 on a new axis).
 	ELType string `json:"elType,omitempty"`
@@ -200,6 +202,10 @@ func (d DoViInfo) Label() string {
 	switch {
 	case d.Profile == 0:
 		return displayNames[DV]
+	case d.Profile == 10 && d.RPUBase == "none":
+		return "DV 10.0"
+	case d.Profile == 10 && d.RPUBase == "" && slices.Contains([]int{0, 1, 2, 4, 6}, d.BLCompatID):
+		return fmt.Sprintf("DV 10.%d", d.BLCompatID)
 	case d.Profile == 8 && (d.BLCompatID == 1 || d.BLCompatID == 2 || d.BLCompatID == 4):
 		s = fmt.Sprintf("DV 8.%d", d.BLCompatID)
 	default:
@@ -264,7 +270,8 @@ type Info struct {
 //	1  ADR 0013: container, codecs, dimensions, HDR transfer, audio
 //	2  ADR 0031: Dolby Vision record and first RPU, HDR10+ (HEVC only)
 //	3  HDR10/HLG from the HEVC SPS VUI when the container states no transfer
-const ProberRevision = 3
+//	4  Dolby Vision RPU and HDR10+ from the first AV1 temporal unit; profile 10 tiers
+const ProberRevision = 4
 
 // Outdated reports whether the current prober would measure more than this
 // record holds. Each revision names the files it adds facts for, so a
@@ -273,7 +280,13 @@ func (i Info) Outdated() bool {
 	if i.ProberRevision >= ProberRevision {
 		return false
 	}
-	if i.Video == nil || i.Video.Codec != "hevc" {
+	if i.Video == nil {
+		return false
+	}
+	if i.Video.Codec == "av1" {
+		return true
+	}
+	if i.Video.Codec != "hevc" || i.ProberRevision >= 3 {
 		return false // revisions 2 and 3 only read HEVC bitstream structures
 	}
 	if i.ProberRevision < 2 {
@@ -290,11 +303,29 @@ func (i Info) HDRTier() hdr.Tier {
 	if !i.Measured() {
 		return hdr.TierUnknown
 	}
+	v := i.Video
+	if v.Codec == "av1" && (v.DoVi != nil || slices.Contains(v.HDR, DV)) {
+		base := hdr.DVBaseUnknown
+		if d := v.DoVi; d != nil {
+			switch {
+			case d.RPUBase != "":
+				base = hdr.DVBase(d.RPUBase)
+			case d.BLCompatID == 0:
+				base = hdr.DVBaseNone
+			default:
+				base = hdr.DVBaseCompatible
+			}
+		}
+		return hdr.Classify(v.HDR, 10, hdr.ELNone, base, true)
+	}
 	profile, el := 0, ""
 	if d := i.Video.DoVi; d != nil {
+		if d.Profile == 10 {
+			return hdr.TierDV
+		}
 		profile, el = d.Profile, d.ELType
 	}
-	return hdr.Classify(i.Video.HDR, profile, el, true)
+	return hdr.Classify(i.Video.HDR, profile, el, hdr.DVBaseUnknown, true)
 }
 
 // Truncated reports whether the container declares more bytes than the file

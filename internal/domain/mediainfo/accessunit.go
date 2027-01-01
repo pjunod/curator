@@ -85,6 +85,19 @@ func (v *VideoInfo) ApplyDolbyVision(cfg *dovi.Config, rpu *dovi.RPU, hdr10Plus 
 		return
 	}
 	if d := newDoVi(cfg, rpu); d != nil {
+		if v.Codec == "av1" {
+			d.ELType = dovi.ELNone
+			if cfg == nil {
+				d.Profile, d.RPU = 10, true
+				d.RPUBase = "compatible"
+				if rpu.Profile == 5 {
+					d.RPUBase = "none"
+				}
+			} else {
+				// Preserve even inconsistent configuration fields verbatim.
+				d.Profile, d.RPU = cfg.Profile, cfg.RPU
+			}
+		}
 		v.DoVi = d
 		v.HDR = append(v.HDR, DV)
 	}

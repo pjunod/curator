@@ -6,6 +6,7 @@ import (
 	"github.com/pjunod/monarr/internal/domain"
 	"github.com/pjunod/monarr/internal/domain/decision"
 	"github.com/pjunod/monarr/internal/domain/hdr"
+	"github.com/pjunod/monarr/internal/domain/parser"
 	"github.com/pjunod/monarr/internal/domain/quality"
 )
 
@@ -148,6 +149,44 @@ func TestUpgradeRestingOnUnmeasuredHDRIsMarked(t *testing.T) {
 		d := decision.Decide(tc.release, w, profile)
 		if !d.Accepted || d.HDRUnproven != tc.unproven {
 			t.Errorf("%s: %+v, want accepted with unproven=%v", tc.name, d, tc.unproven)
+		}
+	}
+}
+
+func TestHeldAV1DV(t *testing.T) {
+	web := quality.Quality{Resolution: 2160, Source: quality.SourceWEBDL}
+	remux := quality.Quality{Resolution: 2160, Source: quality.SourceRemux}
+	p := quality.Profile{UpgradesAllowed: true, Target: remux, HDROrder: []hdr.Tier{hdr.TierDVP7FEL, hdr.TierDVP7MEL, hdr.TierDVP8, hdr.TierHDR10Plus, hdr.TierHDR10}}
+	w := domain.MovieWantable{Mon: true, Files: true, Have: &web, Verified: true}
+	for _, w.HDR = range []hdr.Tier{hdr.TierDVP10, hdr.TierDVP10Any, hdr.TierDVP10NoBase} {
+		for _, tier := range []hdr.Tier{hdr.TierHDR10, hdr.TierDVP8, hdr.TierDVP7FEL, hdr.TierSDR} {
+			r := decision.Release{Quality: web, HDR: hdr.Measure(tier)}
+			if tier == hdr.TierSDR {
+				r.Quality = remux
+			}
+			if d := decision.Decide(r, w, p); d.Accepted || d.Measurable {
+				t.Errorf("%s replaces %s", tier, w.HDR)
+			}
+		}
+	}
+	p.HDROrder = append([]hdr.Tier{hdr.TierDVP10}, p.HDROrder...)
+	if d := decision.Decide(decision.Release{Quality: web, HDR: hdr.Measure(hdr.TierDVP10)}, w, p); !d.Accepted {
+		t.Fatal(d)
+	}
+}
+
+func TestProfile10NameRefusal(t *testing.T) {
+	q := quality.Quality{Source: quality.SourceWEBDL, Resolution: 2160}
+	w := domain.MovieWantable{Mon: true, Files: true, Have: &q, Verified: true, HDR: hdr.TierHDR10}
+	for _, tag := range []string{"DV.HDR10.AV1", "DV.AV1"} {
+		p := quality.Profile{Target: q, UpgradesAllowed: true, HDROrder: []hdr.Tier{hdr.TierDVP10, hdr.TierHDR10}, HDRReject: []hdr.Tier{hdr.TierDVP10NoBase}}
+		r := decision.Release{Quality: q, HDR: hdr.Claimed(parser.Parse("Title.2021.2160p.WEB-DL." + tag + "-GRP").HDR)}
+		if d := decision.Decide(r, w, p); !d.Measurable {
+			t.Fatal(tag, d)
+		}
+		p.HDRReject = append(p.HDRReject, hdr.TierDVP10)
+		if d := decision.Decide(r, w, p); d.Measurable || len(d.Rejections) == 0 || d.Rejections[0].Code != decision.CodeHDRRejected {
+			t.Fatal(tag, d)
 		}
 	}
 }
