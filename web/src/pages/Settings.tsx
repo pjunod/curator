@@ -228,34 +228,36 @@ export function SettingsPage() {
           candidate to match.
         </p>
         <p className="muted small">Registering a root trusts its current volume. Review its volume binding after an intentional replacement; an unavailable mount is not an empty library.</p>
-        <table>
-          <thead>
-            <tr>
-              <th>Path</th>
-              <th>Holds</th>
-              <th>Adoption</th>
-              <th>Free</th>
-              <th>Status</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {roots.data?.map((root) => (
-              <RootFolderRow key={root.id} root={root} onReviewVolume={(event) => {
-                focusActionTrigger(event)
-                volumeOpener.current = event.currentTarget
-                setVolume(root.id)
-              }} />
-            ))}
-            {roots.data?.length === 0 && (
+        <div className="table-scroll">
+          <table>
+            <thead>
               <tr>
-                <td colSpan={6} className="muted">
-                  No root folders yet — add the folder where your media lives.
-                </td>
+                <th>Path</th>
+                <th>Holds</th>
+                <th>Adoption</th>
+                <th>Free</th>
+                <th>Status</th>
+                <th></th>
               </tr>
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {roots.data?.map((root) => (
+                <RootFolderRow key={root.id} root={root} onReviewVolume={(event) => {
+                  focusActionTrigger(event)
+                  volumeOpener.current = event.currentTarget
+                  setVolume(root.id)
+                }} />
+              ))}
+              {roots.data?.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="muted">
+                    No root folders yet — add the folder where your media lives.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
         {roots.data?.some((rf) => rf.kind === 'mixed') && (
           <p className="muted">
             A folder set to <em>Mixed</em> has to ask what every unmatched folder is. Setting it
@@ -330,7 +332,7 @@ export function SettingsPage() {
             <ul className="unmatched-list">
               {ignored.data.slice(0, 100).map((ip) => (
                 <li key={ip.path}>
-                  <span className="mono">{ip.path}</span>
+                  <span className="mono path-text">{ip.path}</span>
                   <span className="match-as">
                     <button
                       className="link-btn"
@@ -423,7 +425,7 @@ function RootFolderRow({ root, onReviewVolume }: {
 
   return (
     <tr>
-      <td className="mono">{root.path}</td>
+      <td className="mono path-text">{root.path}</td>
       <td>
         <select value={root.kind} aria-label={`What ${root.path} holds`} disabled={update.isPending}
           onChange={(event) => {

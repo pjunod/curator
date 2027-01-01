@@ -271,7 +271,7 @@ export function NotifierSettings() {
         >
           Add
         </button>
-        {testResult && <TestResult text={testResult} className="muted" />}
+        {testResult && <TestResult text={testResult} className="muted path-text" />}
       </div>
       {add.isError && <div className="banner warning">{String((add.error as Error).message)}</div>}
     </section>
