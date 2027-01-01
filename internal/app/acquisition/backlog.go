@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pjunod/monarr/internal/domain"
@@ -52,6 +55,49 @@ const (
 	// raised or an indexer added meanwhile.
 	backlogRecheck = time.Hour
 )
+
+// The pass asks for everything wanted at once, and what it finds all lands in
+// the download client's queue. Missing titles are worth that. Better copies of
+// what is already on disk are not: a first pass after a policy change queued
+// more than two hundred, and the disk and memory holding them slowed every
+// download and import behind them (field report 2027-01-01). So the pass looks
+// for upgrades only while the client is keeping up, and waits otherwise. Only
+// the pass waits: a person's search, the feeds and failed-grab replacements
+// concern one title and go ahead.
+const (
+	defaultUpgradeQueueLimit = 10
+	// upgradeRecheck is how long the pass's upgrades wait before looking at
+	// the download queue again.
+	upgradeRecheck = 5 * time.Minute
+)
+
+// waitingForDownloads is the deferral reason of a season of upgrades waiting
+// for the download queue. The open-searches projection maps it.
+const waitingForDownloads = "waiting for the download queue before looking for upgrades"
+
+// upgradeQueueLimit parses MONARR_UPGRADE_QUEUE_LIMIT; 0 means no limit.
+func upgradeQueueLimit(raw string) int {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return defaultUpgradeQueueLimit
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		slog.Warn("ignoring invalid MONARR_UPGRADE_QUEUE_LIMIT; using the default", "value", raw, "default", defaultUpgradeQueueLimit)
+		return defaultUpgradeQueueLimit
+	}
+	return n
+}
+
+// upgradesMustWait reports whether the download clients already have as much
+// as the pass may add upgrades to.
+func (s *Service) upgradesMustWait(ctx context.Context) (bool, error) {
+	if s.upgradeQueueLimit == 0 {
+		return false, nil
+	}
+	n, err := s.db.CountDownloading(ctx)
+	return n >= s.upgradeQueueLimit, err
+}
 
 // RegisterBacklogSearchJobs registers the backlog pass's movie and book worker.
 func RegisterBacklogSearchJobs[H ~func(context.Context, domain.Job) error](s *Service, register func(string, H) error) error {
@@ -174,6 +220,19 @@ func (s *Service) handleBacklogSearch(ctx context.Context, j domain.Job) error {
 	units = slices.DeleteFunc(units, func(u backlogUnit) bool {
 		return u.season != nil || u.last.Any.UnixMilli() >= p.Started
 	})
+	// Titles with nothing on disk never wait for the queue, nor behind an
+	// upgrade that does.
+	wait, err := s.upgradesMustWait(ctx)
+	if err != nil {
+		return err
+	}
+	if wait {
+		due := len(units)
+		units = slices.DeleteFunc(units, func(u backlogUnit) bool { return !u.missing })
+		if len(units) == 0 && due > 0 {
+			return &sqlite.BudgetDeferred{At: time.Now().Add(upgradeRecheck), Reason: "backlog: " + waitingForDownloads}
+		}
+	}
 	limit := len(units)
 	if slices.ContainsFunc(enabled, func(cfg ports.IndexerConfig) bool { return cfg.DailyRequestCap > 0 }) {
 		limit = min(limit, backlogRationedTurn)
@@ -187,6 +246,14 @@ func (s *Service) handleBacklogSearch(ctx context.Context, j domain.Job) error {
 	for _, u := range units[:limit] {
 		if ctx.Err() != nil || s.draining() {
 			return &sqlite.BudgetDeferred{At: time.Now(), Reason: "backlog: stopped for a restart"}
+		}
+		if !u.missing {
+			// The grabs of this very step may have filled the queue.
+			if full, err := s.upgradesMustWait(ctx); err != nil {
+				return err
+			} else if full {
+				return &sqlite.BudgetDeferred{At: time.Now().Add(slotHandover), Reason: "backlog: " + waitingForDownloads}
+			}
 		}
 		if ok, at := s.anyIndexerAskable(ctx, enabled); !ok {
 			if latest := time.Now().Add(backlogRecheck); at.After(latest) {
@@ -226,6 +293,10 @@ func (s *Service) handleBacklogSearch(ctx context.Context, j domain.Job) error {
 		if _, err := s.db.W.ExecContext(ctx, `UPDATE jobs SET attempts=1 WHERE id=? AND state='leased'`, j.ID); err != nil {
 			return err
 		}
+		return &sqlite.BudgetDeferred{At: time.Now().Add(slotHandover), Reason: "backlog: more titles to search"}
+	}
+	if wait {
+		// Everything missing is searched; the upgrades are still to come.
 		return &sqlite.BudgetDeferred{At: time.Now().Add(slotHandover), Reason: "backlog: more titles to search"}
 	}
 	// A pass started while this step ran makes every title due again.

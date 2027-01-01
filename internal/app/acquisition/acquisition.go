@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -147,6 +148,9 @@ func (ActivityChanged) EventType() string { return "activity.changed" }
 
 // Service wires storage, adapters (via factories), and the bus.
 type Service struct {
+	// upgradeQueueLimit is how many downloads may be under way before the
+	// backlog pass stops looking for upgrades (MONARR_UPGRADE_QUEUE_LIMIT).
+	upgradeQueueLimit int
 	completedMu       sync.Mutex
 	storageDecisionMu sync.Mutex
 	offloadNarrowMu   sync.Mutex
@@ -248,7 +252,8 @@ func New(db *sqlite.DB, b *bus.Bus, log *slog.Logger, ni IndexerFactory, nc Clie
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Service{db: db, bus: b, log: log, newIndexer: ni, newClient: nc, searchTimeout: 30 * time.Second}
+	s := &Service{db: db, bus: b, log: log, newIndexer: ni, newClient: nc, searchTimeout: 30 * time.Second,
+		upgradeQueueLimit: upgradeQueueLimit(os.Getenv("MONARR_UPGRADE_QUEUE_LIMIT"))}
 	s.reservations.released = func(item int64) { s.titleFreed(item, false, true) }
 	return s
 }

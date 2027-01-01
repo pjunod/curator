@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/pjunod/monarr/internal/domain/mediainfo"
+	"github.com/pjunod/monarr/internal/domain/quality"
 	"testing"
 	"time"
 
@@ -286,5 +288,87 @@ func TestWantedSearchRecoveryInterruptsOnAnUnlinkedFailedJob(t *testing.T) {
 	got, err := db.GetWantedSearch(context.Background(), run.RunID)
 	if err != nil || got.Status != "interrupted" || got.Error != "worker exhausted retries" {
 		t.Fatalf("failed orphan reconciliation = %+v, %v", got, err)
+	}
+}
+
+// Searching everything is the backlog pass on demand: with the download queue
+// full it still searches what is missing, then says it waits with the upgrades.
+// The same upgrade asked for by itself goes ahead.
+func TestWantedSearchAllHoldsUpgradesForTheDownloadQueue(t *testing.T) {
+	svc, db, itemID := autoSetup(t, nil, &fakeClient{})
+	ctx := context.Background()
+	svc.upgradeQueueLimit = 1
+	var ids []int64
+	for i := range 4 {
+		id, err := db.CreateMediaItem(ctx, domain.MediaItem{Kind: domain.KindMovie, Title: fmt.Sprintf("A Wanted %02d", i),
+			SortTitle: fmt.Sprintf("a wanted %02d", i), Year: 2000 + i, IDs: domain.ExternalIDs{TMDB: int64(8000 + i)}, Monitored: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	for _, id := range ids[:2] { // listed first, yet only upgrades
+		fid, err := db.UpsertFile(ctx, id, 0, fmt.Sprintf("/library/%d/old.mkv", id), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetFileQualityFrom(ctx, fid, quality.Quality{Source: quality.SourceWEBDL, Resolution: 480}, mediainfo.ProvenanceProbe, mediainfo.ConfidenceHigh); err != nil {
+			t.Fatal(err)
+		}
+	}
+	busyQueue(t, db, itemID, 1)
+	svc.WithWantedSearchQueue(wantedDBQueue{db: db})
+	delay := 0
+	run, err := svc.StartWantedSearch(ctx, WantedSearchRequest{Scope: "all", TargetDelay: &delay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func() error {
+		t.Helper()
+		if err := svc.ReconcileWantedSearches(ctx); err != nil {
+			t.Fatal(err)
+		}
+		job, err := db.FindNewestJobByDedupe(ctx, "wanted.search:"+run.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.handleWantedSearchChunk(ctx, job); err != nil {
+			return err
+		}
+		if err := db.CompleteJob(ctx, job.ID); err != nil {
+			t.Fatal(err)
+		}
+		return svc.ReconcileWantedSearches(ctx)
+	}
+	for range run.Selected - 2 {
+		if err := step(); err != nil {
+			t.Fatalf("a missing title waited: %v", err)
+		}
+	}
+	var deferred *sqlite.BudgetDeferred
+	if err := step(); !errors.As(err, &deferred) {
+		t.Fatalf("the upgrades did not wait: %v", err)
+	}
+	if run, err = svc.WantedSearch(ctx, run.RunID); err != nil || run.Waiting == "" || run.Processed != run.Selected-2 {
+		t.Fatalf("run = %+v (%v), want the two upgrades waiting and saying so", run, err)
+	}
+	all := run
+	if run, err = svc.StartWantedSearch(ctx, WantedSearchRequest{Scope: "group", MediaItemID: ids[0], TargetDelay: &delay}); err != nil {
+		t.Fatal(err)
+	}
+	if err := step(); err != nil {
+		t.Fatalf("a person's search of one title waited: %v", err)
+	}
+	if _, err := db.W.Exec(`UPDATE downloads SET state='imported'`); err != nil {
+		t.Fatal(err)
+	}
+	run = all
+	for range 2 {
+		if err := step(); err != nil {
+			t.Fatalf("the upgrades did not follow: %v", err)
+		}
+	}
+	if run, err = svc.WantedSearch(ctx, run.RunID); err != nil || run.Status != "completed" || run.Waiting != "" {
+		t.Fatalf("run = %+v (%v), want it completed", run, err)
 	}
 }

@@ -82,6 +82,7 @@ export function WantedScreen({ client, onOpen }: { client: MonarrClient; onOpen:
                 <Text style={[styles.detail, { color: theme.muted }]}>
                   {run.status[0]!.toUpperCase() + run.status.slice(1)} · {run.processed} of {run.selected} processed · {run.grabbed} grabbed
                 </Text>
+                {run.waiting ? <Text style={[styles.detail, { color: theme.muted }]}>{run.waiting}</Text> : null}
                 {run.error ? <InlineError message={run.error} /> : null}
                 {isActiveRun(run) ? (
                   <Button compact secondary label={run.cancelRequestedAt ? 'Cancelling…' : 'Cancel'}

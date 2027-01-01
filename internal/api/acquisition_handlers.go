@@ -1393,6 +1393,9 @@ func wantedSearchDTO(run acquisition.WantedSearchRun) apigen.WantedSearchRun {
 	if !run.FinishedAt.IsZero() {
 		out.FinishedAt = &run.FinishedAt
 	}
+	if run.Waiting != "" {
+		out.Waiting = &run.Waiting
+	}
 	if !run.CancelRequestedAt.IsZero() {
 		out.CancelRequestedAt = &run.CancelRequestedAt
 	}

@@ -235,7 +235,7 @@ What the first slice settled while building §1–§2:
   `Info` records the `ProberRevision` that measured it; `Info.Outdated()`
   says whether the current prober would learn more (revision 2: HEVC
   files), and the scan's `NeedsProbe` queues those like any unprobed file
-  (ADR 0013 §4). Manual qualities are never re-measured.
+  (ADR 0013 §4). A manual quality is kept; its HDR facts are measured (§13).
 
 ### 9. Built: ranking and pre-flight (v0.39.0)
 
@@ -406,6 +406,30 @@ measured SDR and placed nothing, and nothing remembered that:
   The observed 10.6 file is labelled from its record and treated as
   compatible; 10.2 and 10.6 are not listed as P10 combinations in that
   table. Do not infer Dolby's P10 support for them from the global IDs.
+
+### 13. Corrections: a file is not replaced by the release it came from (2027-01-01)
+
+A library of 7,124 files had 207 whose release name says HDR or Dolby Vision
+and whose record said SDR. The ones that could be dated were measured before
+prober revision 2. Their searches fetched the release they already held, again
+and again. These rules replace what the sections above say where they differ:
+
+- **A stale record does not say SDR.** When `Info.Outdated()` and nothing in
+  the record shows Dolby Vision, the tier is unknown wherever the newer prober
+  could have found more, so it neither loses to an HDR release nor counts as a
+  gap to close. Migration 0110 blanks the derived column to match.
+- **Every outdated record is measured again**, also one whose quality came from
+  a file name, a release name or a person. Where the *source* of a quality was
+  learned says nothing about whether the HDR facts are current. The source
+  stays as it was, and a re-read that fails keeps the record it had.
+- **A held file speaks for its release.** What a library file measured as
+  overrides what its release claims when that release is offered again, also for
+  files imported before release memory existed.
+- **A prober revision retires only the release measurements it could change.**
+  Raising `ProberRevision` for AV1 no longer discards every HEVC measurement.
+- **An episode is checked against its own runtime** where the metadata gives
+  one. A series' single runtime made good short episodes implausible, so they
+  were fetched forever.
 
 ## Consequences
 

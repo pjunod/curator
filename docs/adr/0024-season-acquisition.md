@@ -82,7 +82,7 @@ Searches read queued and leased `acquisition.season` jobs: the payload
 checkpoint (`started`, `scopes`, `releases`, `manual`, `trigger`) and the
 deferral reason the queue stores on the row. Reasons map to stable codes
 (`provider_backoff`, `allowance_spent`, `behind_comparison`, `capacity`,
-`active_downloads`, `indexer_retry`, `library_changed`, `restarting`,
+`download_queue`, `active_downloads`, `indexer_retry`, `library_changed`, `restarting`,
 `regrab`, `promoted`, `next_epoch`); a test fails if a deferral reason in the
 code has no code. These payload fields and codes are now a contract. The
 admission rule is unchanged: a started comparison holds the slot; a manual

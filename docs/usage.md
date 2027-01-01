@@ -587,7 +587,8 @@ download priority or the item's override travels with the grab to nzbd:
   comparison is declined, and the result says so. A Wanted search for one
   title or one target is manual in the same way. **Search all** and
   whole-reason runs are the backlog on demand and stay on the automatic
-  allowance. In every Wanted run, a target no indexer could be searched for
+  allowance; like it, they search what is missing first and hold upgrades
+  while the download queue is full, and the run says so. In every Wanted run, a target no indexer could be searched for
   is reported as skipped (indexers unavailable) with the reason, not as
   searched with nothing seen. If an indexer still could not be
   searched — allowance spent, provider retry delay, timeout — the result says
@@ -627,7 +628,9 @@ list, and two loops work it unattended:
   page) searches the indexers for everything wanted, missing and upgradable,
   on every run. When the indexers' request limits are used up, or Curator is
   updated meanwhile, the run goes on by itself afterwards, longest-unsearched
-  titles first.
+  titles first. While ten or more downloads are under way it looks only for
+  what is missing; upgrades wait their turn (`MONARR_UPGRADE_QUEUE_LIMIT` in
+  [settings](settings.md)).
 
 Failed downloads (client-reported failures or import errors) are
 **blocklisted** — never grabbed again — and a replacement search fires

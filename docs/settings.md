@@ -830,8 +830,14 @@ identity Curator recorded — size, inode and modification time — not by
 reading the file again. That includes the library file an upgrade
 replaces: its digest is the one recorded when Curator placed it, as long as
 the file is still that object. A library file with no such record (a
-historical or v1 import, or a file changed since Curator placed it) is
-hashed once when an upgrade or cleanup needs it.
+historical or v1 import, or a file changed since Curator placed it) is not
+read either: it is known by its size, inode and modification time while it is
+replaced, and hashed only when the new file has exactly its size, to tell
+whether they are the same. A download's file is removed after its import
+without another read while it is still the object the import took up; one that
+changed since, or that was taken up before Curator recorded that, is hashed
+first. The price: bytes that rotted silently in an old file about to be
+replaced, or in a download about to be deleted, are no longer noticed.
 
 What still reads whole files is background proof work: a duplicate is hashed
 against the library file it matches before its payload is deleted, and
@@ -872,6 +878,26 @@ MONARR_IMPORT_WORKERS=6
 
 This is the total; each store's device has its own limit within it (see
 *Library stores* under Root folders).
+
+## Upgrade queue limit (`MONARR_UPGRADE_QUEUE_LIMIT`)
+
+How many downloads may be under way before the searches that cover everything
+wanted stop looking for upgrades. Default **10**; `0` removes the limit; an
+invalid value keeps the default and logs a warning. Read at start.
+
+Every download counts from the moment it is grabbed until it is imported. At
+the limit, the backlog search and the Wanted page's **Search all** and
+whole-reason runs go on with what is missing and wait with what would only be
+a better copy, then carry on by themselves when the queue is shorter. Nothing
+is skipped. Searches for one title, RSS and replacements of failed grabs are
+not held back.
+
+```bash
+MONARR_UPGRADE_QUEUE_LIMIT=25
+```
+
+Why it exists: on 2027-01-01 one pass had queued more than two hundred
+upgrades, and every download and import slowed to a crawl behind them.
 
 ## Custom formats
 
@@ -1150,7 +1176,7 @@ outside your LAN, because plain HTTP exposes the header in transit.
 | `downloads.inventory` | startup + 5 min | accounts for the whole download storage tree independently of Activity |
 | `queue.refresh` | 30 s | polls clients, imports completed downloads |
 | `rss.sync` | 15 m | RSS loop → auto-grab wanted matches |
-| `backlog.search` | 12 h | searches the indexers for everything wanted: every missing item and every file that could be upgraded. When the indexers' request limits are used up, the run waits and goes on by itself, longest-unsearched titles first |
+| `backlog.search` | 12 h | searches the indexers for everything wanted: every missing item and every file that could be upgraded. When the indexers' request limits are used up, the run waits and goes on by itself, longest-unsearched titles first. Upgrades also wait while the download queue is full (`MONARR_UPGRADE_QUEUE_LIMIT`) |
 | `library.reconcile` | 12 h | disk scan |
 | `importlists.sync` | 12 h | import list sync |
 | `metadata.refresh` | 12 h | re-hydrates every item from its provider: new episodes for continuing series, poster/status/**rating** updates. A missing provider title appears on System with a link to its library entry. Other provider failures remain task errors. |

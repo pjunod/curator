@@ -672,6 +672,16 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 		return ErrNoIndexers
 	}
 	now := time.Now()
+	if p.Started.IsZero() && p.Trigger == seasonTriggerBacklog && !p.Manual &&
+		!slices.ContainsFunc(targets, func(e domain.EpisodeWantable) bool { return !e.OnDisk() }) {
+		wait, err := s.upgradesMustWait(ctx)
+		if err != nil {
+			return err
+		}
+		if wait {
+			return &sqlite.BudgetDeferred{At: now.Add(upgradeRecheck), Reason: waitingForDownloads}
+		}
+	}
 	if p.Started.IsZero() {
 		// Completion-first admission: unopened work has no evidence clock. A single
 		// open comparison is conservative and never creates partial via rotation.

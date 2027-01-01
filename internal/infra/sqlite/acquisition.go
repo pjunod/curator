@@ -840,6 +840,15 @@ func (d *DB) ListActiveDownloads(ctx context.Context) ([]Download, error) {
 	return out, nil
 }
 
+// CountDownloading is how many downloads the clients and the importer still
+// have to work through. Imports a person started are not theirs.
+func (d *DB) CountDownloading(ctx context.Context) (int, error) {
+	var n int
+	err := d.R.QueryRowContext(ctx, `SELECT count(*) FROM downloads WHERE protocol!='manual'
+		AND state IN ('grabbed','submitting','downloading','held','downloaded','awaiting_import','importing')`).Scan(&n)
+	return n, err
+}
+
 // ListRecentDownloads returns the last 100 rows, any state.
 func (d *DB) ListRecentDownloads(ctx context.Context) ([]Download, error) {
 	rows, err := d.Read.ListRecentDownloads(ctx)

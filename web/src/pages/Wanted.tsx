@@ -392,6 +392,7 @@ function WantedRun({ run, now }: { run: WantedSearchRun; now: Date }) {
         <span>Searched {run.searched}</span><span>Skipped {run.skipped}</span>
         <span>Failed {run.failed}</span><span>Grabbed {run.grabbed}</span>
       </div>
+      {run.waiting && <p className="muted">{run.waiting}</p>}
       {run.error && <p className="error">{run.error}</p>}
       {cancel.isError && <p className="error">Could not cancel search: {cancel.error.message}</p>}
       {!active && run.processed > 0 && (
