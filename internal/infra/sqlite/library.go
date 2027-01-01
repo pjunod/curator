@@ -261,6 +261,7 @@ func (d *DB) createMediaItemTx(ctx context.Context, tx *sql.Tx, m domain.MediaIt
 				Title:         e.Title,
 				AirDate:       e.AirDate,
 				Monitored:     boolInt(e.Monitored),
+				Runtime:       int64(e.Runtime),
 			}); err != nil {
 				return 0, err
 			}
@@ -357,6 +358,7 @@ func (d *DB) GetMediaItemFull(ctx context.Context, id int64) (domain.MediaItem, 
 				SeasonNumber:  int(e.SeasonNumber),
 				EpisodeNumber: int(e.EpisodeNumber),
 				AbsoluteNum:   int(e.AbsoluteNum),
+				Runtime:       int(e.Runtime),
 				Title:         e.Title,
 				AirDate:       e.AirDate,
 				Monitored:     e.Monitored != 0,
@@ -876,6 +878,7 @@ func updateMediaItemMetadata(ctx context.Context, q *sqlitegen.Queries, id int64
 				Title:         e.Title,
 				AirDate:       e.AirDate,
 				Monitored:     boolInt(e.Monitored),
+				Runtime:       int64(e.Runtime),
 			}); err != nil {
 				return err
 			}

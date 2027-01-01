@@ -470,7 +470,7 @@ func (q *Queries) FindMediaItemsByKindTvdb(ctx context.Context, arg FindMediaIte
 }
 
 const getEpisodeByNumber = `-- name: GetEpisodeByNumber :one
-SELECT id, media_item_id, season_number, episode_number, absolute_num, title, air_date, monitored, offloaded_at FROM episodes
+SELECT id, media_item_id, season_number, episode_number, absolute_num, title, air_date, monitored, offloaded_at, runtime FROM episodes
 WHERE media_item_id = ? AND season_number = ? AND episode_number = ?
 `
 
@@ -493,6 +493,7 @@ func (q *Queries) GetEpisodeByNumber(ctx context.Context, arg GetEpisodeByNumber
 		&i.AirDate,
 		&i.Monitored,
 		&i.OffloadedAt,
+		&i.Runtime,
 	)
 	return i, err
 }
@@ -817,8 +818,8 @@ func (q *Queries) IdentityRevision(ctx context.Context) (int64, error) {
 const insertEpisode = `-- name: InsertEpisode :one
 INSERT INTO episodes (
     media_item_id, season_number, episode_number, absolute_num,
-    title, air_date, monitored
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    title, air_date, monitored, runtime
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
@@ -830,6 +831,7 @@ type InsertEpisodeParams struct {
 	Title         string
 	AirDate       string
 	Monitored     int64
+	Runtime       int64
 }
 
 func (q *Queries) InsertEpisode(ctx context.Context, arg InsertEpisodeParams) (int64, error) {
@@ -841,6 +843,7 @@ func (q *Queries) InsertEpisode(ctx context.Context, arg InsertEpisodeParams) (i
 		arg.Title,
 		arg.AirDate,
 		arg.Monitored,
+		arg.Runtime,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -1249,7 +1252,7 @@ func (q *Queries) ListAllMediaFiles(ctx context.Context) ([]MediaFile, error) {
 }
 
 const listEpisodes = `-- name: ListEpisodes :many
-SELECT id, media_item_id, season_number, episode_number, absolute_num, title, air_date, monitored, offloaded_at FROM episodes WHERE media_item_id = ?
+SELECT id, media_item_id, season_number, episode_number, absolute_num, title, air_date, monitored, offloaded_at, runtime FROM episodes WHERE media_item_id = ?
 ORDER BY season_number, episode_number
 `
 
@@ -1272,6 +1275,7 @@ func (q *Queries) ListEpisodes(ctx context.Context, mediaItemID int64) ([]Episod
 			&i.AirDate,
 			&i.Monitored,
 			&i.OffloadedAt,
+			&i.Runtime,
 		); err != nil {
 			return nil, err
 		}
@@ -2200,12 +2204,13 @@ func (q *Queries) UpdateRootFolderKind(ctx context.Context, arg UpdateRootFolder
 const upsertEpisodeMeta = `-- name: UpsertEpisodeMeta :exec
 INSERT INTO episodes (
     media_item_id, season_number, episode_number, absolute_num,
-    title, air_date, monitored
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    title, air_date, monitored, runtime
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (media_item_id, season_number, episode_number) DO UPDATE SET
     absolute_num = excluded.absolute_num,
     title        = excluded.title,
-    air_date     = excluded.air_date
+    air_date     = excluded.air_date,
+    runtime      = CASE WHEN excluded.runtime > 0 THEN excluded.runtime ELSE episodes.runtime END
 `
 
 type UpsertEpisodeMetaParams struct {
@@ -2216,6 +2221,7 @@ type UpsertEpisodeMetaParams struct {
 	Title         string
 	AirDate       string
 	Monitored     int64
+	Runtime       int64
 }
 
 // Refresh path: provider metadata updates in place; the user's monitored
@@ -2229,6 +2235,7 @@ func (q *Queries) UpsertEpisodeMeta(ctx context.Context, arg UpsertEpisodeMetaPa
 		arg.Title,
 		arg.AirDate,
 		arg.Monitored,
+		arg.Runtime,
 	)
 	return err
 }

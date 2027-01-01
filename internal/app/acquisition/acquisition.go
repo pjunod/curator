@@ -761,7 +761,7 @@ func (s *Service) SearchCopyDetailed(ctx context.Context, itemID, copyID int64, 
 	wg.Wait()
 
 	formats, _ := s.db.ListCustomFormats(ctx)
-	runtimeMin := item.Runtime
+	runtimeMin := s.runtimeOf(ctx, target)
 	memory, err := s.releaseMemory(ctx, itemID)
 	if err != nil {
 		return nil, status, err

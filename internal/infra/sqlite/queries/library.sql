@@ -180,8 +180,8 @@ SELECT * FROM seasons WHERE media_item_id = ? ORDER BY number;
 -- name: InsertEpisode :one
 INSERT INTO episodes (
     media_item_id, season_number, episode_number, absolute_num,
-    title, air_date, monitored
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    title, air_date, monitored, runtime
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: UpsertSeasonKeepFlags :exec
@@ -205,12 +205,13 @@ UPDATE episodes SET monitored = ? WHERE id = ? AND media_item_id = ?;
 -- flag survives, and rows are never deleted (files may point at them).
 INSERT INTO episodes (
     media_item_id, season_number, episode_number, absolute_num,
-    title, air_date, monitored
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    title, air_date, monitored, runtime
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (media_item_id, season_number, episode_number) DO UPDATE SET
     absolute_num = excluded.absolute_num,
     title        = excluded.title,
-    air_date     = excluded.air_date;
+    air_date     = excluded.air_date,
+    runtime      = CASE WHEN excluded.runtime > 0 THEN excluded.runtime ELSE episodes.runtime END;
 
 -- name: ListEpisodes :many
 SELECT * FROM episodes WHERE media_item_id = ?

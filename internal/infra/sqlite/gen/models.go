@@ -428,6 +428,7 @@ type Episode struct {
 	AirDate       string
 	Monitored     int64
 	OffloadedAt   int64
+	Runtime       int64
 }
 
 type HistoryEvent struct {
@@ -1096,6 +1097,7 @@ type ReleaseMeasurement struct {
 	Resolution  int64
 	Prober      int64
 	MeasuredAt  int64
+	Codec       string
 }
 
 type ReleaseOutcome struct {

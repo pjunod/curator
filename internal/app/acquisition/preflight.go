@@ -133,6 +133,7 @@ func (c *probeCache) order(rs []ports.Release, top int, now time.Time) (order []
 // ProbeEvidence is what a pre-flight probe found, for the decision and for
 // the evidence panel the search list shows.
 type ProbeEvidence struct {
+	codec string // the measured video codec, kept with the measurement
 	// Status is "measured", "unavailable" (Runner said why it could not
 	// read the head) or "failed" (Runner or the network did not answer).
 	Status string `json:"status"`
@@ -303,7 +304,7 @@ func evidenceOf(head ports.ReleaseHead, err error) *ProbeEvidence {
 	ev.Facts = info.Summary()
 	ev.Tier = info.HDRTier()
 	if info.Video != nil {
-		ev.DoVi = info.Video.DoVi
+		ev.DoVi, ev.codec = info.Video.DoVi, info.Video.Codec
 	}
 	return ev
 }

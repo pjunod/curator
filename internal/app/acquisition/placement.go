@@ -597,7 +597,7 @@ func (s *Service) commitPlacement(ctx context.Context, item domain.MediaItem, sc
 		}
 		if info.Measured() {
 			measured, prov, conf = mediainfo.Resolve(info, q, mediainfo.ProvenanceRelease)
-			if _, bad := mediainfo.DurationImplausible(info, item.Runtime); bad {
+			if _, bad := mediainfo.DurationImplausible(info, s.db.EpisodesRuntime(ctx, item.ID, eps)); bad {
 				measured = quality.Quality{Source: quality.SourceUnknown, Resolution: info.ResolutionTier()}
 				prov = mediainfo.ProvenanceImplausible
 				conf = mediainfo.ConfidenceNone
@@ -768,7 +768,7 @@ func (s *Service) commitPlacement(ctx context.Context, item domain.MediaItem, sc
 		return 0, err
 	}
 	if p.State != "committed" {
-		if why, bad := mediainfo.DurationImplausible(p.Info, item.Runtime); bad {
+		if why, bad := mediainfo.DurationImplausible(p.Info, s.db.EpisodesRuntime(ctx, item.ID, eps)); bad {
 			s.recordImplausible(ctx, item.ID, dest, scope.Release, p.Info, why)
 		} else if p.Provenance == mediainfo.ProvenanceImplausible {
 			why, _ := mediainfo.Implausible(p.Info)

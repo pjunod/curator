@@ -57,16 +57,24 @@ func sizeImplausible(claimed quality.Quality, r ports.Release, runtimeMin int) (
 // runtimeMemo caches item runtimes for one automation pass. An RSS sweep walks
 // every release from every indexer against every wantable, so without this the
 // same handful of items get their runtime read hundreds of times per run.
-type runtimeMemo map[int64]int
+type runtimeMemo map[domain.WantableID]int
 
 func (m runtimeMemo) of(ctx context.Context, s *Service, w domain.Wantable) int {
-	id := w.MediaItemID()
+	id := w.ID()
 	if v, ok := m[id]; ok {
 		return v
 	}
-	v := s.db.ItemRuntime(ctx, id)
+	v := s.runtimeOf(ctx, w)
 	m[id] = v
 	return v
+}
+
+// runtimeOf is how long what a release must deliver for a wantable runs.
+func (s *Service) runtimeOf(ctx context.Context, w domain.Wantable) int {
+	if e, ok := w.(domain.EpisodeWantable); ok {
+		return s.db.EpisodesRuntime(ctx, e.Item, []int64{e.EpisodeID})
+	}
+	return s.db.ItemRuntime(ctx, w.MediaItemID())
 }
 
 // autoGrab sends an accepted release to a client on behalf of a wantable —
@@ -561,7 +569,7 @@ func (s *Service) searchAndGrabDirect(ctx context.Context, w domain.Wantable,
 	}
 
 	formats, _ := s.db.ListCustomFormats(ctx)
-	runtime := s.db.ItemRuntime(ctx, w.MediaItemID())
+	runtime := s.runtimeOf(ctx, w)
 	matches, err := s.releaseMatcher(ctx, time.Now())
 	if err != nil {
 		return tally, err

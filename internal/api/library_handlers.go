@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -335,7 +336,7 @@ func detailDTO(m domain.MediaItem) apigen.MediaItemDetail {
 		// retuning a threshold re-grades the whole library for free — the
 		// provenance column already records the verdict itself.
 		if f.Provenance == mediainfo.ProvenanceImplausible {
-			if why, bad := mediainfo.Check(f.Info, m.Runtime); bad {
+			if why, bad := mediainfo.Check(f.Info, m.RuntimeOf(func(e domain.Episode) bool { return slices.Contains(f.EpisodeIDs, e.ID) })); bad {
 				fi.Implausible = optStr(why.Reason)
 			} else {
 				fi.Implausible = optStr("this file's measurements did not add up when it was last checked")

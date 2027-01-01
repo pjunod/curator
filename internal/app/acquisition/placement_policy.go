@@ -115,7 +115,7 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 			// Only bytes that would be overwritten need it: a row whose file is
 			// already gone (or holds these same bytes) is a fresh fill.
 			if f.Path == p.Target && !targetAuthorized {
-				if err := authorizeDisbelievedTarget(ctx, item, p); err != nil {
+				if err := authorizeDisbelievedTarget(ctx, s.db.EpisodesRuntime(ctx, item.ID, p.EpisodeIDs), p); err != nil {
 					return err
 				}
 				targetAuthorized = true
@@ -159,7 +159,7 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 // measured again, and publishPlacement re-proves PreviousSHA256 before
 // anything is renamed, so bytes swapped after this measurement are refused
 // there. A payload that is itself implausible never replaces anything.
-func authorizeDisbelievedTarget(ctx context.Context, item domain.MediaItem, p sqlite.Placement) error {
+func authorizeDisbelievedTarget(ctx context.Context, runtime int, p sqlite.Placement) error {
 	if p.Provenance == mediainfo.ProvenanceImplausible || !p.Info.Measured() {
 		// Never act on ignorance (ADR 0013 section 5): only a payload whose
 		// bytes were measured and believed may destroy anything.
@@ -174,7 +174,7 @@ func authorizeDisbelievedTarget(ctx context.Context, item domain.MediaItem, p sq
 	if !info.Measured() {
 		return importLibraryRefusalf("disbelieved destination could not be measured again: %s", p.Target)
 	}
-	if _, implausible := mediainfo.Check(info, item.Runtime); !implausible {
+	if _, implausible := mediainfo.Check(info, runtime); !implausible {
 		return importLibraryRefusalf("the file at %s is recorded as implausible but now measures plausible; rescan it before replacing", p.Target)
 	}
 	return nil

@@ -49,15 +49,22 @@ type releaseOutcomeKey struct {
 }
 
 // releaseFacts are the measured facts that outrank a name. The resolution is
-// an import's, 0 when only a probe looked.
+// an import's, 0 when only a probe looked; the source is that of a file still
+// held from the release, "" when there is none. An unknown tier says nothing.
 type releaseFacts struct {
 	tier       hdr.Tier
 	resolution int
+	source     quality.Source
 }
 
 // over puts the facts in place of what the name claims.
 func (f releaseFacts) over(r decision.Release) decision.Release {
-	r.HDR = hdr.Measure(f.tier)
+	if f.tier != hdr.TierUnknown {
+		r.HDR = hdr.Measure(f.tier)
+	}
+	if f.source != "" {
+		r.Quality.Source = f.source
+	}
 	if f.resolution != 0 {
 		r.Quality.Resolution = f.resolution
 	}
@@ -105,13 +112,37 @@ func (s *Service) releaseMemory(ctx context.Context, itemID int64) (releaseMemor
 	if err != nil {
 		return releaseMemory{}, err
 	}
+	held, err := s.db.DeliveredFiles(ctx, itemID)
+	if err != nil {
+		return releaseMemory{}, err
+	}
 	m := releaseMemory{facts: make(map[releaseMemoryKey]releaseFacts, len(rows)), outcomes: make(map[releaseOutcomeKey]string, len(outcomes)),
 		short: make(map[releaseMemoryKey]int, len(short))}
 	for _, d := range short {
 		m.short[releaseMemoryKey{d.ReleaseKey, d.PostKey, d.Season, d.Episode}] = d.Downloads
 	}
 	for _, r := range rows {
-		m.facts[releaseMemoryKey{r.ReleaseKey, r.PostKey, r.Season, r.Episode}] = releaseFacts{r.Tier, r.Resolution}
+		m.facts[releaseMemoryKey{r.ReleaseKey, r.PostKey, r.Season, r.Episode}] = releaseFacts{tier: r.Tier, resolution: r.Resolution}
+	}
+	// A file still held from a release is the best witness to what the release
+	// delivers, and the only one for an import from before this memory was
+	// kept. Judged as that file, the release can never improve on it. A file
+	// that refutes itself, or that nothing could read, is no witness: another
+	// post of the release may be whole.
+	for _, d := range held {
+		f := d.File
+		if !f.Known || !f.Info.Measured() || f.Provenance == mediainfo.ProvenanceFailed || f.Provenance == mediainfo.ProvenanceImplausible {
+			continue
+		}
+		key := releaseMemoryKey{release: normalizeRelease(d.Release), season: d.Season, episode: d.Episode}
+		facts := releaseFacts{tier: f.HDROf(), resolution: f.Quality.Resolution}
+		if facts.tier == hdr.TierUnknown {
+			facts.tier = m.facts[key].tier
+		}
+		if f.Quality.Source != quality.SourceUnknown {
+			facts.source = f.Quality.Source
+		}
+		m.facts[key] = facts
 	}
 	for _, o := range outcomes {
 		m.outcomes[releaseOutcomeKey{o.CopyID, o.ReleaseKey, o.PostKey, o.Season, o.Episode}] = o.Standing
@@ -275,7 +306,7 @@ func (s *Service) rememberProbe(ctx context.Context, itemID int64, r ports.Relea
 		return
 	}
 	s.rememberMeasurement(ctx, sqlite.ReleaseMeasurement{MediaItemID: itemID, ReleaseKey: normalizeRelease(r.Title),
-		PostKey: postKey(r), Season: sqlite.WholeRelease, Episode: sqlite.WholeRelease, Tier: ev.Tier})
+		PostKey: postKey(r), Season: sqlite.WholeRelease, Episode: sqlite.WholeRelease, Tier: ev.Tier, Codec: ev.codec})
 }
 
 // delivery is one file an import judged.
@@ -353,7 +384,9 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 		// refused unread, does not say what the release's picture is, only
 		// that this post delivers no use: the same release from another post
 		// may be whole.
-		_, implausible := mediainfo.Check(f.info, item.Runtime)
+		_, implausible := mediainfo.Check(f.info, item.RuntimeOf(func(e domain.Episode) bool {
+			return e.SeasonNumber == f.season && slices.Contains(f.episodes, e.EpisodeNumber)
+		}))
 		postOnly := implausible || (f.noGain && !f.info.Measured())
 		for _, at := range slots(f) {
 			// A file of two episodes refused for one is refused for both: it
@@ -370,7 +403,7 @@ func (s *Service) rememberDelivery(ctx context.Context, item domain.MediaItem, c
 			seen[at] = true
 			if f.info.Measured() && !implausible {
 				s.rememberMeasurement(ctx, sqlite.ReleaseMeasurement{MediaItemID: item.ID, ReleaseKey: release,
-					Season: at.season, Episode: at.episode, Tier: f.info.HDRTier(), Resolution: f.info.ResolutionTier()})
+					Season: at.season, Episode: at.episode, Tier: f.info.HDRTier(), Resolution: f.info.ResolutionTier(), Codec: f.info.Video.Codec})
 			}
 		}
 	}
