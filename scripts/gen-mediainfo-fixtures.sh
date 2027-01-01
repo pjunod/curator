@@ -4,10 +4,10 @@
 # Fixtures are real container headers produced by ffmpeg and then truncated to
 # a header window -- the first N KiB of an MKV or a faststart MP4 parses
 # identically to the whole file for everything the prober reads (ADR 0013 §2).
-# One MKV is deliberately left whole; see mkv-720p-h264-aac-whole.mkv below.
+# Intact-file and frame metadata tests use whole files.
 # ffmpeg is a DEVELOPMENT tool only: monarr itself never shells out to it.
 #
-# Usage: scripts/gen-mediainfo-fixtures.sh   (needs ffmpeg on PATH)
+# Usage: scripts/gen-mediainfo-fixtures.sh [--av1-only]   (needs ffmpeg on PATH)
 set -euo pipefail
 
 out="$(cd "$(dirname "$0")/.." && pwd)/internal/domain/mediainfo/testdata"
@@ -31,6 +31,65 @@ trunc() { # trunc <src> <destname> <kib>
   printf '%s original-size=%s\n' "$2" "$(stat -c%s "$tmp/$1")" >> "$out/SIZES.txt"
 }
 copy() { cp "$tmp/$1" "$out/$2"; }
+
+# FFmpeg 9.1 can transcode Dolby Vision from the HEVC fixtures below.
+# Save the first frame whole. libdav1d exposes its side data to ffprobe.
+# Skip unsupported encoders without overwriting the committed fixtures.
+av1_fixtures() (
+  cd "$out/../../../.."
+  capture() {
+    local file="$1"
+    ffprobe -v quiet -print_format json -show_streams -show_format -show_frames \
+      -read_intervals '%+#1' "internal/domain/mediainfo/testdata/$file" \
+      > "internal/infra/probe/testdata/$file.ffprobe.json"
+  }
+  if ffmpeg -hide_banner -h encoder=libsvtav1 2>&1 | grep -F -- '-dolbyvision' >/dev/null; then
+    dv() {
+      local src="$1" dst="$2"; shift 2
+      ffmpeg -hide_banner -loglevel error -y -i "$out/$src" -frames:v 1 \
+        -c:v libsvtav1 -preset 12 -pix_fmt yuv420p10le -dolbyvision 1 "$@" \
+        -strict unofficial "$tmp/$dst"
+    }
+    p81=mp4-64p-hevc-dv-p81.mp4
+    dv "$p81" mp4-64p-av1-dv-p101.mp4 -tag:v dav1
+    dv "$p81" mkv-64p-av1-dv-p101.mkv
+    dv "$p81" mkv-64p-av1-dv-p104.mkv -vf setparams=color_trc=arib-std-b67
+    # The scaler rejects IPT-C2, so tag the input BT.2020 for the resize.
+    # FFmpeg then writes a 10.1 configuration despite the full-range P5
+    # RPU. Restore the compatibility ID in byte 4 of dvvC, leaving the RPU.
+    dv mp4-2160p-hevc-dv-p5.mp4 mp4-64p-av1-dv-p100.mp4 -tag:v dav1 \
+      -vf setparams=colorspace=bt2020nc,scale=64:64
+    python3 - "$tmp/mp4-64p-av1-dv-p100.mp4" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+data = bytearray(p.read_bytes())
+pos = data.index(b'dvvC') + 4 + 4
+assert data[pos] >> 4 in (0, 1)
+data[pos] &= 0x0f
+p.write_bytes(data)
+PY
+    for file in "$tmp"/*-64p-av1-dv-*; do
+      cp "$file" "$out/"
+      capture "${file##*/}"
+    done
+  fi
+
+  # libaom passes through ST 2094-40 metadata where SVT drops it.
+  if ffmpeg -hide_banner -encoders | grep -F libaom-av1 >/dev/null; then
+    file=mkv-64p-av1-hdr10plus.mkv
+    ffmpeg -hide_banner -loglevel error -y -i "$out/mp4-64p-hevc-hdr10plus.mp4" \
+      -frames:v 1 -c:v libaom-av1 -cpu-used 8 -pix_fmt yuv420p10le -strict unofficial "$tmp/$file"
+    if ffprobe -v quiet -show_frames "$tmp/$file" | grep -F SMPTE2094-40 >/dev/null; then
+      copy "$file" "$file"
+      capture "$file"
+    fi
+  fi
+)
+
+if [[ "${1:-}" == --av1-only ]]; then
+  av1_fixtures
+  exit
+fi
 
 : > "$out/SIZES.txt"
 
@@ -118,8 +177,7 @@ ffmpeg -hide_banner -loglevel error -y -i "$tmp/n.mp4" -c copy "$tmp/n.mkv"
 copy n.mp4 mp4-64p-hevc-hdr10plus.mp4
 copy n.mkv mkv-64p-hevc-hdr10plus.mkv
 
-# Dolby Vision fixtures are NOT generated here: ffmpeg cannot author an RPU.
-# They are small real files kept whole, copied from the plurx repository,
+# The original HEVC Dolby Vision fixtures are kept whole, copied from plurx,
 # where they were authored with libdovi (dovi_tool) and checked with ffprobe:
 #   mkv-64p-hevc-dv-p7-fel.mkv  tools/dv_quality/backends/combined/source.mkv
 #   mp4-2160p-hevc-dv-p5.mp4    crates/plurxd/fixtures/linux-dolby/p5_4k24_fresh.mp4
@@ -127,4 +185,5 @@ copy n.mkv mkv-64p-hevc-hdr10plus.mkv
 # The RPU-only fixtures in mediainfo/dovi/testdata come from
 #   tools/dv_quality/backends/parsed-rpu/fixtures.
 
+av1_fixtures
 ls -la "$out"
