@@ -55,3 +55,13 @@ func FuzzIsHDR10Plus(f *testing.F) {
 func buildRPUSeed(mel bool) []byte {
 	return buildRPU(&testing.T{}, mel)
 }
+
+func FuzzParseT35(f *testing.F) {
+	f.Add(vector(f, "testdata/av1/p84-01.bin"))
+	f.Fuzz(func(_ *testing.T, b []byte) { _, _ = ParseT35(b) })
+}
+
+func FuzzIsHDR10PlusT35(f *testing.F) {
+	f.Add([]byte{0xb5, 0, 0x3c, 0, 1, 4})
+	f.Fuzz(func(_ *testing.T, b []byte) { _ = IsHDR10PlusT35(b) })
+}

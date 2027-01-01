@@ -129,6 +129,10 @@ func ParseRPU(b []byte) (RPU, error) {
 	default:
 		return RPU{}, ErrNotRPU
 	}
+	return parseUnescapedRPU(b)
+}
+
+func parseUnescapedRPU(b []byte) (RPU, error) {
 	end := len(b)
 	for end > 0 && b[end-1] == 0 {
 		end--
