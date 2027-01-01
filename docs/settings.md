@@ -637,17 +637,23 @@ override applies to its primary and additional quality copies.
 
 A film or TV profile can rank HDR presentations (ADR 0031). **Rank by HDR
 and Dolby Vision** starts from the order most people want for a UHD
-library, which you can reorder, trim, or extend:
+library. It prefers DV P7 FEL, DV P7 MEL, DV P8, HDR10+ and HDR10 in
+that order and proposes rejecting DV P5 and DV P10.0. You can change
+these suggestions using the tiers below. Saved profiles keep their policy.
+If an order names neither P10 tier, Curator treats an existing P10 file as
+meeting the HDR target and ranks new P10 candidates below listed tiers.
 
 | Tier | What it is |
 |---|---|
 | DV P7 FEL | Dual-layer Dolby Vision with a full enhancement layer: extra picture data. |
 | DV P7 MEL | Dual-layer with a minimal enhancement layer: the same picture as 8.1 on most players. |
 | DV P8 | Single-layer Dolby Vision over an HDR10 (8.1) or HLG (8.4) base. |
+| DV P10 | AV1 Dolby Vision with a compatible base. The shared tier assumes HDR10 for device derivation. |
 | HDR10+ | Dynamic HDR10 metadata, no Dolby Vision. |
 | HDR10 | Static HDR metadata. |
 | HLG | Broadcast HDR. |
 | DV P5 | Dolby Vision with no HDR10 base: wrong colours on anything without Dolby Vision. |
+| DV P10.0 | AV1 Dolby Vision with no usable base: wrong colours without Dolby Vision. |
 | SDR | No HDR. |
 
 The order **breaks ties after resolution and source**; it never trades
@@ -670,12 +676,16 @@ never makes up for a lower resolution".
 
 **Derive from device** ties SDR with every tier the device can only show as
 SDR (HLG on a player without HLG, everything on an SDR screen), so Curator
-never pays for an HDR upgrade the screen cannot show.
+never pays for an HDR upgrade the screen cannot show. AV1 Dolby Vision
+requires a device that reports profile 10. Without it, the compatible tier
+is tied to the base-layer group and P10.0 is proposed for rejection. The
+compatible group assumes HDR10, including for SDR and HLG bases.
 
 **Reject** lists tiers the profile never takes. A release is refused only
 when it was *measured* as one, or its name states it outright ("DV.P5"):
 a web release tagged just "DV" is *probably* profile 5, and probably is
-not enough to refuse it on.
+not enough to refuse it on. A P10 or DV with AV1 name leaves the base
+unknown and is refused only if both P10 tiers are rejected.
 
 **Pre-flight probe.** With an HDR order or a refusal list set, Curator asks
 Runner (nzbd with the `release-probe-v1` capability) for the first bytes of
