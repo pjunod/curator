@@ -885,8 +885,8 @@ How many downloads may be under way before the searches that cover everything
 wanted stop looking for upgrades. Default **10**; `0` removes the limit; an
 invalid value keeps the default and logs a warning. Read at start.
 
-Every download counts from the moment it is grabbed until it is imported. At
-the limit, the backlog search and the Wanted page's **Search all** and
+Every download counts from the moment it is grabbed until it is imported,
+except one waiting for a person to approve its import. At the limit, the backlog search and the Wanted page's **Search all** and
 whole-reason runs go on with what is missing and wait with what would only be
 a better copy, then carry on by themselves when the queue is shorter. Nothing
 is skipped. Searches for one title, RSS and replacements of failed grabs are

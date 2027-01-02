@@ -575,6 +575,15 @@ func TestBacklogUpgradesWaitForTheDownloadQueue(t *testing.T) {
 	if got := len(searchedIDs(t, db)); got != 13 {
 		t.Fatalf("%d titles searched once the queue was shorter, want all 13", got)
 	}
+	// A full queue with no upgrade to wait for does not keep the pass open.
+	if _, err := db.W.Exec(`DELETE FROM media_files`); err != nil {
+		t.Fatal(err)
+	}
+	busyQueue(t, db, itemID, 3)
+	svc.InvalidateWanted()
+	if err := runBacklog(ctx, svc); err != nil {
+		t.Fatalf("a pass with nothing to hold back did not end: %v", err)
+	}
 }
 
 // A queued season of upgrades waits without taking the slot other seasons
@@ -659,6 +668,19 @@ func TestUpgradeQueueLimit(t *testing.T) {
 	}
 	svc, db, itemID := setup(t, nil, &fakeClient{})
 	busyQueue(t, db, itemID, 30)
+	if wait, err := svc.upgradesMustWait(context.Background()); !wait || err != nil {
+		t.Fatalf("30 downloads and no wait: %v %v", wait, err)
+	}
+	// Imports waiting for a person would hold upgrades until somebody came.
+	if _, err := db.W.Exec(`UPDATE downloads SET state='awaiting_import'`); err != nil {
+		t.Fatal(err)
+	}
+	if wait, err := svc.upgradesMustWait(context.Background()); wait || err != nil {
+		t.Fatalf("waited for imports only a person can start: %v %v", wait, err)
+	}
+	if _, err := db.W.Exec(`UPDATE downloads SET state='downloading'`); err != nil {
+		t.Fatal(err)
+	}
 	svc.upgradeQueueLimit = 0
 	if wait, err := svc.upgradesMustWait(context.Background()); wait || err != nil {
 		t.Fatalf("no limit still waits: %v %v", wait, err)

@@ -841,11 +841,13 @@ func (d *DB) ListActiveDownloads(ctx context.Context) ([]Download, error) {
 }
 
 // CountDownloading is how many downloads the clients and the importer still
-// have to work through. Imports a person started are not theirs.
+// have to work through. What waits for a person, or was started by one, is not
+// theirs. Jobs the client holds count: it holds them when it is short of room,
+// and their deadline ends them.
 func (d *DB) CountDownloading(ctx context.Context) (int, error) {
 	var n int
 	err := d.R.QueryRowContext(ctx, `SELECT count(*) FROM downloads WHERE protocol!='manual'
-		AND state IN ('grabbed','submitting','downloading','held','downloaded','awaiting_import','importing')`).Scan(&n)
+		AND state IN ('grabbed','submitting','downloading','held','downloaded','importing')`).Scan(&n)
 	return n, err
 }
 

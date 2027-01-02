@@ -70,8 +70,9 @@ func (f FileQuality) NeedsProbe(sizeOnDisk int64) bool {
 	// one reads (mediainfo.ProberRevision). Provenance has no say in it: it
 	// names where the SOURCE came from, and a file whose source is its name's,
 	// its release's or a person's word was measured all the same. The probe
-	// keeps a stated source.
-	return f.Info.Outdated()
+	// keeps a stated source. A record that measured no picture stays at no
+	// revision however often it is read, so it is not read again for that.
+	return f.Info.Measured() && f.Info.Outdated()
 }
 
 // CopyDiskState is what one copy of an item actually has on disk.

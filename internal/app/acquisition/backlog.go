@@ -226,12 +226,11 @@ func (s *Service) handleBacklogSearch(ctx context.Context, j domain.Job) error {
 	if err != nil {
 		return err
 	}
+	held := 0
 	if wait {
 		due := len(units)
 		units = slices.DeleteFunc(units, func(u backlogUnit) bool { return !u.missing })
-		if len(units) == 0 && due > 0 {
-			return &sqlite.BudgetDeferred{At: time.Now().Add(upgradeRecheck), Reason: "backlog: " + waitingForDownloads}
-		}
+		held = due - len(units)
 	}
 	limit := len(units)
 	if slices.ContainsFunc(enabled, func(cfg ports.IndexerConfig) bool { return cfg.DailyRequestCap > 0 }) {
@@ -295,9 +294,9 @@ func (s *Service) handleBacklogSearch(ctx context.Context, j domain.Job) error {
 		}
 		return &sqlite.BudgetDeferred{At: time.Now().Add(slotHandover), Reason: "backlog: more titles to search"}
 	}
-	if wait {
+	if held > 0 {
 		// Everything missing is searched; the upgrades are still to come.
-		return &sqlite.BudgetDeferred{At: time.Now().Add(slotHandover), Reason: "backlog: more titles to search"}
+		return &sqlite.BudgetDeferred{At: time.Now().Add(upgradeRecheck), Reason: "backlog: " + waitingForDownloads}
 	}
 	// A pass started while this step ran makes every title due again.
 	res, err := s.db.W.ExecContext(ctx, `UPDATE jobs SET payload=json_set(payload,'$.closing',json('true')) WHERE id=? AND json_extract(payload,'$.started')=?`, j.ID, p.Started)

@@ -41,3 +41,17 @@ func TestNeedsProbeAfterProberRevision(t *testing.T) {
 		}
 	}
 }
+
+// A file whose picture could not be measured gets no prober revision, so being
+// behind the current one must not queue it on every scan.
+func TestAnUnmeasuredRecordIsNotProbedForever(t *testing.T) {
+	f := FileQuality{Probed: true, Size: 10, Provenance: mediainfo.ProvenanceFilename,
+		Info: mediainfo.Info{Container: mediainfo.ContainerMKV, Video: &mediainfo.VideoInfo{Codec: "hevc"}}}
+	if f.NeedsProbe(10) {
+		t.Fatal("queued again although reading it changes nothing")
+	}
+	f.Info.Video.Width, f.Info.Video.Height = 3840, 2160
+	if !f.NeedsProbe(10) {
+		t.Fatal("a measured record from an old prober is not read again")
+	}
+}

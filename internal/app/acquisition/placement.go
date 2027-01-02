@@ -330,6 +330,8 @@ func (s *Service) priorLibraryIdentity(ctx context.Context, dest string, incomin
 	return digest, generation, err
 }
 
+const unreadPrefix = "unread:"
+
 // unreadIdentity stands in PreviousSHA256 for a prior file nobody read: its
 // inode, size and mtime, marked so that it can never equal a digest. It is not
 // empty, which would say there was no prior file.
@@ -338,14 +340,19 @@ func unreadIdentity(info os.FileInfo) string {
 	if generation == "" {
 		return ""
 	}
-	return "unread:" + contentPart(generation)
+	return unreadPrefix + contentPart(generation)
 }
 
 // priorFileDigest is the digest of the file at path when it may be the prior
 // file p recorded, at its own name or as the rollback link: one that still has
-// the recorded inode, size and mtime is that file and is not read.
+// the recorded inode, size and mtime is that file and is not read. Nor is any
+// other when the prior file was recorded unread: no digest could match that.
 func priorFileDigest(ctx context.Context, p sqlite.Placement, path string) (string, int64, string, error) {
 	return fileDigestSnapshotUnlessRecorded(ctx, path, func(info os.FileInfo) (string, bool, error) {
+		if strings.HasPrefix(p.PreviousSHA256, unreadPrefix) {
+			identity := unreadIdentity(info)
+			return identity, identity != "", nil
+		}
 		return p.PreviousSHA256, p.PreviousSHA256 != "" && sameContentGeneration(p.TargetFileGeneration, info), nil
 	})
 }

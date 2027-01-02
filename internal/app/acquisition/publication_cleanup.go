@@ -462,7 +462,8 @@ func (s *Service) cleanupManifest(pub sqlite.Publication, allRemoved bool) (map[
 
 // cleanupPublicationFile decides one file from its recorded outcome and
 // unlinks it. It never leaves a file for a person: a discarded file leaves
-// only while its source still matches the manifest; a placed file leaves once its
+// only while its source is the object the import took up, or still matches the
+// manifest; a placed file leaves once its
 // library copy is proven, and becomes discarded{superseded} when the library
 // no longer holds it because something newer replaced or removed it. err is
 // transient (storage, a read error, a file changing while checked, a library
