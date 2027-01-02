@@ -1027,18 +1027,19 @@ type Publication struct {
 }
 
 type PublicationFile struct {
-	PublicationID int64
-	Path          string
-	Bytes         int64
-	Sha256        string
-	WantableID    string
-	Outcome       string
-	DiscardReason string
-	LibraryPath   string
-	PlacedSha256  string
-	Reason        string
-	RemovedAt     int64
-	UpdatedAt     int64
+	PublicationID    int64
+	Path             string
+	Bytes            int64
+	Sha256           string
+	WantableID       string
+	Outcome          string
+	DiscardReason    string
+	LibraryPath      string
+	PlacedSha256     string
+	Reason           string
+	RemovedAt        int64
+	UpdatedAt        int64
+	SourceGeneration string
 }
 
 type QualityProfile struct {
