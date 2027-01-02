@@ -135,11 +135,57 @@ type Transfer struct {
 	// absence is explicit rather than a zero percentage.
 	Bytes int64 `json:"bytes,omitempty"`
 	Total int64 `json:"total,omitempty"`
-	// BytesPerSecond over the life of this transfer, not an instantaneous
-	// rate: an instantaneous one is mostly noise on a network mount, and the
-	// question a person is actually asking is "will this finish tonight".
+	// BytesPerSecond is the current rate, over the last one to two
+	// rateWindows: one buffer's rate is noise on a network mount, and an
+	// average since StartedAt counts the time before the first byte and hides
+	// a copy that has slowed down. 0 when it is not known.
 	BytesPerSecond float64 `json:"bytesPerSecond,omitempty"`
 	Detail         string  `json:"detail,omitempty"`
+
+	// The rate is measured from rateFrom; rateNext takes its place once it is
+	// a rateWindow old. reported is the last byte count's time.
+	rateFrom, rateNext sample
+	reported           time.Time
+}
+
+// sample is a byte count at a moment.
+type sample struct {
+	at    time.Time
+	bytes int64
+}
+
+const (
+	rateWindow = 10 * time.Second
+	// rateStale is how long a rate outlives the last byte count. Longer than
+	// the 30-second poll that reports a download.
+	rateStale = time.Minute
+)
+
+// measure records a byte count and the rate it implies.
+func (t *Transfer) measure(now time.Time, done, total int64) {
+	if t.rateFrom.at.IsZero() || done < t.Bytes || total != t.Total || now.Sub(t.reported) > rateStale {
+		// The first count, the next file of the same job, or the end of a
+		// stall: what came before says nothing about the rate from here.
+		t.rateFrom = sample{now, done}
+		t.rateNext = t.rateFrom
+		t.BytesPerSecond = 0
+	}
+	if now.Sub(t.rateNext.at) >= rateWindow {
+		t.rateFrom, t.rateNext = t.rateNext, sample{now, done}
+	}
+	if secs := now.Sub(t.rateFrom.at).Seconds(); secs >= 0.5 {
+		t.BytesPerSecond = float64(done-t.rateFrom.bytes) / secs
+	}
+	t.Bytes, t.Total, t.reported = done, total, now
+}
+
+// at is the transfer as a reader sees it now: with no rate once the byte
+// counts have stopped.
+func (t Transfer) at(now time.Time) Transfer {
+	if !t.reported.IsZero() && now.Sub(t.reported) > rateStale {
+		t.BytesPerSecond = 0
+	}
+	return t
 }
 
 // Elapsed is how long this transfer has been running.
@@ -168,12 +214,13 @@ type key struct {
 // Registry holds what is in flight. Safe for concurrent use; every method is
 // O(number of in-flight transfers), which is bounded by the queue.
 type Registry struct {
-	mu sync.Mutex
-	m  map[key]Transfer
+	mu  sync.Mutex
+	m   map[key]Transfer
+	now func() time.Time
 }
 
 // New returns an empty registry.
-func New() *Registry { return &Registry{m: map[key]Transfer{}} }
+func New() *Registry { return &Registry{m: map[key]Transfer{}, now: time.Now} }
 
 // Begin records a transfer entering a stage, returning a handle for
 // reporting progress and finishing.
@@ -213,6 +260,7 @@ func (r *Registry) Begin(t Transfer) *Handle {
 		if t.Bytes == 0 {
 			t.Bytes, t.Total, t.BytesPerSecond = prev.Bytes, prev.Total, prev.BytesPerSecond
 		}
+		t.rateFrom, t.rateNext, t.reported = prev.rateFrom, prev.rateNext, prev.reported
 	} else {
 		t.StartedAt = time.Now()
 	}
@@ -267,7 +315,7 @@ func (r *Registry) Stage(download int64) (Transfer, bool) {
 			best, found = t, true
 		}
 	}
-	return best, found
+	return best.at(r.now()), found
 }
 
 // Snapshot is everything in flight, newest first.
@@ -278,7 +326,7 @@ func (r *Registry) Snapshot() []Transfer {
 	r.mu.Lock()
 	out := make([]Transfer, 0, len(r.m))
 	for _, t := range r.m {
-		out = append(out, t)
+		out = append(out, t.at(r.now()))
 	}
 	r.mu.Unlock()
 	// Stable, and oldest first: the thing that has been running longest is
@@ -365,12 +413,13 @@ func (h *Handle) Bytes(done, total int64) {
 	if h == nil || h.reg == nil {
 		return
 	}
+	now := h.reg.now()
 	h.mu.Lock()
-	if done < total && time.Since(h.reported) < progressFlush {
+	if done < total && now.Sub(h.reported) < progressFlush {
 		h.mu.Unlock()
 		return
 	}
-	h.reported = time.Now()
+	h.reported = now
 	h.mu.Unlock()
 
 	h.reg.mu.Lock()
@@ -379,10 +428,7 @@ func (h *Handle) Bytes(done, total int64) {
 	if !ok {
 		return
 	}
-	t.Bytes, t.Total = done, total
-	if secs := time.Since(t.StartedAt).Seconds(); secs > 0.5 {
-		t.BytesPerSecond = float64(done) / secs
-	}
+	t.measure(now, done, total)
 	h.reg.m[h.k] = t
 }
 
