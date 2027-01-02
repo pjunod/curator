@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 // file is the one Curator's library records at the path and still the object
 // its placement published, the recorded digest is used and the file is not
 // read (hash once); a file with no record, or whose generation moved, is
-// hashed.
+// hashed only when the incoming file is of its very size.
 func TestPriorLibraryIdentityUsesTheRecordUnlessTheFileMoved(t *testing.T) {
 	f := setupV2(t, nil)
 	dl := f.grab(1, epOne)
@@ -46,7 +47,7 @@ func TestPriorLibraryIdentityUsesTheRecordUnlessTheFileMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest, generation, err := f.svc.priorLibraryIdentity(f.ctx, lib)
+	digest, generation, err := f.svc.priorLibraryIdentity(f.ctx, lib, int64(len(body)))
 	if err != nil || digest != forged || generation != deliveryFileGeneration(info) {
 		t.Fatalf("recorded, unchanged target: %s %s (%v), want the recorded digest and current generation unread", digest, generation, err)
 	}
@@ -55,7 +56,7 @@ func TestPriorLibraryIdentityUsesTheRecordUnlessTheFileMoved(t *testing.T) {
 	if _, err = f.db.W.ExecContext(f.ctx, `UPDATE import_placements SET data=json_set(data,'$.state','retained') WHERE id=?`, custody.PlacementID); err != nil {
 		t.Fatal(err)
 	}
-	if digest, _, err = f.svc.priorLibraryIdentity(f.ctx, lib); err != nil || digest != truth {
+	if digest, _, err = f.svc.priorLibraryIdentity(f.ctx, lib, int64(len(body))); err != nil || digest != truth {
 		t.Fatalf("uncommitted record: %s (%v), want the file read (%s)", digest, err, truth)
 	}
 	if _, err = f.db.W.ExecContext(f.ctx, `UPDATE import_placements SET data=json_set(data,'$.state','committed') WHERE id=?`, custody.PlacementID); err != nil {
@@ -75,7 +76,7 @@ func TestPriorLibraryIdentityUsesTheRecordUnlessTheFileMoved(t *testing.T) {
 	if err = os.Chtimes(lib, later, later); err != nil {
 		t.Fatal(err)
 	}
-	digest, _, err = f.svc.priorLibraryIdentity(f.ctx, lib)
+	digest, _, err = f.svc.priorLibraryIdentity(f.ctx, lib, int64(len(body)))
 	if want := fmt.Sprintf("%x", sha256.Sum256([]byte(changed))); err != nil || digest != want {
 		t.Fatalf("changed target: %s (%v), want it read (%s)", digest, err, want)
 	}
@@ -85,13 +86,21 @@ func TestPriorLibraryIdentityUsesTheRecordUnlessTheFileMoved(t *testing.T) {
 	if err = os.WriteFile(stray, []byte("not imported by Curator"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	digest, _, err = f.svc.priorLibraryIdentity(f.ctx, stray)
+	digest, _, err = f.svc.priorLibraryIdentity(f.ctx, stray, int64(len("not imported by Curator")))
 	if want := fmt.Sprintf("%x", sha256.Sum256([]byte("not imported by Curator"))); err != nil || digest != want {
 		t.Fatalf("unrecorded target: %s (%v), want it read (%s)", digest, err, want)
 	}
 
+	// With an incoming file of another size there is nothing a digest could
+	// say, so the same file is recorded by what it is, unread. The marker is
+	// never empty (that means no prior file) and never a digest.
+	digest, generation, err = f.svc.priorLibraryIdentity(f.ctx, stray, 1)
+	if info, e := os.Lstat(stray); e != nil || err != nil || digest != unreadIdentity(info) || !strings.HasPrefix(digest, "unread:") || generation != deliveryFileGeneration(info) {
+		t.Fatalf("unrecorded target of another size: %s %s (%v), want its unread identity", digest, generation, err)
+	}
+
 	// No target at all is os.ErrNotExist, as before.
-	if _, _, err = f.svc.priorLibraryIdentity(f.ctx, filepath.Join(filepath.Dir(lib), "absent.mkv")); !os.IsNotExist(err) {
+	if _, _, err = f.svc.priorLibraryIdentity(f.ctx, filepath.Join(filepath.Dir(lib), "absent.mkv"), 1); !os.IsNotExist(err) {
 		t.Fatalf("missing target: %v, want not exist", err)
 	}
 }

@@ -64,7 +64,7 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 			continue
 		}
 		if f.Path != p.Target && scope.DeferCleanup && scope.PublishedDigests[f.Path] != "" {
-			digest, _, e := fileDigest(ctx, f.Path)
+			digest, e := s.libraryFileDigest(ctx, f.Path)
 			if e != nil {
 				return e
 			}
@@ -84,11 +84,11 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 		// A receipt for the same bytes is idempotent; it does not replace them.
 		// A tracked file already gone from disk leaves nothing to compare.
 		if f.Path == p.Target {
-			digest, _, e := fileDigest(ctx, f.Path)
+			same, e := targetHoldsPlacement(ctx, p)
 			if e != nil && !errors.Is(e, os.ErrNotExist) {
 				return e
 			}
-			if e == nil && digest == p.SHA256 {
+			if e == nil && same {
 				continue
 			}
 		}
@@ -115,7 +115,7 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 			// Only bytes that would be overwritten need it: a row whose file is
 			// already gone (or holds these same bytes) is a fresh fill.
 			if f.Path == p.Target && !targetAuthorized {
-				if err := authorizeDisbelievedTarget(ctx, item, p); err != nil {
+				if err := authorizeDisbelievedTarget(ctx, s.db.EpisodesRuntime(ctx, item.ID, p.EpisodeIDs), p); err != nil {
 					return err
 				}
 				targetAuthorized = true
@@ -152,6 +152,23 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 	return nil
 }
 
+// targetHoldsPlacement reports whether the destination already holds the bytes
+// p would put there. Files of different sizes do not, and the prior file p
+// recorded was settled when it was recorded; only another file of the very size
+// is read.
+func targetHoldsPlacement(ctx context.Context, p sqlite.Placement) (bool, error) {
+	digest, _, _, err := fileDigestSnapshotUnlessRecorded(ctx, p.Target, func(info os.FileInfo) (string, bool, error) {
+		switch {
+		case info.Size() != p.Size:
+			return "", true, nil
+		case placementPublishedByIdentity(p, info):
+			return p.SHA256, true, nil
+		}
+		return p.PreviousSHA256, p.PreviousSHA256 != "" && sameContentGeneration(p.TargetFileGeneration, info), nil
+	})
+	return err == nil && digest != "" && digest == p.SHA256, err
+}
+
 // authorizeDisbelievedTarget proves, from the bytes rather than the library
 // row, that the file at the destination is still the implausible file the
 // library disbelieved. The row is only a pointer: the bytes are proven to be
@@ -159,13 +176,13 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 // measured again, and publishPlacement re-proves PreviousSHA256 before
 // anything is renamed, so bytes swapped after this measurement are refused
 // there. A payload that is itself implausible never replaces anything.
-func authorizeDisbelievedTarget(ctx context.Context, item domain.MediaItem, p sqlite.Placement) error {
+func authorizeDisbelievedTarget(ctx context.Context, runtime int, p sqlite.Placement) error {
 	if p.Provenance == mediainfo.ProvenanceImplausible || !p.Info.Measured() {
 		// Never act on ignorance (ADR 0013 section 5): only a payload whose
 		// bytes were measured and believed may destroy anything.
 		return importNoGainf("measured payload is itself implausible or could not be measured; it cannot replace the disbelieved file at %s", p.Target)
 	}
-	digest, _, generation, err := fileDigestSnapshot(ctx, p.Target)
+	digest, _, generation, err := priorFileDigest(ctx, p, p.Target)
 	reviewed := generation != "" && (generation == p.TargetFileGeneration || (p.TargetAfterBackupGen != "" && generation == p.TargetAfterBackupGen))
 	if err != nil || digest != p.PreviousSHA256 || !reviewed {
 		return importPolicyRefusalf("disbelieved destination changed after placement preview: %s", p.Target)
@@ -174,7 +191,7 @@ func authorizeDisbelievedTarget(ctx context.Context, item domain.MediaItem, p sq
 	if !info.Measured() {
 		return importLibraryRefusalf("disbelieved destination could not be measured again: %s", p.Target)
 	}
-	if _, implausible := mediainfo.Check(info, item.Runtime); !implausible {
+	if _, implausible := mediainfo.Check(info, runtime); !implausible {
 		return importLibraryRefusalf("the file at %s is recorded as implausible but now measures plausible; rescan it before replacing", p.Target)
 	}
 	return nil

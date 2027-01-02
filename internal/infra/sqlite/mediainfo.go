@@ -67,10 +67,12 @@ func (f FileQuality) NeedsProbe(sizeOnDisk int64) bool {
 		return true
 	}
 	// A measurement from an older prober may be missing facts the current
-	// one reads (mediainfo.ProberRevision). Only measured records qualify: a
-	// manual quality is the user's, and a filename hint is re-probed anyway.
-	measured := f.Provenance == mediainfo.ProvenanceProbe || f.Provenance == mediainfo.ProvenanceImplausible
-	return measured && f.Info.Outdated()
+	// one reads (mediainfo.ProberRevision). Provenance has no say in it: it
+	// names where the SOURCE came from, and a file whose source is its name's,
+	// its release's or a person's word was measured all the same. The probe
+	// keeps a stated source. A record that measured no picture stays at no
+	// revision however often it is read, so it is not read again for that.
+	return f.Info.Measured() && f.Info.Outdated()
 }
 
 // CopyDiskState is what one copy of an item actually has on disk.
@@ -244,6 +246,33 @@ func (d *DB) ItemRuntime(ctx context.Context, itemID int64) int {
 		return 0
 	}
 	return int(r.Runtime)
+}
+
+// EpisodesRuntime is ItemRuntime for a file or release of the given episodes:
+// the shortest of them whose own length is known, else the item's.
+func (d *DB) EpisodesRuntime(ctx context.Context, itemID int64, episodeIDs []int64) int {
+	shortest := 0
+	for _, id := range episodeIDs {
+		var n int
+		if d.R.QueryRowContext(ctx, `SELECT runtime FROM episodes WHERE id=? AND media_item_id=?`, id, itemID).Scan(&n) == nil &&
+			n > 0 && (shortest == 0 || n < shortest) {
+			shortest = n
+		}
+	}
+	if shortest > 0 {
+		return shortest
+	}
+	return d.ItemRuntime(ctx, itemID)
+}
+
+// FileRuntime is how long a library file should run, by the episodes it holds.
+func (d *DB) FileRuntime(ctx context.Context, itemID, fileID int64) int {
+	var n int
+	if d.R.QueryRowContext(ctx, `SELECT COALESCE(MIN(e.runtime),0) FROM media_file_episodes l JOIN episodes e ON e.id=l.episode_id
+		WHERE l.media_file_id=? AND e.runtime>0`, fileID).Scan(&n) == nil && n > 0 {
+		return n
+	}
+	return d.ItemRuntime(ctx, itemID)
 }
 
 // EpisodeDiskState is the same idea per episode: which episodes of one copy

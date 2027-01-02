@@ -40,7 +40,7 @@ func hdr10Remux(t *testing.T, db *sqlite.DB, movieID int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info := mediainfo.Info{
+	info := mediainfo.Info{ProberRevision: mediainfo.ProberRevision,
 		Container:  mediainfo.ContainerMKV,
 		Video:      &mediainfo.VideoInfo{Codec: "hevc", Width: 3840, Height: 2160, BitDepth: 10, HDR: []string{mediainfo.HDR10}},
 		Audio:      []mediainfo.AudioInfo{{Codec: "dts", Channels: 8, Language: "eng"}},

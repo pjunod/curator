@@ -64,6 +64,7 @@ var searchReasons = []searchReason{
 	{"waiting for admitted season comparison", "behind_comparison", "queued behind another season search"},
 	{"waiting for manual request capacity", "capacity", "waiting for enough request allowance to search the whole season"},
 	{"waiting for capacity", "capacity", "waiting for enough request allowance to search the whole season"},
+	{waitingForDownloads, "download_queue", "waiting for the download queue to shorten before looking for better copies"},
 	{"waiting for remaining active plan work", "active_downloads", "waiting for this season's current downloads to finish"},
 	{"retrying capability scope", "indexer_retry", "retrying {indexer} after an error"},
 	{"retrying incomplete provider scope", "indexer_retry", "retrying {indexer} after an error"},

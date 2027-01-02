@@ -672,6 +672,16 @@ func (s *Service) runSeasonSearch(ctx context.Context, j domain.Job) error {
 		return ErrNoIndexers
 	}
 	now := time.Now()
+	if p.Started.IsZero() && p.Trigger == seasonTriggerBacklog && !p.Manual &&
+		!slices.ContainsFunc(targets, func(e domain.EpisodeWantable) bool { return !e.OnDisk() }) {
+		wait, err := s.upgradesMustWait(ctx)
+		if err != nil {
+			return err
+		}
+		if wait {
+			return &sqlite.BudgetDeferred{At: now.Add(upgradeRecheck), Reason: waitingForDownloads}
+		}
+	}
 	if p.Started.IsZero() {
 		// Completion-first admission: unopened work has no evidence clock. A single
 		// open comparison is conservative and never creates partial via rotation.
@@ -1164,7 +1174,7 @@ func (s *Service) hasTargetSingle(ctx context.Context, matches *releaseMatcher, 
 		if rel := memory.judge(r, parsed, ep); !memory.decide(rel, r, ep, profile).Accepted || !profile.Met(rel.Quality, true) {
 			continue
 		}
-		if _, bad := sizeImplausible(parsed.Quality, r, s.db.ItemRuntime(ctx, ep.Item)); !bad {
+		if _, bad := sizeImplausible(parsed.Quality, r, s.runtimeOf(ctx, ep)); !bad {
 			return true
 		}
 	}
@@ -1211,7 +1221,11 @@ func (s *Service) admitSeasonCandidates(ctx context.Context, p seasonCheckpoint,
 	if err != nil {
 		return tally, err
 	}
-	runtime := s.db.ItemRuntime(ctx, item.ID)
+	ids := make([]int64, 0, len(targets))
+	for _, e := range targets {
+		ids = append(ids, e.EpisodeID)
+	}
+	runtime := s.db.EpisodesRuntime(ctx, item.ID, ids)
 	in := acquisitionplan.Input{AllowPacks: allowPacks}
 	byEp := map[acquisitionplan.EpisodeKey]domain.EpisodeWantable{}
 	for _, e := range targets {

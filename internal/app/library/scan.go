@@ -570,7 +570,7 @@ func (s *Service) scanItem(ctx context.Context, selected domain.MediaItem, prima
 			if q := parser.Parse(filepath.Base(path)).Quality; q.Resolution != 0 || q.Source != quality.SourceUnknown {
 				_ = s.db.SetScanFileQuality(ctx, id, item.ID, ff.Size, result.FileGenerations[path], q)
 			}
-			if rec, ok := probeState[path]; !ok || rec.NeedsProbe(ff.Size) {
+			if rec, ok := probeState[path]; !ok || rec.NeedsProbe(ff.Size) || s.disbeliefLapsed(ctx, rec) {
 				if e := s.EnqueueProbe(ctx, id); e != nil {
 					s.log.Warn("scan: probe could not be queued", "file", id, "err", e)
 				}

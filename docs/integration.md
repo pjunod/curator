@@ -395,8 +395,10 @@ other client keeps the established path and records its failures the same way.
   link). When the publication was copied across volumes a linked file is
   hashed once, so every placed byte is verified once. The library file an
   upgrade replaces is not read either when Curator placed it and it is
-  still that object (its recorded size, inode and mtime); only a file with
-  no record, or one changed since, is hashed.
+  still that object (its recorded size, inode and mtime); a file with no
+  record, or one changed since, is hashed only when the new file has exactly
+  its size. Cleanup removes a publication file unread while it is the object
+  the import took up (size, inode, mtime recorded before the copy).
 - **Which attempt wins a destination** is Curator's own record
   (`wantable_attempts`: the download it last chose for each wantable), never
   generation ids or arrival time. A file from another attempt is

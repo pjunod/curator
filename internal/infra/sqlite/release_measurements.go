@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -22,26 +23,29 @@ type ReleaseMeasurement struct {
 	Season      int    // WholeRelease unless the import placed an episode
 	Episode     int
 	Tier        hdr.Tier
-	Resolution  int // an import's measured resolution; 0 = not measured
+	Resolution  int    // an import's measured resolution; 0 = not measured
+	Codec       string // the measured video codec; "" in rows older than the column
 }
 
 // RecordReleaseMeasurement stores a measurement, replacing an earlier one of
 // the same release, post and episode.
 func (d *DB) RecordReleaseMeasurement(ctx context.Context, m ReleaseMeasurement) error {
 	_, err := d.W.ExecContext(ctx, `INSERT INTO release_measurements
-		(media_item_id,release_key,post_key,season,episode,tier,resolution,prober,measured_at) VALUES(?,?,?,?,?,?,?,?,?)
+		(media_item_id,release_key,post_key,season,episode,tier,resolution,codec,prober,measured_at) VALUES(?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(media_item_id,release_key,post_key,season,episode)
-		DO UPDATE SET tier=excluded.tier,resolution=excluded.resolution,prober=excluded.prober,measured_at=excluded.measured_at`,
-		m.MediaItemID, m.ReleaseKey, m.PostKey, m.Season, m.Episode, string(m.Tier), m.Resolution,
+		DO UPDATE SET tier=excluded.tier,resolution=excluded.resolution,codec=excluded.codec,prober=excluded.prober,measured_at=excluded.measured_at`,
+		m.MediaItemID, m.ReleaseKey, m.PostKey, m.Season, m.Episode, string(m.Tier), m.Resolution, m.Codec,
 		mediainfo.ProberRevision, time.Now().UnixMilli())
 	return err
 }
 
-// ReleaseMeasurements lists what the current prober measured of a title's
-// releases.
+// ReleaseMeasurements lists what is measured of a title's releases. A row an
+// older prober wrote is left out only when the current one would read more of
+// that codec, the rule files follow (mediainfo.Info.Outdated): hiding them all
+// at every revision would set every release name free to be believed again.
 func (d *DB) ReleaseMeasurements(ctx context.Context, mediaItemID int64) ([]ReleaseMeasurement, error) {
-	rows, err := d.R.QueryContext(ctx, `SELECT release_key,post_key,season,episode,tier,resolution
-		FROM release_measurements WHERE media_item_id=? AND prober>=?`, mediaItemID, mediainfo.ProberRevision)
+	rows, err := d.R.QueryContext(ctx, `SELECT release_key,post_key,season,episode,tier,resolution,codec,prober
+		FROM release_measurements WHERE media_item_id=?`, mediaItemID)
 	if err != nil {
 		return nil, err
 	}
@@ -49,8 +53,13 @@ func (d *DB) ReleaseMeasurements(ctx context.Context, mediaItemID int64) ([]Rele
 	var out []ReleaseMeasurement
 	for rows.Next() {
 		m := ReleaseMeasurement{MediaItemID: mediaItemID}
-		if err := rows.Scan(&m.ReleaseKey, &m.PostKey, &m.Season, &m.Episode, &m.Tier, &m.Resolution); err != nil {
+		var prober int
+		if err := rows.Scan(&m.ReleaseKey, &m.PostKey, &m.Season, &m.Episode, &m.Tier, &m.Resolution, &m.Codec, &prober); err != nil {
 			return nil, err
+		}
+		measured := mediainfo.Info{ProberRevision: prober, Video: &mediainfo.VideoInfo{Codec: cmp.Or(m.Codec, "hevc")}}
+		if measured.Outdated() {
+			continue
 		}
 		out = append(out, m)
 	}
@@ -141,6 +150,43 @@ func (d *DB) ShortDeliveries(ctx context.Context, mediaItemID int64) ([]ShortDel
 			return nil, err
 		}
 		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// DeliveredFile is a library file still held from a release: the movie, or one
+// episode of it (a file of two episodes is listed for each).
+type DeliveredFile struct {
+	Release         string // the release name as it was grabbed
+	Season, Episode int    // WholeRelease for a movie
+	File            FileQuality
+}
+
+// DeliveredFiles lists a title's files that came from a named release, the
+// largest last. The files themselves say what their releases deliver, however
+// long ago they were imported.
+func (d *DB) DeliveredFiles(ctx context.Context, mediaItemID int64) ([]DeliveredFile, error) {
+	rows, err := d.R.QueryContext(ctx, `SELECT f.source_release,COALESCE(e.season_number,?),COALESCE(e.episode_number,?),
+			f.size,f.quality,f.media_info,f.quality_provenance,f.quality_confidence,f.probed_at
+		FROM media_files f JOIN media_items m ON m.id=f.media_item_id
+		LEFT JOIN media_file_episodes l ON l.media_file_id=f.id LEFT JOIN episodes e ON e.id=l.episode_id
+		WHERE f.media_item_id=? AND f.source_release!='' AND (m.kind='movie' OR e.id IS NOT NULL) ORDER BY f.size,f.id`,
+		WholeRelease, WholeRelease, mediaItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []DeliveredFile
+	for rows.Next() {
+		var f DeliveredFile
+		var q, info string
+		var probedAt int64
+		if err := rows.Scan(&f.Release, &f.Season, &f.Episode, &f.File.Size, &q, &info,
+			&f.File.Provenance, &f.File.Confidence, &probedAt); err != nil {
+			return nil, err
+		}
+		f.File.applyQuality(q, info, probedAt)
+		out = append(out, f)
 	}
 	return out, rows.Err()
 }

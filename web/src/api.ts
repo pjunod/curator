@@ -1594,6 +1594,7 @@ export interface WantedSearchRun {
   failed: number
   grabbed: number
   error?: string
+  waiting?: string
 }
 
 export interface WantedSearchResult {

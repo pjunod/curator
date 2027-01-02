@@ -758,7 +758,7 @@ func (s *Service) importDownloadFiles(ctx context.Context, dl sqlite.Download, s
 				outcome.ReplacementDisposition = "selected"
 			}
 			if scope.PublishedDigests != nil {
-				if digest, _, e := fileDigest(ctx, put.Path); e == nil {
+				if digest, e := s.libraryFileDigest(ctx, put.Path); e == nil {
 					scope.PublishedDigests[put.Path] = digest
 				}
 			}

@@ -1088,6 +1088,7 @@ const (
 	OpenSearchReasonAllowanceSpent   OpenSearchReason = "allowance_spent"
 	OpenSearchReasonBehindComparison OpenSearchReason = "behind_comparison"
 	OpenSearchReasonCapacity         OpenSearchReason = "capacity"
+	OpenSearchReasonDownloadQueue    OpenSearchReason = "download_queue"
 	OpenSearchReasonEmpty            OpenSearchReason = ""
 	OpenSearchReasonIndexerRetry     OpenSearchReason = "indexer_retry"
 	OpenSearchReasonLibraryChanged   OpenSearchReason = "library_changed"
@@ -1109,6 +1110,8 @@ func (e OpenSearchReason) Valid() bool {
 	case OpenSearchReasonBehindComparison:
 		return true
 	case OpenSearchReasonCapacity:
+		return true
+	case OpenSearchReasonDownloadQueue:
 		return true
 	case OpenSearchReasonEmpty:
 		return true
@@ -6059,6 +6062,9 @@ type WantedSearchRun struct {
 	StartedAt         *time.Time            `json:"startedAt,omitempty"`
 	Status            WantedSearchRunStatus `json:"status"`
 	TargetDelayMs     int                   `json:"targetDelayMs"`
+
+	// Waiting Why an active run is not searching right now.
+	Waiting *string `json:"waiting,omitempty"`
 }
 
 // WantedSearchRunStatus defines model for WantedSearchRun.Status.

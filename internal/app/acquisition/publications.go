@@ -225,7 +225,13 @@ func (s *Service) runPublicationImport(ctx context.Context, dl sqlite.Download, 
 	}
 	files := make([]sqlite.PublicationFile, 0, len(m.Files))
 	for _, f := range m.Files {
-		files = append(files, sqlite.PublicationFile{Path: f.Path, Bytes: f.Bytes, SHA256: f.SHA256})
+		pf := sqlite.PublicationFile{Path: f.Path, Bytes: f.Bytes, SHA256: f.SHA256}
+		// Before any of it is read: cleanup knows by this that the file it
+		// removes is the one this import dealt with.
+		if info, e := os.Lstat(filepath.Join(pub.Path, filepath.FromSlash(f.Path))); e == nil && info.Mode().IsRegular() && info.Size() == f.Bytes {
+			pf.SourceGeneration = deliveryFileGeneration(info)
+		}
+		files = append(files, pf)
 	}
 	if err := s.recordFileManifest(ctx, pub, m); err != nil {
 		s.holdPublication(ctx, &dl, pub, err.Error())

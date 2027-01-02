@@ -7312,7 +7312,7 @@ components:
         reason:
           type: string
           description: Stable code for why it is waiting; empty while comparing.
-          enum: ["", provider_backoff, allowance_spent, behind_comparison, capacity, active_downloads, indexer_retry, library_changed, restarting, regrab, promoted, next_epoch, other]
+          enum: ["", provider_backoff, allowance_spent, behind_comparison, capacity, download_queue, active_downloads, indexer_retry, library_changed, restarting, regrab, promoted, next_epoch, other]
         detail: { type: string, description: The reason in the panel's words. }
         indexer: { type: string, description: The indexer being waited for, if any. }
         answered: { type: integer, description: Indexers that have answered the season query. }
@@ -8167,6 +8167,7 @@ components:
         failed: { type: integer }
         grabbed: { type: integer }
         error: { type: string }
+        waiting: { type: string, description: Why an active run is not searching right now. }
 
     WantedSearchResult:
       type: object

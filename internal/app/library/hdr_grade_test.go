@@ -33,7 +33,7 @@ func TestItemDetailAndListAgreeOnTheHDRAxis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info := mediainfo.Info{Container: mediainfo.ContainerMKV,
+	info := mediainfo.Info{Container: mediainfo.ContainerMKV, ProberRevision: mediainfo.ProberRevision,
 		Video: &mediainfo.VideoInfo{Codec: "hevc", Width: 3840, Height: 2160, BitDepth: 10, HDR: []string{mediainfo.HDR10}}}
 	if err := svc.db.SetFileMediaInfo(ctx, fileID, info, mediainfo.ProvenanceProbe, mediainfo.ConfidenceMedium, time.Now()); err != nil {
 		t.Fatal(err)

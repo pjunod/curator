@@ -325,6 +325,7 @@ type seasonResp struct {
 		EpisodeNumber int    `json:"episode_number"`
 		Name          string `json:"name"`
 		AirDate       string `json:"air_date"`
+		Runtime       int    `json:"runtime"`
 	} `json:"episodes"`
 }
 
@@ -502,6 +503,7 @@ func (c *Client) GetSeries(ctx context.Context, tmdbID int64) (domain.MediaItem,
 				EpisodeNumber: e.EpisodeNumber,
 				Title:         e.Name,
 				AirDate:       e.AirDate,
+				Runtime:       e.Runtime,
 				Monitored:     s.SeasonNumber != 0,
 			}
 			if s.SeasonNumber != 0 {

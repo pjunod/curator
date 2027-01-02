@@ -267,6 +267,9 @@ type Info struct {
 // (sqlite.FileQuality.NeedsProbe) — the same paced, queued backfill ADR 0013
 // §4 uses for files never probed at all, rather than a one-off migration.
 //
+// Raising it changes what Outdated, and so HDRTier, says of stored records:
+// media_files.hdr_tier needs a migration like 0110 beside it.
+//
 //	1  ADR 0013: container, codecs, dimensions, HDR transfer, audio
 //	2  ADR 0031: Dolby Vision record and first RPU, HDR10+ (HEVC only)
 //	3  HDR10/HLG from the HEVC SPS VUI when the container states no transfer
@@ -299,11 +302,21 @@ func (i Info) Outdated() bool {
 // HDRTier reduces the measurement to the shared HDR vocabulary (ADR 0031).
 // A record that measured no video is unknown; one that measured video and no
 // HDR format is SDR, because the probe would have seen one.
+//
+// That last step holds only for a prober that knew where to look. A record
+// Outdated says was measured by an older one may be missing exactly the format
+// this asks about, so what it did not find is unknown, never SDR: read as SDR,
+// a Dolby Vision file looks improvable by the very release it came from.
+// Dolby Vision it did find stands; the re-probe can only make it more exact.
 func (i Info) HDRTier() hdr.Tier {
 	if !i.Measured() {
 		return hdr.TierUnknown
 	}
 	v := i.Video
+	if i.Outdated() && v.DoVi == nil && !slices.Contains(v.HDR, DV) &&
+		(i.ProberRevision < 2 || v.Codec == "av1" || len(v.HDR) == 0) {
+		return hdr.TierUnknown
+	}
 	if v.Codec == "av1" && (v.DoVi != nil || slices.Contains(v.HDR, DV)) {
 		base := hdr.DVBaseUnknown
 		if d := v.DoVi; d != nil {

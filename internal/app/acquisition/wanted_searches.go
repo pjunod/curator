@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,7 @@ type WantedSearchRequest struct {
 
 type WantedSearchRun struct {
 	RunID, Scope, ScopeLabel, Status, Error                 string
+	Waiting                                                 string // why an active run is not searching now
 	Reason                                                  WantedReason
 	MediaItemID                                             int64
 	WantableID                                              string
@@ -165,6 +167,29 @@ func runFromStore(r sqlite.WantedSearchRun) WantedSearchRun {
 	}
 }
 
+// waitsForQueue reports whether a run's next title has to wait for the download
+// queue. Searching everything, or every upgrade, is the backlog pass on demand
+// and waits as it does; a run for one title never does.
+func (s *Service) waitsForQueue(ctx context.Context, r sqlite.WantedSearchRun) (bool, error) {
+	if r.Status != "queued" && r.Status != "running" || r.Scope != "all" && r.Scope != "reason" ||
+		r.Cursor >= r.Selected || !r.CancelRequestedAt.IsZero() {
+		return false, nil
+	}
+	if full, err := s.upgradesMustWait(ctx); err != nil || !full {
+		return false, err
+	}
+	target, err := s.db.WantedSearchTargetAt(ctx, r.RunID, r.Cursor)
+	return err == nil && target.SelectedReason == string(WantedUpgrade), err
+}
+
+func (s *Service) runView(ctx context.Context, r sqlite.WantedSearchRun) WantedSearchRun {
+	run := runFromStore(r)
+	if waits, err := s.waitsForQueue(ctx, r); err == nil && waits {
+		run.Waiting = "Waiting for the download queue to shorten before looking for better copies"
+	}
+	return run
+}
+
 func wantedRunID() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -222,6 +247,17 @@ func (s *Service) StartWantedSearch(ctx context.Context, req WantedSearchRequest
 		selected = append(selected, w)
 	}
 
+	// Missing titles first, so none of them waits behind an upgrade that has to
+	// wait for the download queue.
+	slices.SortStableFunc(selected, func(a, b domain.Wantable) int {
+		rank := func(w domain.Wantable) int {
+			if wantedReasonOf(w) == WantedUpgrade {
+				return 1
+			}
+			return 0
+		}
+		return rank(a) - rank(b)
+	})
 	label := "All wanted items"
 	switch req.Scope {
 	case "reason":
@@ -273,14 +309,17 @@ func (s *Service) WantedSearches(ctx context.Context) ([]WantedSearchRun, error)
 	}
 	runs := make([]WantedSearchRun, 0, len(rows))
 	for _, row := range rows {
-		runs = append(runs, runFromStore(row))
+		runs = append(runs, s.runView(ctx, row))
 	}
 	return runs, nil
 }
 
 func (s *Service) WantedSearch(ctx context.Context, runID string) (WantedSearchRun, error) {
 	r, err := s.db.GetWantedSearch(ctx, runID)
-	return runFromStore(r), err
+	if err != nil {
+		return runFromStore(r), err
+	}
+	return s.runView(ctx, r), nil
 }
 
 func (s *Service) WantedSearchResults(ctx context.Context, runID string, limit, offset int) ([]WantedSearchResult, error) {
@@ -325,6 +364,10 @@ func (s *Service) CancelWantedSearch(ctx context.Context, runID string) (WantedS
 	return runFromStore(r), err
 }
 
+// wantedQueueRecheck is how soon a run somebody started looks at the download
+// queue again.
+const wantedQueueRecheck = time.Minute
+
 type wantedChunkPayload struct {
 	RunID   string `json:"runId"`
 	Ordinal int    `json:"ordinal"`
@@ -356,6 +399,11 @@ func (s *Service) handleWantedSearchChunk(ctx context.Context, job domain.Job) e
 	}
 	if !run.CancelRequestedAt.IsZero() {
 		return nil
+	}
+	if waits, err := s.waitsForQueue(ctx, run); err != nil {
+		return err
+	} else if waits {
+		return &sqlite.BudgetDeferred{At: time.Now().Add(wantedQueueRecheck), Reason: waitingForDownloads}
 	}
 	if err := s.db.StartWantedSearch(ctx, p.RunID); err != nil {
 		return err

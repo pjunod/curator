@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/pjunod/monarr/internal/app/maintenance"
 	"github.com/pjunod/monarr/internal/domain"
+	"github.com/pjunod/monarr/internal/domain/mediainfo"
+	"github.com/pjunod/monarr/internal/domain/quality"
 	"github.com/pjunod/monarr/internal/infra/sqlite"
 	"github.com/pjunod/monarr/internal/ports"
 )
@@ -506,5 +509,180 @@ func TestFinishedSeasonWakesTheNextWaiter(t *testing.T) {
 	}
 	if !slices.Equal(due, []string{"next"}) {
 		t.Fatalf("due = %v, want only the next waiter", due)
+	}
+}
+
+func busyQueue(t *testing.T, db *sqlite.DB, itemID int64, n int) {
+	t.Helper()
+	for i := range n {
+		if _, err := db.InsertDownloadRecord(context.Background(), sqlite.Download{MediaItemID: itemID, CopyID: 99, State: "downloading",
+			Protocol: "usenet", ReleaseTitle: fmt.Sprintf("Something.Else.%d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// With the download queue full the pass still searches everything missing. The
+// upgrades wait, lose nothing by it, and follow once the queue is shorter.
+func TestBacklogUpgradesWaitForTheDownloadQueue(t *testing.T) {
+	ctx := context.Background()
+	svc, db, itemID := autoSetup(t, nil, &fakeClient{})
+	svc.newIndexer = func(ports.IndexerConfig) ports.Indexer { return &recordingIndexer{} }
+	svc.upgradeQueueLimit = 3
+	backlogMovies(t, db, 12)
+	if _, err := db.W.Exec(`UPDATE media_items SET path='/library/'||id`); err != nil {
+		t.Fatal(err)
+	}
+	// Five of the thirteen have a copy that could be better.
+	var upgrades []int64
+	rows, err := db.R.Query(`SELECT id FROM media_items WHERE id!=? ORDER BY id LIMIT 5`, itemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		upgrades = append(upgrades, id)
+	}
+	_ = rows.Close()
+	for _, id := range upgrades {
+		fid, err := db.UpsertFile(ctx, id, 0, fmt.Sprintf("/library/%d/old.mkv", id), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SetFileQualityFrom(ctx, fid, quality.Quality{Source: quality.SourceWEBDL, Resolution: 480}, mediainfo.ProvenanceProbe, mediainfo.ConfidenceHigh); err != nil {
+			t.Fatal(err)
+		}
+	}
+	busyQueue(t, db, itemID, 3)
+	svc.InvalidateWanted()
+	err = runBacklog(ctx, svc)
+	var deferred *sqlite.BudgetDeferred
+	if !errors.As(err, &deferred) || !strings.Contains(deferred.Reason, waitingForDownloads) || time.Until(deferred.At) < time.Minute {
+		t.Fatalf("the pass did not wait for the queue: %v", err)
+	}
+	if got := len(searchedIDs(t, db)); got != 8 {
+		t.Fatalf("%d titles searched with the queue full, want the 8 missing ones", got)
+	}
+	if _, err := db.W.Exec(`UPDATE downloads SET state='failed' WHERE id=(SELECT min(id) FROM downloads)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := drainBacklog(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(searchedIDs(t, db)); got != 13 {
+		t.Fatalf("%d titles searched once the queue was shorter, want all 13", got)
+	}
+	// A full queue with no upgrade to wait for does not keep the pass open.
+	if _, err := db.W.Exec(`DELETE FROM media_files`); err != nil {
+		t.Fatal(err)
+	}
+	busyQueue(t, db, itemID, 3)
+	svc.InvalidateWanted()
+	if err := runBacklog(ctx, svc); err != nil {
+		t.Fatalf("a pass with nothing to hold back did not end: %v", err)
+	}
+}
+
+// A queued season of upgrades waits without taking the slot other seasons
+// need; one with an episode missing, or a person's, does not wait.
+func TestBacklogSeasonOfUpgradesWaitsForTheDownloadQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		missing, manual bool
+		waits           bool
+	}{{name: "all on disk", waits: true}, {name: "one missing", missing: true}, {name: "asked for", manual: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, db, itemID, idx := seriesFixture(t)
+			svc.upgradeQueueLimit = 1
+			rows, err := db.R.Query(`SELECT id FROM episodes WHERE media_item_id=? AND season_number=1 ORDER BY id`, itemID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var eps []int64
+			for rows.Next() {
+				var id int64
+				if err := rows.Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				eps = append(eps, id)
+			}
+			_ = rows.Close()
+			if tc.missing {
+				eps = eps[1:]
+			}
+			for _, ep := range eps {
+				fid, err := db.UpsertFile(ctx, itemID, 0, fmt.Sprintf("/library/e%d.mkv", ep), 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.ReplaceFileEpisodeLinks(ctx, fid, []int64{ep}); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.SetFileQualityFrom(ctx, fid, quality.Quality{Source: quality.SourceWEBDL, Resolution: 480}, mediainfo.ProvenanceProbe, mediainfo.ConfidenceHigh); err != nil {
+					t.Fatal(err)
+				}
+			}
+			svc.InvalidateWanted()
+			if err := svc.BacklogSearch(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tc.manual {
+				if err := svc.enqueueSeason(WithManualSearch(ctx), itemID, 0, 1, "manual", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			busyQueue(t, db, itemID, 1)
+			var id int64
+			if err := db.R.QueryRow(`SELECT id FROM jobs WHERE kind=? AND json_extract(payload,'$.season')=1`, SeasonSearchJobKind).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.W.Exec(`DELETE FROM jobs WHERE kind=? AND id!=?`, SeasonSearchJobKind, id); err != nil {
+				t.Fatal(err)
+			}
+			job, err := db.ClaimJob(ctx, "test", nil, time.Hour)
+			if err != nil || job.ID != id {
+				t.Fatalf("claimed %d, want %d (%v)", job.ID, id, err)
+			}
+			err = svc.handleSeasonSearch(ctx, job)
+			var deferred *sqlite.BudgetDeferred
+			waited := errors.As(err, &deferred) && deferred.Reason == waitingForDownloads
+			if waited != tc.waits {
+				t.Fatalf("waited=%v (%v), want %v", waited, err, tc.waits)
+			}
+			if asked := len(idx.queries) > 0; asked == tc.waits {
+				t.Fatalf("indexer asked=%v, want %v", asked, !tc.waits)
+			}
+		})
+	}
+}
+
+func TestUpgradeQueueLimit(t *testing.T) {
+	for raw, want := range map[string]int{"": 10, " 25 ": 25, "0": 0, "-1": 10, "many": 10} {
+		if got := upgradeQueueLimit(raw); got != want {
+			t.Errorf("upgradeQueueLimit(%q) = %d, want %d", raw, got, want)
+		}
+	}
+	svc, db, itemID := setup(t, nil, &fakeClient{})
+	busyQueue(t, db, itemID, 30)
+	if wait, err := svc.upgradesMustWait(context.Background()); !wait || err != nil {
+		t.Fatalf("30 downloads and no wait: %v %v", wait, err)
+	}
+	// Imports waiting for a person would hold upgrades until somebody came.
+	if _, err := db.W.Exec(`UPDATE downloads SET state='awaiting_import'`); err != nil {
+		t.Fatal(err)
+	}
+	if wait, err := svc.upgradesMustWait(context.Background()); wait || err != nil {
+		t.Fatalf("waited for imports only a person can start: %v %v", wait, err)
+	}
+	if _, err := db.W.Exec(`UPDATE downloads SET state='downloading'`); err != nil {
+		t.Fatal(err)
+	}
+	svc.upgradeQueueLimit = 0
+	if wait, err := svc.upgradesMustWait(context.Background()); wait || err != nil {
+		t.Fatalf("no limit still waits: %v %v", wait, err)
 	}
 }

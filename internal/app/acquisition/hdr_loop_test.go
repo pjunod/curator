@@ -300,7 +300,7 @@ func TestReleaseMemoryKeepsEpisodesApart(t *testing.T) {
 	svc.rememberProbe(ctx, id, pack, &ProbeEvidence{Status: ProbeMeasured, Tier: hdr.TierHDR10})
 	svc.rememberProbe(ctx, id, pack, &ProbeEvidence{Status: ProbeFailed})
 	dl := sqlite.Download{ReleaseTitle: "Test Show S01 HDR 2160p WEB h265-GRP", Indexer: "other"}
-	sdr := mediainfo.Info{Container: mediainfo.ContainerMKV, Video: &mediainfo.VideoInfo{Codec: "hevc", Width: 3840, Height: 2160}}
+	sdr := mediainfo.Info{Container: mediainfo.ContainerMKV, ProberRevision: mediainfo.ProberRevision, Video: &mediainfo.VideoInfo{Codec: "hevc", Width: 3840, Height: 2160}}
 	item, err := db.GetMediaItemFull(ctx, id)
 	if err != nil {
 		t.Fatal(err)
@@ -335,8 +335,8 @@ func TestReleaseMemoryKeepsEpisodesApart(t *testing.T) {
 	if _, known := m.imported(pack.Title, season); known {
 		t.Error("a mixed season was given one tier")
 	}
-	// Measured by an older prober: not read any more.
-	if _, err := db.W.ExecContext(ctx, `UPDATE release_measurements SET prober=prober-1`); err != nil {
+	// Measured by a prober that could not read Dolby Vision: not read any more.
+	if _, err := db.W.ExecContext(ctx, `UPDATE release_measurements SET prober=1`); err != nil {
 		t.Fatal(err)
 	}
 	if m, err := svc.releaseMemory(ctx, id); err != nil || len(m.facts) != 0 {
@@ -372,7 +372,7 @@ func TestARunnerDeliveryIsRemembered(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, ok := m.imported(epOne, domain.EpisodeWantable{Item: dl.MediaItemID, Season: 1, Episode: 1})
-		if !ok || got != (releaseFacts{tier: hdr.TierSDR, resolution: 1080}) {
+		if !ok || got != (releaseFacts{tier: hdr.TierSDR, resolution: 1080, source: quality.SourceWEBDL}) {
 			t.Fatalf("delivery %s remembered %+v (%v), want SDR at 1080p", gen, got, ok)
 		}
 	}

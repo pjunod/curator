@@ -254,6 +254,7 @@ type Episode struct {
 	AbsoluteNum   int // 0 = unknown
 	Title         string
 	AirDate       string // ISO date, "" if unknown
+	Runtime       int    // minutes, 0 if unknown
 	Monitored     bool
 	// OffloadedAt: this episode's files were offloaded (ADR 0028); 0 = not.
 	OffloadedAt int64
@@ -413,3 +414,22 @@ type MediaFile struct {
 // SourceVerified reports whether this file's recorded SOURCE is trustworthy
 // enough to justify replacing it (the don't-churn rule, ADR 0013 §5).
 func (f MediaFile) SourceVerified() bool { return f.Provenance.Verified(f.Confidence) }
+
+// RuntimeOf is how long a file of the given episodes should run, in minutes:
+// the shortest of them whose length is known, else the item's own runtime, and
+// 0 when nothing says. A show's runtime is an average at best, so it speaks for
+// an episode only when nothing better does.
+func (m MediaItem) RuntimeOf(of func(Episode) bool) int {
+	shortest := 0
+	for _, s := range m.Seasons {
+		for _, e := range s.Episodes {
+			if e.Runtime > 0 && of(e) && (shortest == 0 || e.Runtime < shortest) {
+				shortest = e.Runtime
+			}
+		}
+	}
+	if shortest > 0 {
+		return shortest
+	}
+	return m.Runtime
+}

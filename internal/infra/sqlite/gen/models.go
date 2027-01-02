@@ -428,6 +428,7 @@ type Episode struct {
 	AirDate       string
 	Monitored     int64
 	OffloadedAt   int64
+	Runtime       int64
 }
 
 type HistoryEvent struct {
@@ -1026,18 +1027,19 @@ type Publication struct {
 }
 
 type PublicationFile struct {
-	PublicationID int64
-	Path          string
-	Bytes         int64
-	Sha256        string
-	WantableID    string
-	Outcome       string
-	DiscardReason string
-	LibraryPath   string
-	PlacedSha256  string
-	Reason        string
-	RemovedAt     int64
-	UpdatedAt     int64
+	PublicationID    int64
+	Path             string
+	Bytes            int64
+	Sha256           string
+	WantableID       string
+	Outcome          string
+	DiscardReason    string
+	LibraryPath      string
+	PlacedSha256     string
+	Reason           string
+	RemovedAt        int64
+	UpdatedAt        int64
+	SourceGeneration string
 }
 
 type QualityProfile struct {
@@ -1096,6 +1098,7 @@ type ReleaseMeasurement struct {
 	Resolution  int64
 	Prober      int64
 	MeasuredAt  int64
+	Codec       string
 }
 
 type ReleaseOutcome struct {

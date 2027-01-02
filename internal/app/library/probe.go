@@ -14,6 +14,7 @@ import (
 	"github.com/pjunod/monarr/internal/domain/parser"
 	"github.com/pjunod/monarr/internal/domain/quality"
 	"github.com/pjunod/monarr/internal/infra/probe"
+	"github.com/pjunod/monarr/internal/infra/sqlite"
 )
 
 // JobProbe measures one library file (ADR 0013 §4). One job per file, deduped
@@ -93,6 +94,17 @@ func (s *Service) ProbeFile(ctx context.Context, fileID int64) error {
 	statedSource := rec.Provenance == mediainfo.ProvenanceManual &&
 		rec.Quality.Source != "" && rec.Quality.Source != quality.SourceUnknown
 
+	sizeNow := info.SizeBytes
+	if sizeNow == 0 {
+		sizeNow = rec.Size // it could not even be opened: the scan's size stands
+	}
+	if !info.Measured() && rec.Info.Measured() && rec.Info.SizeBytes > 0 && rec.Info.SizeBytes == sizeNow {
+		// The file was read before at this very size. Failing to read it now is
+		// news about the mount or the moment, not the file, and is no reason to
+		// throw away what is known of it. The next scan asks again.
+		s.log.Warn("probe: could not read a file measured before; keeping its record", "path", rec.Path, "err", probeErr)
+		return nil
+	}
 	if !info.Measured() {
 		// Unreadable, or a container we do not parse. Record that we tried,
 		// so the next scan does not queue the same doomed read again, and
@@ -113,14 +125,21 @@ func (s *Service) ProbeFile(ctx context.Context, fileID int64) error {
 	}
 
 	hint := parser.Parse(filepath.Base(rec.Path)).Quality
-	q, prov, conf := mediainfo.Resolve(info, hint, mediainfo.ProvenanceFilename)
+	hintProv := mediainfo.ProvenanceFilename
+	if rec.Provenance == mediainfo.ProvenanceRelease && (rec.Info.SizeBytes == 0 || rec.Info.SizeBytes == info.SizeBytes) &&
+		rec.Quality.Source != "" && rec.Quality.Source != quality.SourceUnknown {
+		// The same file the import placed: its release's source is on record,
+		// and the library name it was given need not repeat it.
+		hint, hintProv = rec.Quality, mediainfo.ProvenanceRelease
+	}
+	q, prov, conf := mediainfo.Resolve(info, hint, hintProv)
 
 	// Resolve judges a file against itself, and has already refused to
 	// believe one that refutes itself. The check it cannot make is the first
 	// one a person would: is this the right LENGTH? That needs the runtime
 	// the metadata provider gave for the item, which lives outside the file,
 	// so it is applied here rather than buried in the domain.
-	if bad, ok := mediainfo.DurationImplausible(info, s.db.ItemRuntime(ctx, rec.MediaItemID)); ok {
+	if bad, ok := mediainfo.DurationImplausible(info, s.db.FileRuntime(ctx, rec.MediaItemID, fileID)); ok {
 		q = quality.Quality{Source: quality.SourceUnknown, Resolution: info.ResolutionTier()}
 		prov, conf = mediainfo.ProvenanceImplausible, mediainfo.ConfidenceNone
 		s.log.Warn("probe: not trusting this file", "file", filepath.Base(rec.Path),
@@ -189,4 +208,15 @@ func (s *Service) ReprobeItem(ctx context.Context, itemID int64) (int, error) {
 	}
 	s.log.Info("reprobe: requested", "item", itemID, "files", queued)
 	return queued, nil
+}
+
+// disbeliefLapsed reports whether a file was disbelieved for a reason that no
+// longer holds: the length expected of it has since been corrected. Measured
+// again it counts as here, and is not hunted a second time.
+func (s *Service) disbeliefLapsed(ctx context.Context, rec sqlite.FileQuality) bool {
+	if rec.Provenance != mediainfo.ProvenanceImplausible || !rec.Info.Measured() {
+		return false
+	}
+	_, still := mediainfo.Check(rec.Info, s.db.FileRuntime(ctx, rec.MediaItemID, rec.FileID))
+	return !still
 }

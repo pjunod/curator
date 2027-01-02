@@ -320,6 +320,7 @@ export interface WantedSearchRun {
   processed: number
   grabbed: number
   error?: string
+  waiting?: string
 }
 
 export interface MatchEvidence {
