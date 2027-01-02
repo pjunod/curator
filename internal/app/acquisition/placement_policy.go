@@ -157,18 +157,16 @@ func (s *Service) validateMeasuredPlacement(ctx context.Context, item domain.Med
 // recorded was settled when it was recorded; only another file of the very size
 // is read.
 func targetHoldsPlacement(ctx context.Context, p sqlite.Placement) (bool, error) {
-	info, err := os.Lstat(p.Target)
-	if err != nil {
-		return false, err
-	}
-	if info.Mode().IsRegular() && info.Size() != p.Size {
-		return false, nil
-	}
-	if placementPublishedByIdentity(p, info) {
-		return true, nil
-	}
-	digest, _, _, err := priorFileDigest(ctx, p, p.Target)
-	return err == nil && digest == p.SHA256, err
+	digest, _, _, err := fileDigestSnapshotUnlessRecorded(ctx, p.Target, func(info os.FileInfo) (string, bool, error) {
+		switch {
+		case info.Size() != p.Size:
+			return "", true, nil
+		case placementPublishedByIdentity(p, info):
+			return p.SHA256, true, nil
+		}
+		return p.PreviousSHA256, p.PreviousSHA256 != "" && sameContentGeneration(p.TargetFileGeneration, info), nil
+	})
+	return err == nil && digest != "" && digest == p.SHA256, err
 }
 
 // authorizeDisbelievedTarget proves, from the bytes rather than the library
