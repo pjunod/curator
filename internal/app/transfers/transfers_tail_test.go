@@ -163,29 +163,81 @@ func TestTailProgressIsCoalescedExceptTheLastOne(t *testing.T) {
 	}
 }
 
-// A rate is only meaningful once there is enough elapsed time to divide by;
-// below that the field stays zero rather than reporting a wild number from a
-// millisecond of sampling.
-func TestTailRateNeedsEnoughElapsedTimeToBeHonest(t *testing.T) {
+// The rate is what is happening now: not an average that counts the time
+// before the copy began, hides a slowdown, or outlives a stall.
+func TestTailRateIsTheCurrentOne(t *testing.T) {
 	r := New()
+	now := time.Now()
+	r.now = func() time.Time { return now }
 	h := r.Begin(Transfer{DownloadID: 7, Stage: StageImporting})
-	h.Bytes(1000, 1000)
-	if got, _ := r.Stage(7); got.BytesPerSecond != 0 {
-		t.Errorf("rate = %v after no elapsed time, want 0", got.BytesPerSecond)
+	rate := func() float64 {
+		t.Helper()
+		got, _ := r.Stage(7)
+		if all := r.Snapshot(); all[0].BytesPerSecond != got.BytesPerSecond {
+			t.Fatalf("snapshot rate %v, stage rate %v", all[0].BytesPerSecond, got.BytesPerSecond)
+		}
+		return got.BytesPerSecond
+	}
+	const total = 1 << 40
+	done := int64(0)
+	copyFor := func(seconds int, perSecond int64) {
+		for range seconds {
+			now = now.Add(time.Second)
+			done += perSecond
+			h.Bytes(done, total)
+		}
 	}
 
-	r2 := New()
-	h2 := r2.Begin(Transfer{DownloadID: 8, Stage: StageImporting})
-	// Backdate the clock rather than sleeping: the threshold is half a
-	// second and a test should not spend it.
-	r2.mu.Lock()
-	tr := r2.m[key{8, StageImporting}]
-	tr.StartedAt = time.Now().Add(-2 * time.Second)
-	r2.m[key{8, StageImporting}] = tr
-	r2.mu.Unlock()
-	h2.Bytes(1000, 1000)
-	if got, _ := r2.Stage(8); got.BytesPerSecond < 400 || got.BytesPerSecond > 600 {
-		t.Errorf("rate = %v, want about 500 B/s", got.BytesPerSecond)
+	now = now.Add(5 * time.Minute) // preparing, before the first byte
+	h.Bytes(0, total)
+	if got := rate(); got != 0 {
+		t.Errorf("rate = %v from a single count, want 0", got)
+	}
+	copyFor(5, 1000)
+	if got := rate(); got != 1000 {
+		t.Errorf("rate = %v, want 1000: the preparation must not count", got)
+	}
+	copyFor(60, 1000)
+	copyFor(21, 100)
+	if got := rate(); got != 100 {
+		t.Errorf("rate = %v twenty seconds after slowing to 100", got)
+	}
+
+	// The next poll or pass begins the same stage again and carries on.
+	h = r.Begin(Transfer{DownloadID: 7, Stage: StageImporting})
+	copyFor(1, 100)
+	if got := rate(); got != 100 {
+		t.Errorf("rate = %v after the stage was begun again, want 100", got)
+	}
+
+	now = now.Add(rateStale + time.Second)
+	if got := rate(); got != 0 {
+		t.Errorf("rate = %v with nothing moving for a minute, want none", got)
+	}
+
+	now = now.Add(time.Hour)
+	h.Bytes(done, total)
+	copyFor(1, 200)
+	if got := rate(); got != 200 {
+		t.Errorf("rate = %v just after a stall, want 200", got)
+	}
+
+	// A download is counted once per 30-second poll.
+	for _, perPoll := range []int64{30_000, 30_000, 3_000} {
+		now = now.Add(30 * time.Second)
+		done += perPoll
+		h.Bytes(done, total)
+	}
+	if got := rate(); got != 100 {
+		t.Errorf("rate = %v, want 100: only the last two polls count", got)
+	}
+
+	// The next file of the same job starts over at zero bytes.
+	done = 0
+	h.Bytes(0, total)
+	copyFor(2, 300)
+	if got := rate(); got != 300 {
+		t.Errorf("rate = %v on the second file, want 300", got)
 	}
 }
 

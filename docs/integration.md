@@ -1090,9 +1090,9 @@ curl -sS -H "X-Api-Key: $KEY" "$MONARR/api/v1/system/transfers" | python3 -m jso
 
 **How to read it.** `not measurable` in the progress column is deliberate and
 is not 0% — a notify has no byte count, and an empty progress bar would claim
-nothing had happened. `bytesPerSecond` is averaged over the life of the
-transfer rather than instantaneous: an instantaneous rate on a network mount
-is mostly noise, and the question being asked is "will this finish tonight".
+nothing had happened. `bytesPerSecond` is the current rate, over the last 10 to
+20 seconds of a copy or the last two polls of a download. It is absent when it
+is not known, and when nothing has been reported for a minute.
 
 ---
 

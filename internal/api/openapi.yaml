@@ -7867,9 +7867,9 @@ components:
           type: number
           format: double
           description: >
-            Averaged over the life of the transfer, not instantaneous: an
-            instantaneous rate on a network mount is mostly noise, and the
-            question being asked is "will this finish tonight".
+            The current rate, over the last 10 to 20 seconds (or the last two
+            polls of a download). Absent when it is not known, or when nothing
+            has been reported for a minute.
         detail: { type: string }
 
     Connection:
@@ -8469,7 +8469,7 @@ components:
           description: Bytes expected at the current stage. Absent when unknown — which is NOT the same as zero.
         bytesPerSecond:
           type: number
-          description: Average rate over the life of the current stage.
+          description: Current rate, over the last 10 to 20 seconds or the last two polls. Absent when not known.
         match:
           $ref: "#/components/schemas/MatchEvidence"
           description: Why this release was accepted when it was grabbed.

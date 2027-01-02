@@ -524,7 +524,7 @@ func TestActivityApprovalQueuesOneExactPublication(t *testing.T) {
 	}
 	fresh := f.row(dl.ID)
 	actions, err := f.svc.ActivityActions(f.ctx, fresh)
-	if err != nil || actions.Reason != "Import is running." || len(actions.Actions) != 1 || actions.Actions[0].Kind != "delete" {
+	if err != nil || actions.Reason != "" || len(actions.Actions) != 1 || actions.Actions[0].Kind != "delete" {
 		t.Fatalf("running import offered repeat approval or retry: %+v err=%v", actions, err)
 	}
 	if err := f.svc.handleActivityAction(f.ctx, work); err != nil || len(f.svc.importCh) != 0 {

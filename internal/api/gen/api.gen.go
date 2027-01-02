@@ -4711,7 +4711,7 @@ type QueueItem struct {
 	// Bytes Bytes moved at the current stage. Absent when the stage cannot measure itself.
 	Bytes *int64 `json:"bytes,omitempty"`
 
-	// BytesPerSecond Average rate over the life of the current stage.
+	// BytesPerSecond Current rate, over the last 10 to 20 seconds or the last two polls. Absent when not known.
 	BytesPerSecond *float32 `json:"bytesPerSecond,omitempty"`
 	ClientId       *int64   `json:"clientId,omitempty"`
 
@@ -5914,7 +5914,7 @@ type Transfer struct {
 	// Bytes Bytes moved. Absent when the stage cannot measure itself — which a UI must render differently from 0%, hence the omission rather than a zero.
 	Bytes *int64 `json:"bytes,omitempty"`
 
-	// BytesPerSecond Averaged over the life of the transfer, not instantaneous: an instantaneous rate on a network mount is mostly noise, and the question being asked is "will this finish tonight".
+	// BytesPerSecond The current rate, over the last 10 to 20 seconds (or the last two polls of a download). Absent when it is not known, or when nothing has been reported for a minute.
 	BytesPerSecond *float64 `json:"bytesPerSecond,omitempty"`
 	Detail         *string  `json:"detail,omitempty"`
 

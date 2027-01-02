@@ -2298,7 +2298,9 @@ pending qualification limits. NAS outages may still block restart.
 ## Activity — transfers, imports and history in one place
 
 Open **Activity** in the sidebar or phone navigation. **In progress** shows
-active transfers, processing, admission and imports. Automatic retries and
+active transfers, processing, admission and imports. A download, or a copy to
+your library, shows how much is done, its current speed and the time left at
+that speed. An import of several files counts one file at a time. Automatic retries and
 environmental waits stay with the running or waiting work. **Needs attention**
 shows the cause, what you can do next and the available actions. **History**
 shows terminal attempts and historical receipts. Open **Job log** for a

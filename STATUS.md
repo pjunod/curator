@@ -1,5 +1,9 @@
 # Monarr — Project Status
 
+## Activity shows the real time left and the current speed · 0.70.1
+
+A row on Activity said "0m remaining" whatever was left: the page worked the time out in seconds and read it as milliseconds. The speed beside it was an average since the stage began, so it counted the time before the first byte and hid a copy that had slowed down. It is now the speed over the last 10 to 20 seconds (for a download, the last two polls), and no speed is shown once nothing has moved for a minute. The line "Import is running." is gone: the row already says that it is waiting or copying.
+
 ## Every wanted title is searched on every run · 0.68.0
 
 Claude · E-D1BA9B5520. The 12-hour backlog search stopped after 20 titles and always took them in the same order, so on a large library the same 20 were searched and the rest, upgrades above all, never were. It now searches everything wanted on every run. A TV season whose comparison had finished was also left out for a week; the backlog no longer skips it, and the weekly episode-by-episode comparison keeps its own clock. A run is a saved queue: when request limits are used up or the server restarts it waits and goes on, with watched, missing and upgradable titles taking turns, longest-unsearched first. Scheduled tasks now count from their last run: every restart used to put the 12-hour and daily tasks off by a full interval, so a server updated often might never run them. An item's status shows **Last upgrade check** apart from the time its file was found ([ADR 0024](docs/adr/0024-season-acquisition.md)).

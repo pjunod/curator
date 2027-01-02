@@ -79,7 +79,7 @@ func (s *Service) ActivityActions(ctx context.Context, dl sqlite.Download) (Acti
 	}
 	out.Actions = append(out.Actions, ActivityAction{Kind: "delete", Label: "Delete", Enabled: true})
 	if s.ImportRunning(dl.ID) {
-		out.Reason = "Import is running."
+		// The row already says it is queued or copying, and how far along.
 		return out, nil
 	}
 	var control ports.DownloadControl

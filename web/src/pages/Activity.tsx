@@ -15,7 +15,7 @@ import {
   type ActivityItem, type ActivityOperation, type ActivityOperationTarget, type ActivityRequest,
   type ActivityScope, type ActivitySelection, type ActivityTargets, type ActivityView,
 } from '../activityActions'
-import { fmtDuration } from '../queueTime'
+import { measuredText } from '../queueTime'
 import { DisksView, StorageView, storageActivityKey } from '../StorageActivity'
 import { getStorageActivity } from '../storageIO'
 import { fmtNextTry } from '../itemStatus'
@@ -75,8 +75,7 @@ function StageProgress({ d }: { d: QueueItem }) {
       )}
       {known ? (
         <div className="muted stage-bytes">
-          {fmtBytes(done)} / {fmtBytes(d.total as number)}
-          {d.bytesPerSecond ? ` · ${fmtBytes(d.bytesPerSecond)}/s · ${fmtDuration(Math.max(0, ((d.total as number) - done) / d.bytesPerSecond))} remaining` : ''}
+          {measuredText(done, d.total as number, d.bytesPerSecond)}
         </div>
       ) : d.stage ? (
         // Words, not digits — so this one wraps. Forcing the numeric
